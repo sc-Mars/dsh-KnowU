@@ -1,0 +1,6 @@
+{
+  "name": "dsh-knowu",
+  "version": "0.0.0",
+  "description": "KnowU v5 rewrite: local-first personal memory and knowledge service",
+  "license": "AGPL-3.0-only"
+}
