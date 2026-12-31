@@ -375,7 +375,23 @@ class DampingTests(unittest.TestCase):
             strong_up["energies"]["parent"], weak_up["energies"]["parent"]
         )
         self.assertLess(
-            strong_up["seed_share"], weak_up["seed_share"]
+            strong_up["energies"]["alt"], weak_up["energies"]["alt"]
+        )
+        # Both parent and alt only lead back to the seed, so every excursion
+        # returns to it regardless of the up coefficient: seed_share is
+        # invariant here.  The coefficient must instead re-split the energy
+        # between the structural and related branches.  At stationarity their
+        # energy ratio equals their effective arc-weight ratio:
+        # (assoc_lambda * up_weight) / related_weight.
+        self.assertAlmostEqual(
+            strong_up["energies"]["parent"] / strong_up["energies"]["alt"],
+            config.assoc_lambda * 0.8 / 0.8,
+            places=6,
+        )
+        self.assertAlmostEqual(
+            weak_up["energies"]["parent"] / weak_up["energies"]["alt"],
+            config.assoc_lambda * 0.2 / 0.8,
+            places=6,
         )
 
         down_edges = [edge] + [
@@ -401,6 +417,18 @@ class DampingTests(unittest.TestCase):
         )
         self.assertGreater(
             strong_down["energies"]["child"], weak_down["energies"]["child"]
+        )
+        # Same stationary split check for the down coefficient:
+        # (assoc_lambda * down_weight) / related_weight.
+        self.assertAlmostEqual(
+            strong_down["energies"]["child"] / strong_down["energies"]["alt2"],
+            config.assoc_lambda * 0.3 / 0.8,
+            places=6,
+        )
+        self.assertAlmostEqual(
+            weak_down["energies"]["child"] / weak_down["energies"]["alt2"],
+            config.assoc_lambda * 0.1 / 0.8,
+            places=6,
         )
 
         # lambda scales structural arcs only: lambda=0 stops all structural flow
