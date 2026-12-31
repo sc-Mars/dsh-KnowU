@@ -41,3 +41,30 @@ python -m unittest tests.test_readme_sync
 CI（`.github/workflows/quality-gates.yml` 的 `readme-sync` job）在 `push`（main）与 `pull_request` 上
 运行同一脚本及单测。失败时会列出触发的路径分组、各组需要核对的 README/docs 章节，并提示豁免写法；
 先修文档再提交，不要绕过检查。
+
+## 发布到 npm（GitHub Release 触发）
+
+- **触发**：GitHub Release 以 `published` 发布且不是 draft/prerelease 时，`.github/workflows/publish.yml`
+  自动运行；也可以从 `main` 手动 `workflow_dispatch` 补发，输入 `release_tag`（如 `v5.0.1`），要求该 tag
+  已有一个已发布的正式 GitHub Release。draft / prerelease 不发布到 `latest`。
+- workflow 由默认分支 `main` 加载，随后 `actions/checkout` 按 release tag 检出源码；**tag 树不需要包含
+  `publish.yml`**（例如 v5.0.1 的 tag 早于本工作流）。发布前校验：tag 是附注 tag `vX.Y.Z`、检出提交等于
+  tag 指向的提交、`package.json` 的 `name` 为 `dsh-knowu`、非 `private`、`version` 等于 tag 去掉 `v`、
+  `repository.url` 与 `https://github.com/sc-Mars/dsh-KnowU` 大小写一致。
+- 认证走 **npm Trusted Publishing（GitHub OIDC）**：workflow 权限只有 `contents: read` 与
+  `id-token: write`，不配置任何长期 npm 凭据；Node 24，安装固定 `npm@11.16.0`（需 ≥ 11.5.1），执行
+  `npm publish --provenance --access public --tag latest`。只发布 npm 包，不创建/修改 GitHub Release
+  资产，也不发布其它渠道。
+- 幂等：发布前查询 npm registry；同版本已存在则**跳过发布并报告**，不覆盖已发布版本；registry 查询网络
+  失败会失败，不当作未发布。发布后轮询 registry 核对版本、`dist-tags` 与 provenance（`dist.attestations`）。
+- **npmjs.com 一次性配置**（包 `dsh-knowu` → Settings → Trusted Publisher → GitHub Actions）：
+  Organization or user=`sc-Mars`；Repository=`dsh-KnowU`（**区分大小写，必须与 GitHub 仓库完全一致**）；
+  Workflow filename=`publish.yml`；Environment name 留空（workflow 不设置 `environment`；若以后填写，
+  workflow 的 job 需设置同名 `environment`）；Allowed actions 勾选 `Allow npm publish` 即可（只用
+  `npm publish --tag latest`，不调用 dist-tag 命令）。保存时 npm 不校验这些字段；新配置须在 2 天内完成
+  首次成功发布，否则会过期需重建。
+- **发布顺序**：版本号提交与附注 tag 推送 → `main` 上已包含 `publish.yml` → 创建并发布正式 GitHub
+  Release → workflow 自动发布 npm → 核对 Actions run 与 npm `latest`/tarball/provenance。失败时看
+  Actions 日志（日志中不应出现凭据）；用同一 run 的 “Re-run jobs” 重跑即可，已存在的同版本会幂等跳过。
+- 本地测试：`python -m unittest tests.test_publish_workflow -v`（校验 YAML、权限、SHA pin，并用临时
+  git 仓库实测 tag 与版本校验逻辑）。

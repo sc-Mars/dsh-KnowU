@@ -1,0 +1,283 @@
+name: publish
+
+# 发布新版本后把 dsh-knowu 发布到 npm：
+# - GitHub Release 发布（published）时自动执行；draft / prerelease 不发布。
+# - 也可以从 main 手动 workflow_dispatch 补发已有“已发布正式 Release”的 tag。
+# 认证走 npm Trusted Publishing（GitHub OIDC -> 短期 npm 凭据），不保存任何长期 npm 凭据。
+# 只发布 npm 包：不改 GitHub Release 资产、不做其它渠道分发、不写仓库 commit/tag。
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '已发布正式 GitHub Release 的 tag（如 v5.0.1）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-publish-${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish dsh-knowu to npm (Trusted Publishing)
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.release.draft == false && github.event.release.prerelease == false) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+
+      - name: Install pinned npm (Trusted Publishing requires >= 11.5.1)
+        run: |
+          set -euo pipefail
+          # 与 package.json 的 packageManager 保持一致，避免依赖 runner 自带的 npm 版本。
+          npm install -g --no-audit --no-fund npm@11.16.0
+          NPM_VERSION="$(npm --version)"
+          echo "npm ${NPM_VERSION}"
+          node -e '
+          const version = process.argv[1];
+          const [major, minor, patch] = version.split(".").map(Number);
+          if (![major, minor, patch].every(Number.isInteger) || major < 11 || (major === 11 && (minor < 5 || (minor === 5 && patch < 1)))) {
+            console.error(`npm >= 11.5.1 is required for Trusted Publishing, got ${version}`);
+            process.exit(1);
+          }
+          ' "$NPM_VERSION"
+
+      - name: Validate release tag and package.json
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          const fail = (message) => {
+            console.error(`::error::${message}`);
+            process.exit(1);
+          };
+          const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+
+          (async () => {
+            const eventName = process.env.EVENT_NAME;
+            const tag = eventName === 'release' ? process.env.EVENT_TAG : process.env.INPUT_TAG;
+            if (!tag) fail('缺少 release tag（release 事件读 github.event.release.tag_name，手动触发读 inputs.release_tag）');
+            const match = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(tag);
+            if (!match) fail(`不支持的 tag：${tag}；仅发布正式版 vX.Y.Z（draft / prerelease 不发布到 latest）`);
+            const version = `${match[1]}.${match[2]}.${match[3]}`;
+
+            let tagType = '';
+            try {
+              git('rev-parse', '--verify', '-q', `refs/tags/${tag}`);
+              tagType = git('cat-file', '-t', `refs/tags/${tag}`);
+            } catch {
+              fail(`tag ${tag} 在检出仓库中不存在，请先推送 tag`);
+            }
+            if (tagType !== 'tag') fail(`tag ${tag} 不是附注 tag（annotated tag）；请按仓库发布约定创建附注 tag`);
+            const tagCommit = git('rev-parse', `refs/tags/${tag}^{commit}`);
+            const head = git('rev-parse', 'HEAD');
+            if (tagCommit !== head) fail(`检出 HEAD ${head} 不是 tag ${tag} 指向的提交 ${tagCommit}`);
+
+            if (eventName === 'workflow_dispatch') {
+              const repo = process.env.GITHUB_REPOSITORY;
+              const res = await fetch(`https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, {
+                headers: {
+                  accept: 'application/vnd.github+json',
+                  authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+                  'x-github-api-version': '2022-11-28',
+                  'user-agent': 'dsh-knowu-publish-workflow',
+                },
+                signal: AbortSignal.timeout(15000),
+              });
+              if (res.status === 404) fail(`GitHub Release ${tag} 不存在；手动补发仅支持已有已发布正式 Release 的 tag`);
+              if (!res.ok) fail(`查询 GitHub Release ${tag} 失败：HTTP ${res.status}`);
+              const release = await res.json();
+              if (release.draft || release.prerelease) fail(`GitHub Release ${tag} 是 draft 或 prerelease，不发布到 latest`);
+            }
+
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            if (pkg.name !== 'dsh-knowu') fail(`package.json name=${pkg.name}，期望 dsh-knowu`);
+            if (pkg.private === true) fail('package.json 标记了 private，不能发布');
+            if (pkg.version !== version) fail(`package.json version=${pkg.version} 与 tag ${tag}（${version}）不一致`);
+            const repositoryUrl = pkg.repository && pkg.repository.url;
+            if (!repositoryUrl) fail('package.json 缺少 repository.url（npm provenance 需要）');
+            const normalize = (url) => String(url).replace(/^git\+/, '').replace(/\.git$/, '').replace(/\/$/, '');
+            const expected = `https://github.com/${process.env.GITHUB_REPOSITORY}`;
+            if (normalize(repositoryUrl) !== expected) {
+              fail(`package.json repository.url=${repositoryUrl} 与 ${expected} 大小写/地址不一致（npm provenance 要求精确匹配）`);
+            }
+
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\n`);
+            console.log(`发布目标：${pkg.name}@${version}（tag ${tag}，提交 ${head}）`);
+          })().catch((error) => {
+            console.error(`::error::${error && error.stack ? error.stack : error}`);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Check package contents
+        env:
+          EXPECTED_VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          set -euo pipefail
+          PACK_JSON="${RUNNER_TEMP}/pack.json"
+          npm pack --dry-run --json > "$PACK_JSON"
+          PACK_JSON="$PACK_JSON" node - <<'NODE'
+          const fs = require('node:fs');
+          const [pack] = JSON.parse(fs.readFileSync(process.env.PACK_JSON, 'utf8'));
+          if (pack.name !== 'dsh-knowu') { console.error(`::error::npm pack name=${pack.name}`); process.exit(1); }
+          if (pack.version !== process.env.EXPECTED_VERSION) {
+            console.error(`::error::npm pack version=${pack.version}，期望 ${process.env.EXPECTED_VERSION}`);
+            process.exit(1);
+          }
+          const files = pack.files.map((item) => item.path);
+          const required = ['package.json','index.mjs','bin/knowu-mcp.mjs','bin/dsh-knowu-access.mjs','plugin/generated/stable-core.mjs','plugin/generated/parameters.mjs','plugin/lib/runtime-bootstrap.mjs','plugin/user-guide.md','cordis.patch.yml','config/runtime_manifest.json','model_manifest.json','docs/install.md','docs/user-guide.md','README.md'];
+          const missing = required.filter((file) => !files.includes(file));
+          if (missing.length) { console.error(`::error::npm 包缺少必需文件：${missing.join(', ')}`); process.exit(1); }
+          const forbidden = files.filter((file) => /(^|\/)(evidence|release)\//.test(file) || /(^|\/)(docs\/(architecture|reports|gates|contracts|verification|acceptance))/.test(file));
+          if (forbidden.length) { console.error(`::error::npm 包包含不应发布的文件：${forbidden.join(', ')}`); process.exit(1); }
+          console.log(`npm 包成员检查通过：${pack.name}@${pack.version}，${files.length} 个文件，${pack.size} 字节（解包 ${pack.unpackedSize} 字节）`);
+          NODE
+
+      - name: Check npm registry for existing version
+        id: npmcheck
+        env:
+          PKG: dsh-knowu
+          VER: ${{ steps.target.outputs.version }}
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'NODE'
+          import { appendFileSync } from 'node:fs';
+
+          const pkg = process.env.PKG;
+          const ver = process.env.VER;
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const url = `https://registry.npmjs.org/${encodeURIComponent(pkg)}/${encodeURIComponent(ver)}`;
+          let lastErr = '';
+          for (let attempt = 1; attempt <= 5; attempt += 1) {
+            try {
+              const res = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+              if (res.status === 200) {
+                console.log(`npm 已有 ${pkg}@${ver}，将幂等跳过发布并复核`);
+                appendFileSync(process.env.GITHUB_OUTPUT, 'exists=true\n');
+                process.exit(0);
+              }
+              if (res.status === 404) {
+                console.log(`npm 尚无 ${pkg}@${ver}（registry 返回 404）`);
+                appendFileSync(process.env.GITHUB_OUTPUT, 'exists=false\n');
+                process.exit(0);
+              }
+              lastErr = `HTTP ${res.status}`;
+            } catch (error) {
+              lastErr = error && error.message ? error.message : String(error);
+            }
+            console.log(`查询 npm registry 失败（第 ${attempt} 次）：${lastErr}`);
+            if (attempt < 5) await sleep(attempt * 2000);
+          }
+          console.error(`::error::无法确认 npm registry 状态（网络失败不按未发布处理）：${lastErr}`);
+          process.exit(1);
+          NODE
+
+      - name: Publish to npm (Trusted Publishing + provenance)
+        if: steps.npmcheck.outputs.exists != 'true'
+        run: npm publish --provenance --access public --tag latest
+
+      - name: Report existing version (idempotent skip, never overwrite)
+        if: steps.npmcheck.outputs.exists == 'true'
+        env:
+          PKG: dsh-knowu
+          VER: ${{ steps.target.outputs.version }}
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'NODE'
+          const pkg = process.env.PKG;
+          const ver = process.env.VER;
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          let doc = null;
+          let lastErr = '';
+          for (let attempt = 1; attempt <= 5; attempt += 1) {
+            try {
+              const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(pkg)}`, {
+                headers: { accept: 'application/json' },
+                signal: AbortSignal.timeout(15000),
+              });
+              if (res.ok) { doc = await res.json(); break; }
+              lastErr = `HTTP ${res.status}`;
+            } catch (error) {
+              lastErr = error && error.message ? error.message : String(error);
+            }
+            if (attempt < 5) await sleep(attempt * 2000);
+          }
+          if (!doc) { console.error(`::error::读取 npm registry 失败：${lastErr}`); process.exit(1); }
+          const target = doc.versions && doc.versions[ver];
+          const distTags = doc['dist-tags'] || {};
+          const provenance = Boolean(target && target.dist && target.dist.attestations);
+          console.log(`幂等跳过：npm 已有 ${pkg}@${ver}，不覆盖已发布版本`);
+          console.log(`dist-tags：${JSON.stringify(distTags)}（latest 当前指向 ${distTags.latest ?? '（无）'}）`);
+          console.log(`provenance：${provenance ? '有' : '无'}`);
+          if (!provenance) console.log('::warning::既有版本没有 provenance 证明，仅报告不阻断');
+          else if (distTags.latest !== ver) console.log(`::warning::dist-tag latest 当前指向 ${distTags.latest ?? '（无）'}，不自动调整`);
+          NODE
+
+      - name: Verify npm registry after publish
+        if: steps.npmcheck.outputs.exists != 'true'
+        env:
+          PKG: dsh-knowu
+          VER: ${{ steps.target.outputs.version }}
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'NODE'
+          const pkg = process.env.PKG;
+          const ver = process.env.VER;
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          let doc = null;
+          for (let attempt = 1; attempt <= 12; attempt += 1) {
+            try {
+              const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(pkg)}`, {
+                headers: { accept: 'application/json' },
+                signal: AbortSignal.timeout(15000),
+              });
+              if (res.ok) {
+                const parsed = await res.json();
+                if (parsed.versions && parsed.versions[ver]) { doc = parsed; break; }
+              }
+              console.log(`registry 尚未出现 ${pkg}@${ver}（第 ${attempt} 次）`);
+            } catch (error) {
+              console.log(`查询 npm registry 失败（第 ${attempt} 次）：${error && error.message ? error.message : error}`);
+            }
+            if (attempt < 12) await sleep(5000);
+          }
+          if (!doc) {
+            console.log('::warning::npm publish 命令已成功，但 registry 传播超时，请稍后人工核对 npm registry 与 provenance');
+            process.exit(0);
+          }
+          const target = doc.versions[ver];
+          const distTags = doc['dist-tags'] || {};
+          const provenance = Boolean(target && target.dist && target.dist.attestations);
+          console.log(`npm 已可查询：${pkg}@${ver}`);
+          console.log(`dist-tags：${JSON.stringify(distTags)}（期望 latest 指向 ${ver}）`);
+          console.log(`provenance：${provenance ? '有' : '无'}`);
+          if (!provenance) { console.error('::error::缺少 provenance 证明（dist.attestations）'); process.exit(1); }
+          if (distTags.latest !== ver) console.log(`::warning::dist-tag latest 当前指向 ${distTags.latest ?? '（无）'}，请人工确认`);
+          NODE
