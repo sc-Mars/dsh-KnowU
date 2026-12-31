@@ -1,6 +1,90 @@
 {
   "name": "dsh-knowu",
-  "version": "0.0.0",
-  "description": "KnowU v5 rewrite: local-first personal memory and knowledge service",
-  "license": "AGPL-3.0-only"
+  "version": "5.0.0",
+  "description": "KnowU v5 DSH plugin: local-first memory engine bundle (managed prompt block, MCP stdio proxy, single-instance reuse)",
+  "license": "AGPL-3.0-only",
+  "author": "KnowU contributors",
+  "homepage": "https://github.com/sc-Mars/dsh-KnowU#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sc-Mars/dsh-KnowU.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sc-Mars/dsh-KnowU/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "memory",
+    "mcp",
+    "plugin",
+    "knowledge",
+    "local-first"
+  ],
+  "type": "module",
+  "packageManager": "npm@11.16.0",
+  "bin": {
+    "dsh-knowu-access": "./bin/dsh-knowu-access.mjs"
+  },
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses",
+    "index.mjs",
+    "bin",
+    "plugin",
+    "cordis.patch.yml",
+    "locale",
+    "config/runtime_manifest.json",
+    "config/app.example.json",
+    "config/parameters.json",
+    "model_manifest.json",
+    "docs/install.md",
+    "docs/user-guide.md",
+    "docs/configuration.md",
+    "docs/agent-install.md",
+    "docs/design.md",
+    "docs/reference/parameters.md",
+    "spec/README.md",
+    "spec/ct01_engine_mcp_tools.json",
+    "spec/ct02_internal_http.json",
+    "spec/ct03_prompt_block.json",
+    "spec/runtime-interface.appendix.json",
+    "CHANGELOG.md",
+    "README.md",
+    "components.json",
+    "common/**/*.py",
+    "composition/**/*.py",
+    "m1_memory_core/**/*.py",
+    "m1_memory_core/storage/migrations/*.sql",
+    "m2_memory_policy/**/*.py",
+    "m2_memory_policy/parameters/registry.json",
+    "m3_data_governance/**/*.py",
+    "m4_channels_hosts/**/*.py",
+    "m4_channels_hosts/mcp/tool_specs.json",
+    "m5_platform/**/*.py",
+    "m6_experience/README.md"
+  ],
+  "engines": {
+    "node": ">=24",
+    "dsh": "^0.4.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test:python": "python -m unittest discover -s tests -t .",
+    "verify:plugin-generated": "node scripts/generate_plugin_generated.mjs --check",
+    "test:plugin": "node --test \"tests/plugin/*.test.mjs\"",
+    "verify:plugin": "node scripts/generate_plugin_generated.mjs --check && node --test \"tests/plugin/*.test.mjs\"",
+    "test": "npm run test:python && npm run verify:plugin"
+  }
 }

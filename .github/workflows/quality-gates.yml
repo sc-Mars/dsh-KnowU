@@ -1,0 +1,65 @@
+name: quality-gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
+
+      - name: Frozen Node install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Verify Python lock and frozen install
+        run: |
+          uv lock --check
+          uv sync --frozen
+
+      - name: Build Python wheel
+        run: uv build --out-dir ci-dist
+
+      - name: Python unit tests
+        run: python -m unittest discover -s tests -t .
+
+      - name: Generated plugin modules are fresh
+        run: node scripts/generate_plugin_generated.mjs --check
+
+      - name: Plugin Node tests
+        run: node --test "tests/plugin/*.test.mjs"
+
+      - name: Package member check
+        run: |
+          npm pack --dry-run --json > pack.json
+          node -e "
+          const fs = require('node:fs');
+          const p = JSON.parse(fs.readFileSync('pack.json', 'utf8'))[0];
+          const files = p.files.map(f => f.path);
+          const required = ['package.json','index.mjs','bin/knowu-mcp.mjs','bin/dsh-knowu-access.mjs','plugin/generated/stable-core.mjs','plugin/generated/parameters.mjs','plugin/lib/runtime-bootstrap.mjs','plugin/user-guide.md','cordis.patch.yml','config/runtime_manifest.json','model_manifest.json','docs/install.md','docs/user-guide.md','README.md'];
+          const missing = required.filter(f => !files.includes(f));
+          if (missing.length) { console.error('missing package members:', missing); process.exit(1); }
+          const forbidden = files.filter(f => /(^|\/)(evidence|release)\//.test(f) || /(^|\/)(docs\/(architecture|reports|gates|contracts|verification|acceptance))/.test(f));
+          if (forbidden.length) { console.error('forbidden package members:', forbidden); process.exit(1); }
+          console.log('package members ok:', files.length, 'files,', p.size, 'bytes packed');
+          "

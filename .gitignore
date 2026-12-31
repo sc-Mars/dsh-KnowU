@@ -1,5 +1,10 @@
 # dependencies
 node_modules/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+data/
 
 # build output
 dist/
@@ -9,6 +14,8 @@ out/
 # logs
 *.log
 npm-debug.log*
+*.tgz
+pack.json
 
 # env / secrets
 .env
@@ -25,3 +32,6 @@ Thumbs.db
 .cache/
 coverage/
 *.tsbuildinfo
+
+# test-only non-temporary workspace roots (canonical scene tests reject temp paths)
+.knowu-test-workspaces/

@@ -1,0 +1,135 @@
+"""M2 write policy component: write gates, duplicate decisions, U/A/P edge policy and service.
+
+component_id: m2_memory_policy.write
+change_reason: 承载写入闸门、查重三选一、U/A/P 边通道与合成策略，并以 M1 存储引擎为唯一落库入口；向检索层提供反馈与全文链接端口适配。
+"""
+
+from .audit import GateAuditLog, append_jsonl, utc_now_rfc3339
+from .duplicates import apply_duplicate_decision, classify_candidates, compute_duplicate_candidates
+from .edges import (
+    channel_evidence_ok,
+    channel_step,
+    compose_related_weight,
+    confidence_label,
+    edge_exists,
+    edge_floor_pass,
+    ensure_channel_evidence,
+    evaluate_related_edge,
+    feedback_evidence,
+    plan_feedback_edges,
+    retrieval_p_evidence,
+    validate_creation_signals,
+)
+from .errors import (
+    CHANNEL_EVIDENCE_REQUIRED_CODE,
+    EDGE_VALIDATION_CODE,
+    FEEDBACK_EVENT_INVALID_CODE,
+    GATE_BLOCKED_CODE,
+    GATE_UNAVAILABLE_CODE,
+    NODE_NOT_FOUND_CODE,
+    WRITE_REQUEST_INVALID_CODE,
+    GateEvaluationError,
+    PolicyError,
+)
+from .gates import RULE_SPECS, RULE_STAGE, STAGE_ORDER, evaluate_write
+from .note_taking import (
+    NOTE_SCOPE_KEYS,
+    PROACTIVE_SOURCE_KINDS,
+    NoteTakingPolicyError,
+    NoteTakingSettings,
+    NoteWriteLimiter,
+    contains_sensitive_content,
+    load_note_taking_settings,
+    safe_default_note_taking_settings,
+)
+from .params import (
+    PARAMETER_KEYS,
+    ParameterSource,
+    PolicyParams,
+    load_policy_params,
+    params_from_mapping,
+    resolve_policy_params,
+)
+from .retrieval_ports import FullTierLinkPort, WriteFeedbackPort
+from .service import WritePolicyService
+from .text import (
+    body_similarity,
+    classify_provenance,
+    is_anchor_id,
+    normalize_body_exact,
+    normalize_title,
+    short_id,
+    string_similarity,
+    title_similarity,
+)
+from .validation import (
+    has_event_source,
+    is_non_empty_str,
+    is_valid_evidence_item,
+    is_valid_evidence_list,
+    is_valid_source_ref,
+)
+
+__all__ = [
+    "CHANNEL_EVIDENCE_REQUIRED_CODE",
+    "EDGE_VALIDATION_CODE",
+    "FEEDBACK_EVENT_INVALID_CODE",
+    "GATE_BLOCKED_CODE",
+    "GATE_UNAVAILABLE_CODE",
+    "NODE_NOT_FOUND_CODE",
+    "NOTE_SCOPE_KEYS",
+    "NoteTakingPolicyError",
+    "NoteTakingSettings",
+    "NoteWriteLimiter",
+    "PARAMETER_KEYS",
+    "PROACTIVE_SOURCE_KINDS",
+    "RULE_SPECS",
+    "RULE_STAGE",
+    "STAGE_ORDER",
+    "WRITE_REQUEST_INVALID_CODE",
+    "GateAuditLog",
+    "GateEvaluationError",
+    "FullTierLinkPort",
+    "ParameterSource",
+    "PolicyError",
+    "PolicyParams",
+    "WritePolicyService",
+    "WriteFeedbackPort",
+    "append_jsonl",
+    "apply_duplicate_decision",
+    "body_similarity",
+    "channel_evidence_ok",
+    "channel_step",
+    "classify_candidates",
+    "classify_provenance",
+    "compose_related_weight",
+    "compute_duplicate_candidates",
+    "confidence_label",
+    "contains_sensitive_content",
+    "edge_exists",
+    "edge_floor_pass",
+    "ensure_channel_evidence",
+    "evaluate_related_edge",
+    "evaluate_write",
+    "feedback_evidence",
+    "has_event_source",
+    "is_anchor_id",
+    "is_non_empty_str",
+    "is_valid_evidence_item",
+    "is_valid_evidence_list",
+    "is_valid_source_ref",
+    "load_note_taking_settings",
+    "safe_default_note_taking_settings",
+    "load_policy_params",
+    "normalize_body_exact",
+    "normalize_title",
+    "params_from_mapping",
+    "plan_feedback_edges",
+    "resolve_policy_params",
+    "retrieval_p_evidence",
+    "short_id",
+    "string_similarity",
+    "title_similarity",
+    "utc_now_rfc3339",
+    "validate_creation_signals",
+]

@@ -1,0 +1,101 @@
+# KnowU 用户手册（v5.0.0 V1）
+
+> 逻辑标识：`plugin:user-guide`。本手册随包交付，按需读取；不会作为稳定核心常驻文本注入每轮提示词。
+
+## 主动记笔记与 M2 可调规则（KU-PRD-C-6000）
+
+- 助手不等用户说「记住」也会主动识别值得记的内容（偏好、规则/约束、纠正与决策承诺、稳定事实、可复用经验、任务上下文、接受/拒绝/反馈等），并遵守不记边界：寒暄闲聊、临时草稿、未确认猜测、凭据/密钥/高敏隐私、整段原文、重复内容、可直接获取且无长期价值的内容不记。写入前查重、带来源/证据指针；常见凭据/密钥按模式尽力检测并拒绝（非完整 DLP，请勿写入高敏信息）。
+- 「主动记笔记」规则段不是硬编码提示词：由 M2 注册表 `note_taking.*`（`enabled/proactivity/trigger_mode/scope/min_confidence/require_source/max_writes_per_turn/max_writes_per_session/default_retention/sensitive_capture/rule_version/prompt_template_version`）单一参数源动态渲染，注入 MCP `instructions` 与托管块。DSH 下修改 `note_taking.*` 后：引擎 MCP `instructions` 在下一次 `initialize` 时热重载更新；`AGENTS.md` 托管块由插件自动幂等刷新——插件启动/重载后异步刷新一次；下一次新 DSH 会话创建时（`agent/created`，会话就绪前）刷新；已开会话在下一轮用户输入开始（step 1）时微任务检查刷新（不阻塞当轮，step≥2 不触发；当轮是否已读旧块取决于宿主提示拼装时机，至少下一轮/下一会话可见）。仅当渲染内容相对现有托管块有变化时才写：写前备份、锁内原子替换；参数/内容未变时不写（字节稳定、无备份）；读取/渲染/锁失败时保留旧块并告警，不阻塞会话。自动刷新不会创建或修复缺失/结构异常的托管块——初始接入或结构异常仍需显式执行 `dsh-knowu-access apply`。引擎侧规则渲染失败时降级为内置安全默认并告警。
+- `note_taking.enabled=false`：不注入主动记规则段、模型声明的主动写入返回 `E_NOTE_TAKING_DISABLED`，用户明示保存（模型声明 `user_direct`/`user_confirmed`）仍正常；用户明示保存也不计入主动写入限流。注意 `source` 是模型声明的语义字段，不是宿主认证，模型仍可能声明 `user_direct` 绕过主动开关/限流（凭据拒绝与来源格式闸门仍在）。主动写入超每轮/每会话上限返回 `E_NOTE_TAKING_RATE_LIMITED`（含 scope/limit/hint）。
+- 修改参数用 MCP `settings_list/settings_get/settings_set/settings_reset`（说明影响并显式确认；`note_taking.enabled` 与 `sensitive_capture` 等需一次性确认）；修改其他 `note_taking.*` 自动递增 `note_taking.rule_version`。无需改代码即可关闭或回滚规则。
+- 自动提醒由 DSH 插件接口驱动，**以最新一条用户消息为检索种子**（不是时间线任务计划/任务名/下一步描述）；命中后把相关记忆标题与 id 注入当前步上下文（不增加模型轮次），按 id 钻取正文即可。
+- 自动注入块只含 `短id｜标题｜来源类别` 与 `rcpt`，**不含正文**；默认只注入来源类别为 `user_direct`/`user_confirmed` 的节点，`agent_inferred`/`external_import` 只标注来源、不自动注入但可被 `query_memory` 主动查询。场景由会话工作区路径自动识别/首次创建，不需要先 `list_scenes`，也不传 `scene_id`。
+
+## 工具命名与兼容（v5.0.0）
+
+- 归档单条记忆的规范名是 `archive_memory`（旧名 `delete_memory` 已弃用，仅作兼容别名保留）。它执行的是可恢复归档（节点置为 `archived`，数据保留、非物理删除），流程要求先 `preview=true` 做只读预览并取得一次性 `confirm_token`，再携带 `confirm=true`、`confirm_token` 与 `confirmed_by=user:<id>` 执行；默认拒绝 Agent 直接执行。**确认边界**：`confirmed_by`/`confirm_token` 是模型可声明的语义字段与一次性流程令牌，不是宿主密码学验证，调用者仍可能是模型；真正确认依赖宿主对话。
+- 恢复已归档节点的规范名是 `restore_memory`（旧名 `restore_card` 已弃用，仅作兼容别名保留）。
+- 旧名 `delete_memory` / `restore_card` 调用仍可用，但 MCP 工具描述与返回中的 `deprecation` 字段会明确提示弃用并指向新名；新代码请使用新名。
+
+## 模型获取与联网例外
+
+KnowU 默认只在本机运行。记忆写入、检索、详情、反馈与注入的本机处理在 KnowU 自身完成，**KnowU 不把记忆内容、用户原文或查询上传外部服务器、无额外上报**；但记忆标题/正文被宿主选入上下文后会随宿主对话进入你正在使用的模型（若宿主模型是云端，模型提供方会收到该对话内容，属宿主通道，不归 KnowU 控制）。v5.0.0 由 KnowU 发起的出网只有两类白名单例外（版本检查与自动升级已规划于 v5.4.0 的受控出网白名单 KU-PRD-C-6005，本版不包含、不发起相关外联）：
+
+1. **嵌入模型下载（BAAI/bge-m3）**：只从配置的模型分发源白名单获取（`model.embedding.sources`，
+   默认 `https://hf-mirror.com` → `https://modelscope.cn`（魔搭）→ `https://huggingface.co`，按顺序自动回退；
+   ModelScope 使用清单声明的 `/models/.../resolve/master/...` 直链），并且**只请求
+   `model_manifest.json` 清单内的 12 个文件，约 2.3GB（2,295,419,991 字节）**；每个文件按清单校验大小与
+   SHA-256。请求不携带记忆内容、用户原文或查询，不带 Cookie/鉴权，也不做版本检查或自动升级（v5.0.0 不含版本检查/自动升级；该能力已规划于 v5.4.0 的受控出网白名单 KU-PRD-C-6005，本版不启用、不发起相关外联）。
+   真实外网下载尚未实测（待实际公开发布并完成公网/干净机首启验证后更新）。
+2. **V1 便携运行时首次引导**：只在首次安装时按清单先从 ModelScope（魔搭，国内）公开数据集下载运行时归档（仅第三方运行环境：Python 解释器与第三方依赖，26,824 个文件），失败后回退 GitHub Releases 资产，校验归档 SHA-256 与逐文件清单；KnowU 自己的 Python 引擎源码随插件包分发，首次启动时由插件同步到运行时目录的 `engine_src/`（插件升级后新引擎源码在下次引擎启动 / 重启 DSH 后生效，旧引擎运行中先复用现有进程，无需重下运行时），不碰记忆数据。公开分发与真实外网下载尚未实测（待运行时归档实际公开发布并完成公网/干净机首启验证后更新）。
+
+复用宿主已有模型或已安装就绪的模型时不再下载。v5.0.0 不包含版本检查与自动升级；版本检查/自动升级已规划于 v5.4.0 的受控出网白名单（KU-PRD-C-6005），不属于本版已启用能力。
+
+### 首次运行联网提示
+
+首次启动引擎时，KnowU 调用 `show_network_exception_notice()` 记录首启标记，并在首次
+`memory_status` 调用的 additive 输出里返回一次 `network_notice` 字段（含 `notice_id`、`first_time: true`
+与 `text` 说明）；后续调用不再重复下发。也可以随时用 `dsh-knowu-access model status` 查看联网说明与当前
+模型状态。
+
+### 查看下载进度
+
+```powershell
+$cli = Join-Path $env:DSH_PROFILE_DIR "node_modules\dsh-knowu\bin\dsh-knowu-access.mjs"
+$env:ELECTRON_RUN_AS_NODE = "1"
+& $env:DSH_NODE_EXECUTABLE $cli model status --json
+```
+
+返回模型状态、下载进度与自动下载开关：`state`（`absent` 未下载 / `warming` 下载与预热中 /
+`ready` 已就绪 / `failed` 失败）、`warmup`、`model_ready`、`auto_download`、`verified_files`/`total_files`、
+`bytes_verified`/`bytes_total`、`downloaded_bytes`、`reason_code`/`reason_message`、`retryable`、`updated_at`。
+同样的信息也通过 MCP `memory_status` 的 additive `model` 字段返回（不需要新增工具）。
+
+### 手动重试下载
+
+```powershell
+$cli = Join-Path $env:DSH_PROFILE_DIR "node_modules\dsh-knowu\bin\dsh-knowu-access.mjs"
+$env:ELECTRON_RUN_AS_NODE = "1"
+& $env:DSH_NODE_EXECUTABLE $cli model retry --json
+```
+
+手动触发/重试下载（即使自动下载已关闭也允许手动重试）。模型处于 `failed` 时可按 `reason_code` 排查
+（如网络不可用、磁盘空间不足、校验失败）后重试；下载进行中会如实显示进度，不阻塞记忆写入与关键词检索。
+该命令需要引擎正在运行；未运行时请先启动引擎。
+
+### 关闭与重新开启自动下载
+
+```powershell
+$cli = Join-Path $env:DSH_PROFILE_DIR "node_modules\dsh-knowu\bin\dsh-knowu-access.mjs"
+$env:ELECTRON_RUN_AS_NODE = "1"
+& $env:DSH_NODE_EXECUTABLE $cli model auto-download off --json   # 关闭自动下载（持久化）
+& $env:DSH_NODE_EXECUTABLE $cli model auto-download on --json    # 重新开启自动下载（持久化）
+```
+
+- 开关保存在模型状态目录（默认 `{plugin_dir}/runtime/.knowu-state/preferences.json`，可用
+  `KNOWU_MODEL_INSTALL_ROOT` 覆盖）的 `auto_download` 字段；不是 M2 参数键，不改变默认来源门控。
+- **关闭后**，之后的自动触发（`ensure_ready(manual=False)`）会直接返回 `auto_download_disabled`，
+  **不发起任何下载请求**；需要时仍可用 `model retry` 手动下载。
+- **关闭不影响已经就绪的推理**（`ready` 模型继续提供语义检索）；若模型尚未就绪，语义检索会降级为
+  关键词检索，写入、关键词检索、详情、主动查询与反馈仍可用。重新开启后，下一次自动触发/手动重试可恢复下载。
+- 引擎未运行时，`model auto-download on|off` 会直接写入上述 `preferences.json`，下次引擎启动即按新开关生效；
+  `model status` 回退读取已持久化的状态文件快照。
+
+### 相关安装与接入命令
+
+`dsh-knowu-access` 是包内 CLI 名，**不在 PATH**；DSH 会话没有系统 Node 时 `.cmd` shim 也不可用。用 DSH 自带运行时直接执行已安装包内 `.mjs`：
+
+```powershell
+$cli = Join-Path $env:DSH_PROFILE_DIR "node_modules\dsh-knowu\bin\dsh-knowu-access.mjs"
+if (-not (Test-Path $cli)) { throw "未找到已安装的 dsh-knowu CLI：$cli（先安装插件，或把 DSH_PROFILE_DIR 指向目标 profile）" }
+$env:ELECTRON_RUN_AS_NODE = "1"
+& $env:DSH_NODE_EXECUTABLE $cli apply --json      # 最小接入（写托管块；按需停用旧 hooks/竞争性 knowu MCP 条目，写前备份）
+& $env:DSH_NODE_EXECUTABLE $cli rollback --json   # 首选：按 apply 收据撤销托管块/停用行/bundle 移除
+& $env:DSH_NODE_EXECUTABLE $cli unapply --json    # 只移除托管块（不撤销 profile 改动）
+& $env:DSH_NODE_EXECUTABLE $cli engine status --json  # 引擎 pid/port/health
+& $env:DSH_NODE_EXECUTABLE $cli stop --json       # 校验 pid+port 后安全停止引擎
+& $env:DSH_NODE_EXECUTABLE $cli selfcheck --hard-fail --json  # 三项自检（plugin_loaded / mcp_endpoint / memory_roundtrip）
+```
+
+安装、首次启动、接入与回滚的完整说明见随包 `docs/install.md`（仓库内为 `docs/install.md`）；本手册重点说明
+模型获取与联网例外，以及用户可发现的进度查看、手动重试与自动下载开关入口。

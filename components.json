@@ -1,0 +1,656 @@
+{
+  "schema_version": 1,
+  "format": "knowu.components.v1",
+  "authority": "组件/依赖/测试命令的唯一机器可读声明；代码地图由生成器从本文件与入口 docstring 自动汇总，禁止手写第二份全量清单。",
+  "modules": {
+    "m1_memory_core": {
+      "title": "M1 稳定记忆架构",
+      "directory": "m1_memory_core",
+      "role": "稳定对象、结构与不变量、存储与事务契约、稳定公共契约"
+    },
+    "m2_memory_policy": {
+      "title": "M2 常调记忆策略",
+      "directory": "m2_memory_policy",
+      "role": "策略规则与全仓唯一参数源（权重/阈值/开关/上限/默认值）"
+    },
+    "m3_data_governance": {
+      "title": "M3 数据内容与治理",
+      "directory": "m3_data_governance",
+      "role": "导入导出、归档/恢复、一次性迁移与对账"
+    },
+    "m4_channels_hosts": {
+      "title": "M4 配置：通道与宿主",
+      "directory": "m4_channels_hosts",
+      "role": "DSH 插件薄适配、MCP/内部 HTTP 本机入口、协议转换与本机回环约束"
+    },
+    "m5_platform": {
+      "title": "M5 平台层：交付与横切",
+      "directory": "m5_platform",
+      "role": "打包、便携运行时引导、模型清单下载管理、安装与自检基础"
+    },
+    "m6_experience": {
+      "title": "M6 体验与掌控",
+      "directory": "m6_experience",
+      "role": "V1 仅预留边界说明；不交付自有界面、DSH 面板或设置页",
+      "v1_code": false
+    },
+    "common": {
+      "title": "L0 跨域稳定基础",
+      "directory": "common",
+      "role": "跨域且稳定的基础契约与纯工具（不依赖业务模块）"
+    },
+    "composition": {
+      "title": "组合根",
+      "directory": "composition",
+      "role": "读取外置配置、显式构造并接线组件、启停与启动诊断"
+    }
+  },
+  "composition_root": {
+    "id": "composition.root",
+    "module": "composition",
+    "change_reason": "唯一组合根：读取外置配置、显式构造并接线组件、管理启停与启动诊断。",
+    "public_entry": {
+      "python": "composition",
+      "typescript": null
+    },
+    "declared_dependencies": {
+      "components": [
+        "common.diagnostics",
+        "m1_memory_core.storage",
+        "m2_memory_policy.parameters",
+        "m2_memory_policy.write",
+        "m3_data_governance.archive",
+        "m3_data_governance.migration",
+        "m4_channels_hosts.loopback",
+        "m5_platform.artifacts",
+        "m5_platform.download",
+        "m5_platform.model",
+        "m5_platform.runtime",
+        "m4_channels_hosts.runtime",
+        "m4_channels_hosts.mcp",
+        "m4_channels_hosts.http",
+        "m4_channels_hosts.engine",
+        "m4_channels_hosts.bridge",
+        "m1_memory_core.retrieval",
+        "m2_memory_policy.retrieval",
+        "m2_memory_policy.injection"
+      ],
+      "external": []
+    },
+    "tests": {
+      "command": "python -m unittest tests.composition.test_app tests.composition.test_architecture_boundaries",
+      "paths": [
+        "tests/composition/test_app.py",
+        "tests/composition/test_architecture_boundaries.py"
+      ]
+    },
+    "source_globs": [
+      "composition/**/*.py"
+    ]
+  },
+  "components": [
+    {
+      "component_id": "common.diagnostics",
+      "module": "common",
+      "change_reason": "提供全仓共享的结构化诊断值对象与可携带错误码的基础异常。",
+      "public_entry": {
+        "python": "common.diagnostics",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.common.test_diagnostics",
+        "paths": [
+          "tests/common/test_diagnostics.py"
+        ]
+      },
+      "source_globs": [
+        "common/diagnostics/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m1_memory_core.model",
+      "module": "m1_memory_core",
+      "change_reason": "承载冻结的节点/边稳定词汇与边界常量，只在记忆结构契约变更时修改。",
+      "public_entry": {
+        "python": "m1_memory_core.model",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m1_memory_core.test_model",
+        "paths": [
+          "tests/m1_memory_core/test_model.py"
+        ]
+      },
+      "source_globs": [
+        "m1_memory_core/model/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m1_memory_core.storage",
+      "module": "m1_memory_core",
+      "change_reason": "承载记忆库存储引擎：统一节点/三类边、唯一写入口、schema 迁移、sidecar、存储日志与账本快照重放。",
+      "public_entry": {
+        "python": "m1_memory_core.storage",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m1_memory_core.test_storage_pure tests.m1_memory_core.test_migrations tests.m1_memory_core.test_engine_nodes_scenes tests.m1_memory_core.test_engine_edges_ledger tests.m1_memory_core.test_storage_ops",
+        "paths": [
+          "tests/m1_memory_core/test_storage_pure.py",
+          "tests/m1_memory_core/test_migrations.py",
+          "tests/m1_memory_core/test_engine_nodes_scenes.py",
+          "tests/m1_memory_core/test_engine_edges_ledger.py",
+          "tests/m1_memory_core/test_storage_ops.py"
+        ]
+      },
+      "source_globs": [
+        "m1_memory_core/storage/**/*.py"
+      ],
+      "resources": [
+        "m1_memory_core/storage/migrations/0001_initial_v5.sql",
+        "m1_memory_core/storage/migrations/0002_edge_event_archive_segments.sql"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.parameters",
+      "module": "m2_memory_policy",
+      "change_reason": "管理全仓唯一业务参数注册表、外置覆盖加载校验与结构化参数诊断。",
+      "public_entry": {
+        "python": "m2_memory_policy.parameters",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m2_memory_policy.test_registry tests.m2_memory_policy.test_parameter_store tests.m2_memory_policy.test_generator",
+        "paths": [
+          "tests/m2_memory_policy/test_registry.py",
+          "tests/m2_memory_policy/test_parameter_store.py",
+          "tests/m2_memory_policy/test_generator.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/parameters/**/*.py"
+      ],
+      "resources": [
+        "m2_memory_policy/parameters/registry.json"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.write",
+      "module": "m2_memory_policy",
+      "change_reason": "承载写入闸门、查重三选一、U/A/P 边通道与合成策略，并以 M1 存储引擎为唯一落库入口；向检索层提供反馈与全文链接端口适配。",
+      "public_entry": {
+        "python": "m2_memory_policy.write",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage",
+          "m1_memory_core.retrieval"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m2_memory_policy.test_write_policy_gates tests.m2_memory_policy.test_write_policy_edges tests.m2_memory_policy.test_write_policy_service tests.m2_memory_policy.test_write_policy_composition tests.m2_memory_policy.test_write_retrieval_ports",
+        "paths": [
+          "tests/m2_memory_policy/test_write_policy_gates.py",
+          "tests/m2_memory_policy/test_write_policy_edges.py",
+          "tests/m2_memory_policy/test_write_policy_service.py",
+          "tests/m2_memory_policy/test_write_policy_composition.py",
+          "tests/m2_memory_policy/test_write_retrieval_ports.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/write/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m3_data_governance.migration",
+      "module": "m3_data_governance",
+      "change_reason": "管理一次性迁移/核对工具共用的行批次切分规则与迁移执行对账编排。",
+      "public_entry": {
+        "python": "m3_data_governance.migration",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m3_data_governance.test_migration tests.m3_data_governance.test_migration_service",
+        "paths": [
+          "tests/m3_data_governance/test_migration.py",
+          "tests/m3_data_governance/test_migration_service.py"
+        ]
+      },
+      "source_globs": [
+        "m3_data_governance/migration/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m3_data_governance.archive",
+      "module": "m3_data_governance",
+      "change_reason": "编排四类归档对象的权限、二次确认、批次回滚与审计留痕。",
+      "public_entry": {
+        "python": "m3_data_governance.archive",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m3_data_governance.test_archive_service",
+        "paths": [
+          "tests/m3_data_governance/test_archive_service.py"
+        ]
+      },
+      "source_globs": [
+        "m3_data_governance/archive/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m4_channels_hosts.loopback",
+      "module": "m4_channels_hosts",
+      "change_reason": "管理本机回环绑定约束与 engine_port 端口文件格式的纯协议规则。",
+      "public_entry": {
+        "python": "m4_channels_hosts.loopback",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m4_channels_hosts.test_loopback",
+        "paths": [
+          "tests/m4_channels_hosts/test_loopback.py"
+        ]
+      },
+      "source_globs": [
+        "m4_channels_hosts/loopback/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m5_platform.artifacts",
+      "module": "m5_platform",
+      "change_reason": "管理模型与便携运行时清单条目的相对路径安全、大小与哈希校验。",
+      "public_entry": {
+        "python": "m5_platform.artifacts",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m5_platform.test_artifacts",
+        "paths": [
+          "tests/m5_platform/test_artifacts.py"
+        ]
+      },
+      "source_globs": [
+        "m5_platform/artifacts/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.injection",
+      "module": "m2_memory_policy",
+      "change_reason": "注入门控与标题呈现：四类来源门控、条目上限与去重不补位、锚点排除与身份行、可见开关与无命中行为、曝光 rcpt 绑定及状态统计；并提供检索/存储端口适配。",
+      "public_entry": {
+        "python": "m2_memory_policy.injection",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.model",
+          "m1_memory_core.retrieval",
+          "m1_memory_core.storage"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m2_memory_policy.test_injection_policy tests.m2_memory_policy.test_injection_selection tests.m2_memory_policy.test_injection_service tests.m2_memory_policy.test_injection_compat tests.m2_memory_policy.test_injection_adapters",
+        "paths": [
+          "tests/m2_memory_policy/test_injection_policy.py",
+          "tests/m2_memory_policy/test_injection_selection.py",
+          "tests/m2_memory_policy/test_injection_service.py",
+          "tests/m2_memory_policy/test_injection_compat.py",
+          "tests/m2_memory_policy/test_injection_adapters.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/injection/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m1_memory_core.retrieval",
+      "module": "m1_memory_core",
+      "change_reason": "承载 V1 关键词与语义检索、两档返回与钻取、query_id 待反馈与节点参考原文链路，索引仅作可重建派生缓存。",
+      "public_entry": {
+        "python": "m1_memory_core.retrieval",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage",
+          "common.diagnostics"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m1_memory_core.test_retrieval_pure tests.m1_memory_core.test_retrieval_index tests.m1_memory_core.test_retrieval_degradation tests.m1_memory_core.test_retrieval_flow tests.m1_memory_core.test_retrieval_reference",
+        "paths": [
+          "tests/m1_memory_core/test_retrieval_pure.py",
+          "tests/m1_memory_core/test_retrieval_index.py",
+          "tests/m1_memory_core/test_retrieval_degradation.py",
+          "tests/m1_memory_core/test_retrieval_flow.py",
+          "tests/m1_memory_core/test_retrieval_reference.py"
+        ]
+      },
+      "source_globs": [
+        "m1_memory_core/retrieval/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.retrieval",
+      "module": "m2_memory_policy",
+      "change_reason": "从 M2 统一参数源读取检索与参考原文策略值并构造注入 M1 的设置对象。",
+      "public_entry": {
+        "python": "m2_memory_policy.retrieval",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.retrieval",
+          "m2_memory_policy.parameters"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m2_memory_policy.test_retrieval_settings",
+        "paths": [
+          "tests/m2_memory_policy/test_retrieval_settings.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/retrieval/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m5_platform.download",
+      "module": "m5_platform",
+      "change_reason": "管理模型与便携运行时的白名单分发源下载管线：清单与策略、多源回退、断点续传、同目标锁、有界重试、磁盘预检、逐文件校验与回环健康探针。",
+      "public_entry": {
+        "python": "m5_platform.download",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics",
+          "m5_platform.artifacts"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m5_platform.test_download_manifest tests.m5_platform.test_download_pipeline",
+        "paths": [
+          "tests/m5_platform/test_download_manifest.py",
+          "tests/m5_platform/test_download_pipeline.py"
+        ]
+      },
+      "source_globs": [
+        "m5_platform/download/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m5_platform.model",
+      "module": "m5_platform",
+      "change_reason": "管理嵌入模型生命周期：清单驱动下载、逐文件校验、warming→ready|failed 如实状态、进度与重试控制、自动下载开关、语义可用性降级映射与 bge-m3 本地推理后端；向检索层提供 EmbeddingPort 适配，并向用户入口提供进度/重试/自动下载控制与首次联网说明。",
+      "public_entry": {
+        "python": "m5_platform.model",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics",
+          "m5_platform.artifacts",
+          "m5_platform.download"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m5_platform.test_model_manager tests.m5_platform.test_bge_m3_runtime tests.m5_platform.test_model_wiring tests.m5_platform.test_model_controls",
+        "paths": [
+          "tests/m5_platform/test_model_manager.py",
+          "tests/m5_platform/test_bge_m3_runtime.py",
+          "tests/m5_platform/test_model_wiring.py",
+          "tests/m5_platform/test_model_controls.py"
+        ]
+      },
+      "source_globs": [
+        "m5_platform/model/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m5_platform.runtime",
+      "module": "m5_platform",
+      "change_reason": "管理便携运行时的首次引导（清单校验、安全解包、版本隔离私有目录）与单实例引擎拉起：先探测复用健康兼容引擎，锁内双检后仅拉起一个，不抢占端口。",
+      "public_entry": {
+        "python": "m5_platform.runtime",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m5_platform.artifacts",
+          "m5_platform.download"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m5_platform.test_runtime_provisioner tests.m5_platform.test_engine_supervisor",
+        "paths": [
+          "tests/m5_platform/test_runtime_provisioner.py",
+          "tests/m5_platform/test_engine_supervisor.py"
+        ]
+      },
+      "source_globs": [
+        "m5_platform/runtime/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m4_channels_hosts.runtime",
+      "module": "m4_channels_hosts",
+      "change_reason": "管理引擎端口选择与发布、engine_port 单源解析、回环 HTTP 传输与漂移重连。",
+      "public_entry": {
+        "python": "m4_channels_hosts.runtime",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics",
+          "m4_channels_hosts.loopback"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m4_channels_hosts.test_runtime",
+        "paths": [
+          "tests/m4_channels_hosts/test_runtime.py"
+        ]
+      },
+      "source_globs": [
+        "m4_channels_hosts/runtime/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m4_channels_hosts.mcp",
+      "module": "m4_channels_hosts",
+      "change_reason": "管理 MCP 工具面目录与分级治理、query/read 补字段、受控 feedback 归因限速幂等与错误信封。",
+      "public_entry": {
+        "python": "m4_channels_hosts.mcp",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics",
+          "m2_memory_policy.parameters",
+          "m4_channels_hosts.runtime"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m4_channels_hosts.test_mcp_tools tests.m4_channels_hosts.test_proxy tests.m4_channels_hosts.test_runtime_snapshots",
+        "paths": [
+          "tests/m4_channels_hosts/test_mcp_tools.py",
+          "tests/m4_channels_hosts/test_proxy.py",
+          "tests/m4_channels_hosts/test_runtime_snapshots.py"
+        ]
+      },
+      "source_globs": [
+        "m4_channels_hosts/mcp/**/*.py"
+      ],
+      "resources": [
+        "m4_channels_hosts/mcp/tool_specs.json"
+      ]
+    },
+    {
+      "component_id": "m4_channels_hosts.http",
+      "module": "m4_channels_hosts",
+      "change_reason": "管理本机内部 HTTP 路由边界、外置内部 token 鉴权、回环校验与统一错误信封。",
+      "public_entry": {
+        "python": "m4_channels_hosts.http",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics",
+          "m4_channels_hosts.loopback",
+          "m4_channels_hosts.runtime",
+          "m4_channels_hosts.mcp"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m4_channels_hosts.test_http tests.m4_channels_hosts.test_model_routes",
+        "paths": [
+          "tests/m4_channels_hosts/test_http.py",
+          "tests/m4_channels_hosts/test_model_routes.py"
+        ]
+      },
+      "source_globs": [
+        "m4_channels_hosts/http/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m4_channels_hosts.selfcheck",
+      "module": "m4_channels_hosts",
+      "change_reason": "管理引擎连接三层自检、状态如实聚合、selfcheck.json 原子落盘与退出码。",
+      "public_entry": {
+        "python": "m4_channels_hosts.selfcheck",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics",
+          "m2_memory_policy.parameters",
+          "m4_channels_hosts.mcp",
+          "m4_channels_hosts.runtime"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m4_channels_hosts.test_selfcheck",
+        "paths": [
+          "tests/m4_channels_hosts/test_selfcheck.py"
+        ]
+      },
+      "source_globs": [
+        "m4_channels_hosts/selfcheck/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m4_channels_hosts.engine",
+      "module": "m4_channels_hosts",
+      "change_reason": "承载冻结 MCP 工具的业务编排：记忆/场景读写与列表状态、检索结果呈现、归档确认与设置写通道。",
+      "public_entry": {
+        "python": "m4_channels_hosts.engine",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics",
+          "m1_memory_core.storage",
+          "m1_memory_core.retrieval",
+          "m2_memory_policy.parameters",
+          "m2_memory_policy.write",
+          "m2_memory_policy.injection",
+          "m3_data_governance.archive",
+          "m4_channels_hosts.mcp"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m4_channels_hosts.test_engine_facade",
+        "paths": [
+          "tests/m4_channels_hosts/test_engine_facade.py"
+        ]
+      },
+      "source_globs": [
+        "m4_channels_hosts/engine/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m4_channels_hosts.bridge",
+      "module": "m4_channels_hosts",
+      "change_reason": "DSH 插件宿主原文桥客户端：描述文件发现与回环安全校验、切片 HTTP 读取与冻结错误码映射。",
+      "public_entry": {
+        "python": "m4_channels_hosts.bridge",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics",
+          "m4_channels_hosts.runtime"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m4_channels_hosts.test_host_bridge",
+        "paths": [
+          "tests/m4_channels_hosts/test_host_bridge.py"
+        ]
+      },
+      "source_globs": [
+        "m4_channels_hosts/bridge/**/*.py"
+      ]
+    }
+  ]
+}

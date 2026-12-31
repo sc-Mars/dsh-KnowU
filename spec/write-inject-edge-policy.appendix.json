@@ -1,0 +1,2380 @@
+{
+  "schema_version": 1,
+  "contract_id": "KU-POL-CONTRACT-v5.0.0-pol1",
+  "contract_version": "1.0.0",
+  "status": "frozen",
+  "project": "KnowU",
+  "release_version": "v5.0.0",
+  "scope": "v5.0.0-V1",
+  "frozen_date": "2026-12-29",
+  "authority": {
+    "upstream": [
+      "KnowU v5.0.0 PRD (KU-PRD-C-####)",
+      "write policy contract (write gates, duplicate check, U/A/P synthesis, injection gating)",
+      "KU-MEM-CONTRACT-v5.0.0-mem1",
+      "KU-RT-CONTRACT-v5.0.0-rt1",
+      "KU-PLUGIN-CONTRACT",
+      "KU-ARCH-ENG-BASELINE v1.0.0"
+    ],
+    "prd_refs": [
+      "KU-PRD-C-5710",
+      "KU-PRD-C-5711",
+      "KU-PRD-C-5714",
+      "KU-PRD-C-5718",
+      "KU-PRD-C-5721",
+      "KU-PRD-C-5734",
+      "KU-PRD-C-5701",
+      "KU-PRD-C-5702",
+      "KU-PRD-C-5768",
+      "KU-PRD-C-5769"
+    ],
+    "related_prd_refs": [
+      "KU-PRD-C-5680",
+      "KU-PRD-C-5684",
+      "KU-PRD-C-5707",
+      "KU-PRD-C-5755",
+      "KU-PRD-C-5933"
+    ],
+    "rule_ids": [
+      "POL-*",
+      "WP-*",
+      "EG-*",
+      "INJ-*"
+    ],
+    "parameter_source_note": "本附录只登记契约面逻辑键、默认值与归组；运行期唯一默认值权威源为 M2 统一参数源。t1665_owned_mirror 是 memory-storage 参数的跨契约镜像；业务代码不得读取本 JSON 作为参数源或保留第二份默认值/兜底值。"
+  },
+  "boundaries": {
+    "v1_in_scope": [
+      "write_gate -> quality_gate -> source_required -> pre_write_gate",
+      "block/warn/off 外置分级与 fail-open 告警审计",
+      "duplicate_candidates 与 same_title 三选一（keep/supersede 可执行，merge 只返回选项、V1 不执行）",
+      "U/A/P 非负三通道、饱和步长、读时乘法合成、无建边总开关",
+      "edge.existence_threshold 启用 / edge.silent_zero_threshold 仅登记不启用 / edge.edge_floor 检索侧可选",
+      "注入三重门控（标题条数 n / 去重后不补位 / 四类来源默认前两类）、只注标题、锚点排除与图传播保留、身份行独立预算、可见开关与计数摘要、无命中差异、统计恒等式"
+    ],
+    "not_in_v1": [
+      "后台维护批调度与资源隔离（V1 无维护批；注入路径不获取维护锁）",
+      "静默置零/弱化与恢复（v5.1.0）",
+      "自动合并/拆分与合并回滚（v5.1.0）",
+      "节点自动抽象化",
+      "结构向上三级注入组成 structural_up.*（v5.2.0）",
+      "敏感度记录/判定/过滤",
+      "冷热分层/遗忘三态/自进化",
+      "自有 GUI/面板/设置页",
+      "新增节点类型/边类型/参数别名",
+      "恢复 deterministic_enabled 等建边总开关"
+    ]
+  },
+  "enums": {
+    "source_categories": [
+      "user_direct",
+      "user_confirmed",
+      "agent_inferred",
+      "external_import"
+    ],
+    "gate_levels": [
+      "block",
+      "warn",
+      "off"
+    ],
+    "gate_stages": [
+      "write_gate",
+      "quality_gate",
+      "source_required",
+      "pre_write_gate"
+    ],
+    "decisions": [
+      "allowed",
+      "allowed_with_warnings",
+      "blocked",
+      "fail_open_allowed"
+    ],
+    "duplicate_actions": [
+      "merge",
+      "supersede",
+      "keep"
+    ],
+    "chosen_actions": [
+      "keep",
+      "supersede"
+    ],
+    "recommended_actions": [
+      "merge",
+      "supersede",
+      "keep",
+      "update_existing"
+    ],
+    "confidence_labels": [
+      "high",
+      "medium",
+      "low",
+      "none"
+    ],
+    "edge_types": [
+      "related",
+      "structural",
+      "supersede"
+    ],
+    "channels": [
+      "U",
+      "A",
+      "P"
+    ],
+    "suggestion_actions": [
+      "rewrite",
+      "split",
+      "add_source",
+      "update_existing",
+      "choose_duplicate_action"
+    ],
+    "reason_codes": [
+      "title_missing",
+      "title_too_long",
+      "title_too_short",
+      "title_generic",
+      "body_too_long",
+      "reference_text_equals_body",
+      "granularity_multiple_units",
+      "empty_shell_without_source",
+      "body_equals_title",
+      "body_too_short",
+      "body_placeholder",
+      "source_missing",
+      "source_invalid",
+      "evidence_missing",
+      "evidence_invalid",
+      "retrieval_source_missing",
+      "exact_duplicate",
+      "same_title_decision_required",
+      "same_title_decision_invalid",
+      "duplicate_decision_invalid",
+      "merge_not_available_in_v1",
+      "gate_unavailable",
+      "near_title_similar",
+      "cross_scene_same_title"
+    ],
+    "fail_open_warning_codes": [
+      "gate_fail_open"
+    ],
+    "audit_kinds": [
+      "gate_blocked",
+      "gate_fail_open_allowed"
+    ]
+  },
+  "gate_rules": {
+    "write_chain": [
+      {
+        "stage": "write_gate",
+        "name": "写入闸门（颗粒度与格式校验）",
+        "order": 1
+      },
+      {
+        "stage": "quality_gate",
+        "name": "质量闸门（空壳与低质校验）",
+        "order": 2
+      },
+      {
+        "stage": "source_required",
+        "name": "来源必填校验",
+        "order": 3
+      },
+      {
+        "stage": "pre_write_gate",
+        "name": "写前门禁分级（exact / same_title / near_title）",
+        "order": 4
+      },
+      {
+        "stage": "persisted",
+        "name": "持久化（M1 EngineWritePort/NodeStore + 创建即连边）",
+        "order": 5
+      }
+    ],
+    "rules": [
+      {
+        "rule_id": "write.title_present",
+        "stage": "write_gate",
+        "order": 1,
+        "default_level": "block",
+        "hard_rule": true,
+        "configurable": false,
+        "level_param": null,
+        "reason_codes": [
+          "title_missing"
+        ],
+        "suggestion_action": "rewrite",
+        "params": [],
+        "summary": "标题去空白后非空"
+      },
+      {
+        "rule_id": "write.title_length",
+        "stage": "write_gate",
+        "order": 2,
+        "default_level": "block",
+        "hard_rule": true,
+        "configurable": false,
+        "level_param": null,
+        "reason_codes": [
+          "title_too_long"
+        ],
+        "suggestion_action": "rewrite",
+        "params": [
+          "node.title.max_chars"
+        ],
+        "summary": "去空白后标题长度 <= node.title.max_chars；不静默截断"
+      },
+      {
+        "rule_id": "write.title_specific",
+        "stage": "write_gate",
+        "order": 3,
+        "default_level": "warn",
+        "hard_rule": false,
+        "configurable": true,
+        "level_param": "gate.write.title_specific.level",
+        "reason_codes": [
+          "title_too_short",
+          "title_generic"
+        ],
+        "suggestion_action": "rewrite",
+        "params": [
+          "write.title.min_chars",
+          "write.title.generic_titles"
+        ],
+        "summary": "标题不空泛（最小长度 + 泛化词表）"
+      },
+      {
+        "rule_id": "write.body_length",
+        "stage": "write_gate",
+        "order": 4,
+        "default_level": "block",
+        "hard_rule": true,
+        "configurable": false,
+        "level_param": null,
+        "reason_codes": [
+          "body_too_long"
+        ],
+        "suggestion_action": "split",
+        "params": [
+          "node.body.max_chars"
+        ],
+        "summary": "正文长度 <= node.body.max_chars；不静默截断"
+      },
+      {
+        "rule_id": "write.reference_text_not_body",
+        "stage": "write_gate",
+        "order": 5,
+        "default_level": "block",
+        "hard_rule": true,
+        "configurable": false,
+        "level_param": null,
+        "reason_codes": [
+          "reference_text_equals_body"
+        ],
+        "suggestion_action": "rewrite",
+        "params": [],
+        "summary": "reference_text 非空时不得与 body 完全相等"
+      },
+      {
+        "rule_id": "write.granularity",
+        "stage": "write_gate",
+        "order": 6,
+        "default_level": "warn",
+        "hard_rule": false,
+        "configurable": true,
+        "level_param": "gate.write.granularity.level",
+        "reason_codes": [
+          "granularity_multiple_units"
+        ],
+        "suggestion_action": "split",
+        "params": [
+          "write.granularity.max_units",
+          "write.granularity.min_unit_chars",
+          "write.granularity.sentence_delimiters"
+        ],
+        "summary": "语句单元数超过 max_units 时给拆分提示"
+      },
+      {
+        "rule_id": "quality.empty_shell",
+        "stage": "quality_gate",
+        "order": 1,
+        "default_level": "block",
+        "hard_rule": true,
+        "configurable": false,
+        "level_param": null,
+        "reason_codes": [
+          "empty_shell_without_source"
+        ],
+        "suggestion_action": "add_source",
+        "params": [],
+        "summary": "空正文仅合法于 source_kind=retrieval_event 且 source_refs 含 event 的抽词空壳词节点"
+      },
+      {
+        "rule_id": "quality.body_equals_title",
+        "stage": "quality_gate",
+        "order": 2,
+        "default_level": "warn",
+        "hard_rule": false,
+        "configurable": true,
+        "level_param": "gate.quality.body_equals_title.level",
+        "reason_codes": [
+          "body_equals_title"
+        ],
+        "suggestion_action": "rewrite",
+        "params": [],
+        "summary": "非空正文归一化后不等于归一化标题"
+      },
+      {
+        "rule_id": "quality.body_too_short",
+        "stage": "quality_gate",
+        "order": 3,
+        "default_level": "warn",
+        "hard_rule": false,
+        "configurable": true,
+        "level_param": "gate.quality.body_too_short.level",
+        "reason_codes": [
+          "body_too_short"
+        ],
+        "suggestion_action": "rewrite",
+        "params": [
+          "write.low_quality.min_body_chars"
+        ],
+        "summary": "非空正文长度 >= 最小正文长度（合法空壳词节点豁免）"
+      },
+      {
+        "rule_id": "quality.body_placeholder",
+        "stage": "quality_gate",
+        "order": 4,
+        "default_level": "warn",
+        "hard_rule": false,
+        "configurable": true,
+        "level_param": "gate.quality.body_placeholder.level",
+        "reason_codes": [
+          "body_placeholder"
+        ],
+        "suggestion_action": "rewrite",
+        "params": [
+          "write.low_quality.placeholder_bodies"
+        ],
+        "summary": "正文不等于占位词"
+      },
+      {
+        "rule_id": "source.required",
+        "stage": "source_required",
+        "order": 1,
+        "default_level": "block",
+        "hard_rule": true,
+        "configurable": false,
+        "level_param": null,
+        "reason_codes": [
+          "source_missing",
+          "source_invalid"
+        ],
+        "suggestion_action": "add_source",
+        "params": [],
+        "summary": "source_refs 非空数组且逐项符合 SourceRef 结构"
+      },
+      {
+        "rule_id": "source.evidence_required",
+        "stage": "source_required",
+        "order": 2,
+        "default_level": "block",
+        "hard_rule": true,
+        "configurable": false,
+        "level_param": null,
+        "reason_codes": [
+          "evidence_missing",
+          "evidence_invalid"
+        ],
+        "suggestion_action": "add_source",
+        "params": [],
+        "summary": "evidence 非空数组且逐项符合 EvidenceItem 结构"
+      },
+      {
+        "rule_id": "source.retrieval_event_required",
+        "stage": "source_required",
+        "order": 3,
+        "default_level": "block",
+        "hard_rule": true,
+        "configurable": false,
+        "level_param": null,
+        "reason_codes": [
+          "retrieval_source_missing"
+        ],
+        "suggestion_action": "add_source",
+        "params": [],
+        "summary": "source_kind=retrieval_event 时 source_refs 必含非空 event 项"
+      },
+      {
+        "rule_id": "pre_write.exact_duplicate",
+        "stage": "pre_write_gate",
+        "order": 1,
+        "default_level": "block",
+        "hard_rule": false,
+        "configurable": true,
+        "level_param": "gate.pre_write.exact_duplicate.level",
+        "reason_codes": [
+          "exact_duplicate"
+        ],
+        "suggestion_action": "update_existing",
+        "params": [],
+        "summary": "同场景同归一化标题同正文重复；返回既有节点 id，建议更新"
+      },
+      {
+        "rule_id": "pre_write.same_title",
+        "stage": "pre_write_gate",
+        "order": 2,
+        "default_level": "block",
+        "hard_rule": false,
+        "configurable": true,
+        "level_param": "gate.pre_write.same_title.level",
+        "reason_codes": [
+          "same_title_decision_required",
+          "same_title_decision_invalid",
+          "duplicate_decision_invalid",
+          "merge_not_available_in_v1"
+        ],
+        "suggestion_action": "choose_duplicate_action",
+        "params": [
+          "dedupe.title_normalize.*",
+          "dedupe.body_similarity_merge_threshold",
+          "dedupe.max_candidates"
+        ],
+        "summary": "同场景同标题异内容：返回候选 + merge/supersede/keep 三选一；未选择前不静默合并/替代"
+      },
+      {
+        "rule_id": "pre_write.near_title",
+        "stage": "pre_write_gate",
+        "order": 3,
+        "default_level": "warn",
+        "hard_rule": false,
+        "configurable": true,
+        "level_param": "gate.pre_write.near_title.level",
+        "reason_codes": [
+          "near_title_similar",
+          "cross_scene_same_title"
+        ],
+        "suggestion_action": null,
+        "params": [
+          "dedupe.similarity_threshold",
+          "dedupe.cross_scene_hint",
+          "dedupe.max_candidates"
+        ],
+        "summary": "近标题候选提示；不阻断写入"
+      }
+    ],
+    "hard_rules": [
+      "write.title_present",
+      "write.title_length",
+      "write.body_length",
+      "write.reference_text_not_body",
+      "quality.empty_shell",
+      "source.required",
+      "source.evidence_required",
+      "source.retrieval_event_required"
+    ],
+    "configurable_rules": [
+      "write.title_specific",
+      "write.granularity",
+      "quality.body_equals_title",
+      "quality.body_too_short",
+      "quality.body_placeholder",
+      "pre_write.exact_duplicate",
+      "pre_write.same_title",
+      "pre_write.near_title"
+    ],
+    "fail_open": {
+      "key": "gate.fail_open.enabled",
+      "default": true,
+      "warning_code": "gate_fail_open",
+      "warnings_count_on_fail_open": 1,
+      "fail_closed_error": "E_GATE_UNAVAILABLE",
+      "scope": "仅门禁/查重评估服务自身运行时异常；M1 存储硬校验失败不适用",
+      "audit_kinds": [
+        "gate_blocked",
+        "gate_fail_open_allowed"
+      ]
+    }
+  },
+  "parameters": {
+    "owner": "m2_memory_policy",
+    "counts": {
+      "t1666_owned": 42,
+      "t1665_owned_mirror": 18,
+      "total_m2_keys": 60
+    },
+    "t1666_owned": [
+      {
+        "key": "write.title.min_chars",
+        "group": "write",
+        "type": "integer",
+        "default": 2,
+        "constraints": "1..64 且 <= node.title.max_chars",
+        "description": "标题最小 Unicode code point 数；短于该值触发 write.title_specific（默认 warn）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "write.title.generic_titles",
+        "group": "write",
+        "type": "array<string>",
+        "default": [
+          "笔记",
+          "记录",
+          "备忘",
+          "其他",
+          "杂项",
+          "待补充",
+          "总结"
+        ],
+        "constraints": "非空字符串数组（元素去重）",
+        "description": "标题空泛词表；归一化后命中的标题触发 write.title_specific（默认 warn）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "write.granularity.max_units",
+        "group": "write",
+        "type": "integer",
+        "default": 1,
+        "constraints": "1..10",
+        "description": "允许的独立语句单元最大个数；超过触发 write.granularity 拆分提示（默认 warn）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "write.granularity.min_unit_chars",
+        "group": "write",
+        "type": "integer",
+        "default": 4,
+        "constraints": "1..100",
+        "description": "切分后计入单元数的最小长度（Unicode code point），过短的碎片不计入",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "write.granularity.sentence_delimiters",
+        "group": "write",
+        "type": "array<string>",
+        "default": [
+          "。",
+          "！",
+          "？",
+          "!",
+          "?",
+          ";",
+          "；",
+          "\n"
+        ],
+        "constraints": "非空字符串数组（元素非空）",
+        "description": "颗粒度判定的语句分隔符集合",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "write.low_quality.min_body_chars",
+        "group": "write",
+        "type": "integer",
+        "default": 4,
+        "constraints": "1..100",
+        "description": "非空正文的最小长度（Unicode code point）；低于触发 quality.body_too_short（默认 warn）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "write.low_quality.placeholder_bodies",
+        "group": "write",
+        "type": "array<string>",
+        "default": [
+          "待补充",
+          "待定",
+          "TODO",
+          "TBD",
+          "..."
+        ],
+        "constraints": "非空字符串数组（元素非空）",
+        "description": "占位正文词表；归一化后相等触发 quality.body_placeholder（默认 warn）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "gate.write.title_specific.level",
+        "group": "gate",
+        "type": "enum",
+        "default": "warn",
+        "constraints": "block|warn|off",
+        "description": "write.title_specific 规则级别；off 表示关闭该规则（不是第三档分级）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "gate.write.granularity.level",
+        "group": "gate",
+        "type": "enum",
+        "default": "warn",
+        "constraints": "block|warn|off",
+        "description": "write.granularity 规则级别",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "gate.quality.body_equals_title.level",
+        "group": "gate",
+        "type": "enum",
+        "default": "warn",
+        "constraints": "block|warn|off",
+        "description": "quality.body_equals_title 规则级别",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "gate.quality.body_too_short.level",
+        "group": "gate",
+        "type": "enum",
+        "default": "warn",
+        "constraints": "block|warn|off",
+        "description": "quality.body_too_short 规则级别",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "gate.quality.body_placeholder.level",
+        "group": "gate",
+        "type": "enum",
+        "default": "warn",
+        "constraints": "block|warn|off",
+        "description": "quality.body_placeholder 规则级别",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "gate.pre_write.exact_duplicate.level",
+        "group": "gate",
+        "type": "enum",
+        "default": "block",
+        "constraints": "block|warn|off",
+        "description": "pre_write.exact_duplicate 规则级别（PRD 默认 block）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "gate.pre_write.same_title.level",
+        "group": "gate",
+        "type": "enum",
+        "default": "block",
+        "constraints": "block|warn|off",
+        "description": "pre_write.same_title 规则级别；block=未显式选择前拒绝写入，warn=允许并存写入但既有节点零改动且仍返回候选/三动作，off=不报该类别",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "gate.pre_write.near_title.level",
+        "group": "gate",
+        "type": "enum",
+        "default": "warn",
+        "constraints": "block|warn|off",
+        "description": "pre_write.near_title 规则级别",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "gate.fail_open.enabled",
+        "group": "gate",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "门禁自身故障时是否 fail-open（默认 true）；false 即 fail-closed 返回 E_GATE_UNAVAILABLE",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "dedupe.title_normalize.nfkc",
+        "group": "dedupe",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "标题归一化步骤①：是否做 Unicode NFKC",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "dedupe.title_normalize.trim",
+        "group": "dedupe",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "标题归一化步骤②：是否去首尾空白",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "dedupe.title_normalize.collapse_whitespace",
+        "group": "dedupe",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "标题归一化步骤③：是否折叠内部连续空白为单个空格",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "dedupe.title_normalize.strip_trailing_punctuation",
+        "group": "dedupe",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "标题归一化步骤④：是否去掉末尾连续标点（固定标点集合）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "dedupe.title_normalize.case_fold_latin",
+        "group": "dedupe",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "标题归一化步骤⑤：是否将 ASCII A-Z 折叠为 a-z（不做 locale/繁简/词干化）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "dedupe.similarity_threshold",
+        "group": "dedupe",
+        "type": "number",
+        "default": 0.92,
+        "constraints": "0 <= x <= 1",
+        "description": "near_title 候选的最小归一化标题相似度（Levenshtein 比值）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "dedupe.max_candidates",
+        "group": "dedupe",
+        "type": "integer",
+        "default": 5,
+        "constraints": "1..50",
+        "description": "duplicate_candidates 单次返回候选上限",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "dedupe.cross_scene_hint",
+        "group": "dedupe",
+        "type": "boolean",
+        "default": false,
+        "constraints": "true|false",
+        "description": "是否把跨场景的同标题/近标题作为 near_title 提示候选（默认仅同场景；跨场景同标题不作为 same_title 三选一）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "dedupe.body_similarity_merge_threshold",
+        "group": "dedupe",
+        "type": "number",
+        "default": 0.5,
+        "constraints": "0 <= x <= 1",
+        "description": "same_title 候选中推荐动作取 merge（正文相似度 >= 阈值）还是 supersede 的阈值（仅建议）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "edge.existence_threshold",
+        "group": "edge",
+        "type": "number",
+        "default": 0.05,
+        "constraints": "0 <= x < edge.w_cap",
+        "description": "无边判定阈值（V1 启用）：active 相关边存在当且仅当 w >= 阈值；w < 阈值视为无边，不参与检索/传播/注入候选；严格小于边界",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "edge.silent_zero_threshold",
+        "group": "edge",
+        "type": "number",
+        "default": 0.05,
+        "constraints": "0 <= x <= edge.w_cap",
+        "description": "静默置零阈值（生命周期，v5.1.0+ 才启用）：弱化到 w <= 阈值时置 0 权但保留行；V1 仅登记键名/初值/归属，不读取、不执行静默置零/弱化",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "reserved_v2",
+        "v1_active": false
+      },
+      {
+        "key": "edge.edge_floor",
+        "group": "edge",
+        "type": "number",
+        "default": 0,
+        "constraints": "0 <= x <= 0.2",
+        "description": "检索侧可选边分下限（V1 启用，默认 0=关闭）：>0 时仅过滤检索/联想候选中 w < 该值的相关边，不改变存储通道/边生命周期/快照",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "edge.create_link.enabled",
+        "group": "edge",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "节点创建时是否同步执行创建请求携带的 U/A/P 通道赋值（默认 true）；false 仅跳过创建瞬间同步赋值，后续反馈/统计路径仍生效；不是建边总开关",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "edge.channel_step.u",
+        "group": "edge",
+        "type": "number",
+        "default": 0.25,
+        "constraints": "0 < x <= edge.channel_cap.u",
+        "description": "U 通道单次信号默认饱和步长",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "edge.channel_step.a",
+        "group": "edge",
+        "type": "number",
+        "default": 0.2,
+        "constraints": "0 < x <= edge.channel_cap.a",
+        "description": "A 通道单次信号默认饱和步长",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "edge.channel_step.p",
+        "group": "edge",
+        "type": "number",
+        "default": 0.05,
+        "constraints": "0 < x <= edge.channel_cap.p",
+        "description": "P 通道单次统计信号默认饱和步长",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "edge.structural.up_weight",
+        "group": "edge",
+        "type": "number",
+        "default": 0.8,
+        "constraints": "0 <= x <= 1",
+        "description": "结构边向上方向扩散系数（由 memory-storage 与 write-policy 共同登记；供检索/传播层消费，写入路径不使用；不用于结构向上排序，排序取两端相关边 w）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "edge.structural.down_weight",
+        "group": "edge",
+        "type": "number",
+        "default": 0.3,
+        "constraints": "0 <= x <= 1",
+        "description": "结构边向下方向扩散系数（同上）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "inject.visible_enabled",
+        "group": "inject",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "注入可见开关（默认开启可关闭）：false 时不输出记忆标题块与身份行，仅按 session_summary.enabled 输出 1 行会话结束计数摘要",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "inject.session_summary.enabled",
+        "group": "inject",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "visible_enabled=false 时是否输出会话结束的 1 行计数摘要（默认 true）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "inject.max_titles",
+        "group": "inject",
+        "type": "integer",
+        "default": 20,
+        "constraints": "1..200",
+        "description": "自动/循环注入唯一数量预算：返回标题条数上限 n（只按条数，不按字数/token 截断）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "inject.source_allow",
+        "group": "inject",
+        "type": "array<enum>",
+        "default": [
+          "user_direct",
+          "user_confirmed"
+        ],
+        "constraints": "唯一元素，取值∈{user_direct,user_confirmed,agent_inferred,external_import}",
+        "description": "自动注入允许的来源类别集合（默认仅前两类用户直接告知/用户确认过）；未允许类别标注类别但不自动注入、不阻断主动查询",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "inject.dedupe.window_scope",
+        "group": "inject",
+        "type": "enum",
+        "default": "session",
+        "constraints": "session|turns",
+        "description": "注入去重集合（已注入/已钻取）窗口口径；默认 session",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "inject.dedupe.window_turns",
+        "group": "inject",
+        "type": "integer",
+        "default": 20,
+        "constraints": "1..200",
+        "description": "window_scope=turns 时保留已注入/已钻取记录的最近轮数",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "inject.dedupe.max_seen_ids",
+        "group": "inject",
+        "type": "integer",
+        "default": 500,
+        "constraints": "1..10000",
+        "description": "已注入/已钻取集合容量上限，超出按最近使用淘汰（LRU）",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      },
+      {
+        "key": "inject.anchor_exclusion_enabled",
+        "group": "inject",
+        "type": "boolean",
+        "default": true,
+        "constraints": "true|false",
+        "description": "锚点内容排除开关（默认 true=知识召回/注入知识池排除锚点内容）；关闭后锚点内容可进入召回，但锚点仍参与图传播与边演化、仍不参与标题查重；身份行与统计不受此开关控制",
+        "owner": "m2_memory_policy",
+        "reloadable": "hot",
+        "status": "initial",
+        "v1_active": true
+      }
+    ],
+    "t1665_owned_mirror": [
+      {
+        "key": "edge.w_cap",
+        "group": "edge",
+        "type": "number",
+        "default": 0.8,
+        "constraints": "> 0",
+        "description": "相关边合成强度上限（读时合成公式）",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "edge.w_cap_ratio",
+        "group": "edge",
+        "type": "number",
+        "default": 0.9,
+        "constraints": "> 0",
+        "description": "相关边合成比例",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "edge.channel_cap.u",
+        "group": "edge",
+        "type": "number",
+        "default": 1.0,
+        "constraints": "> 0",
+        "description": "U 通道（高置信用户显式行为）单边上限",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "edge.channel_cap.a",
+        "group": "edge",
+        "type": "number",
+        "default": 0.7,
+        "constraints": "> 0",
+        "description": "A 通道（中置信 Agent 语义判断，须证据）单边上限",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "edge.channel_cap.p",
+        "group": "edge",
+        "type": "number",
+        "default": 0.3,
+        "constraints": "0 < x <= 0.3",
+        "description": "P 通道（低置信程序统计信号）单边上限，单点约束 <= 0.3",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "edge.snapshot.replay_tolerance",
+        "group": "edge",
+        "type": "number",
+        "default": 1e-09,
+        "constraints": ">= 0",
+        "description": "快照/重放通道与权重浮点比较绝对容差；diff=0 指 max_abs_diff <= tolerance 且精确字段相等",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "storage.snapshot.rebuild_batch_events",
+        "group": "storage",
+        "type": "integer",
+        "default": 1000,
+        "constraints": ">= 1",
+        "description": "快照全量/增量重放的每批事件条数（处理粒度，不改变最终一致结果）",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "storage.busy_timeout_ms",
+        "group": "storage",
+        "type": "integer",
+        "default": 5000,
+        "constraints": ">= 1",
+        "description": "SQLite busy_timeout（写等锁超时）",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "storage.write_queue_max",
+        "group": "storage",
+        "type": "integer",
+        "default": 1024,
+        "constraints": ">= 1",
+        "description": "单库写队列最大等待条目数；满返回 E_WRITE_QUEUE_FULL",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "storage.tx_batch_max",
+        "group": "storage",
+        "type": "integer",
+        "default": 500,
+        "constraints": ">= 1",
+        "description": "单个写事务批量条数上限",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "storage.wal_autocheckpoint_pages",
+        "group": "storage",
+        "type": "integer",
+        "default": 1000,
+        "constraints": ">= 0",
+        "description": "SQLite WAL autocheckpoint 页数（0=关闭自动 checkpoint）",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "storage.log.segment_max_bytes",
+        "group": "storage",
+        "type": "integer",
+        "default": 4194304,
+        "constraints": ">= 1024",
+        "description": "store_log JSONL 分段最大字节数",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "storage.migration.batch_rows",
+        "group": "storage",
+        "type": "integer",
+        "default": 1000,
+        "constraints": ">= 1",
+        "description": "一次性迁移/核对分批行数（M3 迁移工具使用）",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "node.title.max_chars",
+        "group": "node",
+        "type": "integer",
+        "default": 32,
+        "constraints": ">= 1",
+        "description": "节点标题最大 Unicode code point 数",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "node.body.max_chars",
+        "group": "node",
+        "type": "integer",
+        "default": 500,
+        "constraints": ">= 1",
+        "description": "节点正文最大 Unicode code point 数",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "node.reference_text.max_chars",
+        "group": "node",
+        "type": "integer",
+        "default": 2000,
+        "constraints": ">= 1",
+        "description": "节点参考原文留档片段最大 Unicode code point 数（初值，可校准）",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "node.scope.max_chars",
+        "group": "node",
+        "type": "integer",
+        "default": 64,
+        "constraints": ">= 1",
+        "description": "sidecar scope 最大字数",
+        "owner": "m2_memory_policy",
+        "status": "initial",
+        "v1_active": true,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      },
+      {
+        "key": "scene.cross_scene_weight_factor",
+        "group": "scene",
+        "type": "number",
+        "default": null,
+        "constraints": "0 < x <= 1",
+        "description": "跨场景命中略降权系数，仅对 scene_id 非空且不同于当前场景的节点生效；PRD 明文初值待参数表/开发实测标定，本契约不预设数值，运行期不得硬编码兜底",
+        "owner": "m2_memory_policy",
+        "status": "pending_calibration",
+        "v1_active": false,
+        "origin": "memory-storage",
+        "origin_authority": "memory-storage contract appendix#/parameters"
+      }
+    ]
+  },
+  "parameter_hygiene": {
+    "forbidden_keys": [
+      "deterministic_enabled",
+      "promote_bias",
+      "cap_A_normal",
+      "cap_A_experience",
+      "a_experience_enabled",
+      "decay_half_life_days",
+      "beta_A",
+      "beta_P",
+      "w_max",
+      "edge.silent_floor",
+      "edge.zero_threshold",
+      "write.title_max_chars",
+      "write.body_max_chars",
+      "edge.enabled",
+      "build_edges_enabled"
+    ],
+    "forbidden_types": [
+      "co_retrieval",
+      "semantic",
+      "term",
+      "term-card"
+    ],
+    "forbidden_confidence_labels": [
+      "事实",
+      "经验",
+      "线索"
+    ],
+    "note": "旧参数名/旧边类型/旧置信标签不得进入 M2 注册表、代码常量别名或 UI；确定性键名在契约正文只作为被禁止项出现。"
+  },
+  "dedupe": {
+    "title_normalization_order": [
+      "nfkc",
+      "trim",
+      "collapse_whitespace",
+      "strip_trailing_punctuation",
+      "case_fold_latin"
+    ],
+    "trailing_punctuation_chars": "。．.!！?？;；,，、:：…",
+    "similarity_algorithm": "1 - levenshtein(a,b over Unicode code points) / max(len(a),len(b)) on normalized strings",
+    "body_exact_normalization": "replace CRLF/CR with LF then trim",
+    "candidate_pool": "同库 nodes.status='active' 且非锚点（id 不以 anchor:v1: 开头）且派生状态非 superseded 的内容节点；update 排除自身",
+    "category_priority": [
+      "exact_duplicate",
+      "same_title",
+      "near_title"
+    ],
+    "candidate_sort": "category priority (exact > same_title > near_title), similarity desc, card_id asc",
+    "duplicate_candidate_fields": [
+      "card_id",
+      "title",
+      "similarity",
+      "recommended_action",
+      "reason",
+      "needs_review"
+    ],
+    "same_title_allowed_actions": [
+      "merge",
+      "supersede",
+      "keep"
+    ],
+    "recommended_action_rule": "exact -> update_existing; same_title -> merge if body_similarity >= dedupe.body_similarity_merge_threshold else supersede; near_title -> keep; needs_review true except exact false",
+    "decision_semantics": {
+      "keep": "写入新节点并存；既有节点零改动；无替代边；不自动改标题",
+      "supersede": "写入新节点 + 同一旧->新 supersede 边（证据非空）；旧节点存储态不变，superseded 读时派生",
+      "merge": "V1 不实现：返回 E_CARD_GATE_BLOCKED / reason_code=merge_not_available_in_v1，零写入零改边；建议 update_memory 或改选 keep/supersede",
+      "without_decision": "level=block -> blocked/same_title_decision_required 零变更；level=warn -> 允许并存写入、既有节点零改动、仍返回候选与三动作、requires_choice=false；level=off -> 不报该类别；任何档位都不得自动 merge/supersede/改标题"
+    },
+    "anchor_excluded": true,
+    "anchor_excluded_configurable": false
+  },
+  "edge": {
+    "types": [
+      "related",
+      "structural",
+      "supersede"
+    ],
+    "channel_caps": {
+      "U": {
+        "key": "edge.channel_cap.u",
+        "default": 1.0
+      },
+      "A": {
+        "key": "edge.channel_cap.a",
+        "default": 0.7
+      },
+      "P": {
+        "key": "edge.channel_cap.p",
+        "default": 0.3
+      }
+    },
+    "channel_steps": {
+      "U": {
+        "key": "edge.channel_step.u",
+        "default": 0.25
+      },
+      "A": {
+        "key": "edge.channel_step.a",
+        "default": 0.2
+      },
+      "P": {
+        "key": "edge.channel_step.p",
+        "default": 0.05
+      }
+    },
+    "channel_rules": {
+      "U": {
+        "confidence": "high",
+        "sources": [
+          "用户显式采纳/确认/纠正/拒绝/修改；可由 Agent 带证据回传"
+        ],
+        "evidence": "非空 evidence[]，至少含 1 项：{kind:'event', event_id:反馈/确认/回执事件 id} 或 {kind:'citation', source_ref: 定位用户消息的 pointer SourceRef}",
+        "negative_allowed": true,
+        "note": "当前值 0 时负向为 no-op"
+      },
+      "A": {
+        "confidence": "medium",
+        "sources": [
+          "宿主 LLM/Agent 语义判断（有用性判断/语义假设/关联判断），允许出错"
+        ],
+        "evidence": "非空 evidence[] 且每项为合法 EvidenceItem；无证据拒绝",
+        "negative_allowed": true,
+        "note": "结构边不归 A"
+      },
+      "P": {
+        "confidence": "low",
+        "sources": [
+          "程序统计弱信号：共现窗口/共检索/检索词关联/最强路径短边/抽词建边关联"
+        ],
+        "evidence": "非空 evidence[]，至少含 1 项 {kind:'event', event_id:统计/检索/抽词事件 id} 或 {kind:'observation', note:非空统计来源描述}；不要求人工采纳证据",
+        "negative_allowed": false,
+        "note": "V1 自动统计仅正向；无单次/累计阈值与二次门槛"
+      }
+    },
+    "nonnegative": true,
+    "polarity_coefficients": false,
+    "calendar_decay": false,
+    "step_rule": "plus: effective=min(step, cap-v); minus: effective=min(step, v); effective<=0 -> no-op (no event); otherwise append related_delta with magnitude=effective; storage still rejects direct overflow E_CHANNEL_CAP_EXCEEDED",
+    "create_link": {
+      "key": "edge.create_link.enabled",
+      "default": true,
+      "is_global_switch": false,
+      "inactive_behavior": "仅跳过创建瞬间的同步赋值；后续反馈/统计路径的边创建与通道赋值仍生效"
+    },
+    "formula": {
+      "related_weight": "w = edge.w_cap * min(1, edge.w_cap_ratio * (u + a + p))",
+      "params": [
+        "edge.w_cap",
+        "edge.w_cap_ratio",
+        "u",
+        "a",
+        "p"
+      ],
+      "read_time": true,
+      "nonnegative_inputs": true,
+      "saturation": "w_cap_ratio * (u+a+p) >= 1 -> w = edge.w_cap",
+      "params_hash_scope": [
+        "w_cap",
+        "w_cap_ratio"
+      ],
+      "params_hash_excludes_thresholds": true
+    },
+    "samples": [
+      {
+        "u": 0.5,
+        "a": 0.2,
+        "p": 0.1,
+        "w_cap": 0.8,
+        "w_cap_ratio": 0.9,
+        "expected_w": 0.576
+      },
+      {
+        "u": 0.0,
+        "a": 0.0,
+        "p": 0.3,
+        "w_cap": 0.8,
+        "w_cap_ratio": 0.9,
+        "expected_w": 0.216
+      },
+      {
+        "u": 0.0,
+        "a": 0.7,
+        "p": 0.0,
+        "w_cap": 0.8,
+        "w_cap_ratio": 0.9,
+        "expected_w": 0.504
+      },
+      {
+        "u": 1.0,
+        "a": 0.0,
+        "p": 0.0,
+        "w_cap": 0.8,
+        "w_cap_ratio": 0.9,
+        "expected_w": 0.72
+      },
+      {
+        "u": 1.0,
+        "a": 0.7,
+        "p": 0.3,
+        "w_cap": 0.8,
+        "w_cap_ratio": 0.9,
+        "expected_w": 0.8
+      },
+      {
+        "u": 0.5,
+        "a": 0.2,
+        "p": 0.1,
+        "w_cap": 0.7,
+        "w_cap_ratio": 0.9,
+        "expected_w": 0.504
+      },
+      {
+        "u": 0.0,
+        "a": 0.0,
+        "p": 0.05,
+        "w_cap": 0.8,
+        "w_cap_ratio": 0.9,
+        "expected_w": 0.036
+      },
+      {
+        "u": 0.07,
+        "a": 0.0,
+        "p": 0.0,
+        "w_cap": 0.8,
+        "w_cap_ratio": 0.9,
+        "expected_w": 0.0504
+      }
+    ],
+    "thresholds": {
+      "edge.existence_threshold": {
+        "default": 0.05,
+        "v1_active": true,
+        "layer": "读时存在性",
+        "rule": "active related edge exists iff w >= threshold; w < threshold (strict) = no edge; row may remain; equal counts as exists",
+        "boundary": "strict less-than for nonexistent"
+      },
+      "edge.silent_zero_threshold": {
+        "default": 0.05,
+        "v1_active": false,
+        "applies_versions": [
+          "v5.1.0+"
+        ],
+        "layer": "v5.1.0+ 生命周期静默置零",
+        "rule": "weakened w <= threshold -> effective weight 0, row retained, recoverable; V1 MUST NOT read/apply; V1 archive/restore uses edge_archive/edge_restore only",
+        "reserved_key": true
+      },
+      "edge.edge_floor": {
+        "default": 0,
+        "v1_active": true,
+        "layer": "检索候选可选边分下限",
+        "rule": "0 = off; >0 filters related-edge retrieval candidates with w < edge_floor only; never changes stored channels/lifecycle/snapshot; not applied to structural/supersede",
+        "boundary": "filter when w < edge_floor"
+      }
+    },
+    "threshold_samples": [
+      {
+        "case": "existence_below",
+        "w": 0.036,
+        "threshold_key": "edge.existence_threshold",
+        "threshold": 0.05,
+        "exists": false
+      },
+      {
+        "case": "existence_above",
+        "w": 0.0504,
+        "threshold_key": "edge.existence_threshold",
+        "threshold": 0.05,
+        "exists": true
+      },
+      {
+        "case": "existence_equal_boundary",
+        "w": 0.216,
+        "threshold_key": "edge.existence_threshold",
+        "threshold": 0.216,
+        "exists": true
+      },
+      {
+        "case": "existence_custom_below",
+        "w": 0.216,
+        "threshold_key": "edge.existence_threshold",
+        "threshold": 0.3,
+        "exists": false
+      },
+      {
+        "case": "edge_floor_off",
+        "w": 0.216,
+        "threshold_key": "edge.edge_floor",
+        "threshold": 0,
+        "retrieval_candidate_pass": true
+      },
+      {
+        "case": "edge_floor_keep",
+        "w": 0.216,
+        "threshold_key": "edge.edge_floor",
+        "threshold": 0.2,
+        "retrieval_candidate_pass": true
+      },
+      {
+        "case": "edge_floor_filter",
+        "w": 0.216,
+        "threshold_key": "edge.edge_floor",
+        "threshold": 0.25,
+        "retrieval_candidate_pass": false
+      }
+    ],
+    "confidence_rule": "u>0 -> high; else a>0 -> medium; else p>0 -> low; else none (derived, not stored)",
+    "no_global_switch": {
+      "forbidden_keys": [
+        "deterministic_enabled",
+        "edge.enabled",
+        "build_edges_enabled"
+      ],
+      "note": "不得设任何关闭全部建边/通道赋值的开关或分支；edge.create_link.enabled 仅管创建瞬间同步赋值"
+    },
+    "feedback_routing": {
+      "rule_id": "EG-13",
+      "applies_to": [
+        "memory_feedback（归因校验通过后）",
+        "捎带 feedback（归因校验通过后）"
+      ],
+      "event_id": "server feedback record/event id (feedback_event_id)",
+      "set_precedence": {
+        "R": "rejected",
+        "U": "used minus rejected",
+        "N": "unused minus (used union rejected)"
+      },
+      "mapping": {
+        "helped": {
+          "U": "U+",
+          "R": "U-",
+          "N": "none"
+        },
+        "referenced": {
+          "U": "A+",
+          "R": "U-",
+          "N": "none"
+        },
+        "wrong": {
+          "U": "A-",
+          "R": "U-",
+          "N": "none"
+        },
+        "irrelevant": {
+          "U": "none",
+          "R": "U-",
+          "N": "none"
+        }
+      },
+      "evidence": {
+        "U": "至少 {kind:'event', event_id:<feedback_event_id>}",
+        "A": "至少 {kind:'event', event_id:<feedback_event_id>}；反馈 evidence/reason 非空时附 {kind:'observation', note:trim 后 <=2000 字}",
+        "P": "不来自 memory_feedback 直接入参；程序统计事件按 EG-04/EG-14（统计来源 event/observation）"
+      },
+      "target_edges": {
+        "positive": "(a) 正向节点关联的全部既有 active related 边（任一端点，按 edge id 去重，每边每次事件至多一次 +）；(b) 正向节点集合大小>=2 时对无序对确保 related 边存在（缺失则 get_or_create 后 + 一步，已有不重复）；单节点无既有边不新建",
+        "negative": "R 节点或 wrong 的 U 节点关联的既有 active related 边（按 edge id 去重，每边每次事件至多一次 -）；负向不新建边，无关联边 no-op",
+        "conflict": "同一事件同一条边同时命中正向与负向：只应用负向一次，跳过正向"
+      },
+      "steps_and_caps": "饱和步长按 edge.channel_step.u/a；上限按 edge.channel_cap.u/a；每步独立追加 related_delta（actor_kind U/A, direction +/-, evidence 如上）",
+      "counters": {
+        "edges_strengthened": "实际追加 + 事件的边数",
+        "edges_weakened": "实际追加 - 事件的边数",
+        "nodes_touched": "被归因且落入 U union R 的节点数（即使该 effect 对其无通道增量也计入）",
+        "unused_only": "不计入 nodes_touched；不进入 edges_*；仅曝光统计"
+      }
+    },
+    "retrieval_p_link": {
+      "rule_id": "EG-14",
+      "trigger_ref": "RR-REF-15：仅完整档/钻取轮且携带有效 query_id、节点由原文片段写成（带参考原文）的原文节点 A 与查询侧关键词节点 B",
+      "channel": "P",
+      "direction": "+",
+      "step_key": "edge.channel_step.p",
+      "cap_key": "edge.channel_cap.p",
+      "evidence": "至少 {kind:'event', event_id:<query_id>}；可附 observation 描述 role A=source_text_node, B=query_keyword_term",
+      "thresholds": "无单次/累计阈值或二次门槛；按收到的每个 (A,B) 请求各赋一步（检索侧负责同 query_id 同 pair 去重/幂等）",
+      "failure_policy": "连边/赋值失败不阻断完整档返回，仅观测/告警；首轮简单档/默认检索/纯按 id 详情/无命中不触发"
+    },
+    "structural_params": [
+      "edge.structural.up_weight",
+      "edge.structural.down_weight"
+    ]
+  },
+  "schemas": {
+    "write_gate_receipt": {
+      "required": [
+        "decision",
+        "ok",
+        "stage_reached",
+        "findings",
+        "warnings",
+        "duplicate_candidates",
+        "requires_choice",
+        "allowed_actions",
+        "chosen_action",
+        "existing_node_id",
+        "node_id",
+        "error",
+        "audit"
+      ],
+      "decision_enum": [
+        "allowed",
+        "allowed_with_warnings",
+        "blocked",
+        "fail_open_allowed"
+      ],
+      "stage_reached_enum": [
+        "write_gate",
+        "quality_gate",
+        "source_required",
+        "pre_write_gate",
+        "persisted"
+      ],
+      "notes": "warnings 仅承载 gate_fail_open（fail-open 时恰好 1 条，其余为空）；普通 warn findings 在 findings；blocked 时 error={code:'E_CARD_GATE_BLOCKED',message,details{stage,reason_code,rule_id,existing_node_id,suggestion,findings,duplicate_candidates}}；ok=(decision!='blocked')"
+    },
+    "gate_finding": {
+      "required": [
+        "rule_id",
+        "stage",
+        "severity",
+        "reason_code",
+        "message"
+      ],
+      "optional": [
+        "existing_node_id",
+        "suggestion",
+        "details"
+      ],
+      "severity_enum": [
+        "block",
+        "warn"
+      ]
+    },
+    "gate_warning_fail_open": {
+      "required": [
+        "code",
+        "warning_id",
+        "failed_stages",
+        "gate_error_code",
+        "message",
+        "at"
+      ],
+      "code_const": "gate_fail_open",
+      "failed_stages": "array<gate_stage>"
+    },
+    "audit_event": {
+      "required": [
+        "kind",
+        "at",
+        "operation_id",
+        "stage",
+        "rule_ids",
+        "error_code",
+        "gate_error",
+        "warning_id"
+      ],
+      "kind_enum": [
+        "gate_blocked",
+        "gate_fail_open_allowed"
+      ],
+      "gate_error_fields": [
+        "failed_stages",
+        "code",
+        "message"
+      ]
+    },
+    "gate_health": {
+      "required": [
+        "business_blocked_total",
+        "fail_open_allowed_total",
+        "last_fail_open_at",
+        "last_failed_stages"
+      ],
+      "location": "状态/健康观测的 additive 字段（挂载点由实现层登记）"
+    },
+    "duplicate_candidate": {
+      "required": [
+        "card_id",
+        "title",
+        "similarity",
+        "recommended_action",
+        "reason",
+        "needs_review"
+      ],
+      "types": {
+        "card_id": "string (v5 语义为节点 id，保留旧字段名)",
+        "title": "string",
+        "similarity": "number [0,1] 双精度",
+        "recommended_action": "merge|supersede|keep|update_existing",
+        "reason": "string 取值 reason_codes 子集",
+        "needs_review": "boolean"
+      }
+    },
+    "duplicate_decision_request": {
+      "required": [
+        "action",
+        "candidate_card_id"
+      ],
+      "optional": [
+        "reason",
+        "evidence"
+      ],
+      "action_enum": [
+        "keep",
+        "supersede",
+        "merge"
+      ]
+    },
+    "suggestion": {
+      "required": [
+        "action",
+        "hint"
+      ],
+      "optional": [
+        "max_chars"
+      ],
+      "action_enum": [
+        "rewrite",
+        "split",
+        "add_source",
+        "update_existing",
+        "choose_duplicate_action"
+      ]
+    },
+    "injection_entry": {
+      "required": [
+        "id",
+        "title",
+        "source_category"
+      ],
+      "optional": [
+        "score",
+        "structure"
+      ],
+      "forbidden": [
+        "body",
+        "reference_text",
+        "evidence",
+        "source_refs"
+      ],
+      "structure": {
+        "relation": "upward",
+        "path": "array<short_id>"
+      }
+    },
+    "injection_result": {
+      "required": [
+        "enabled",
+        "items",
+        "identity_line",
+        "block",
+        "session_summary",
+        "empty",
+        "suppressed_reason",
+        "stats"
+      ],
+      "stats_fields": [
+        "candidates",
+        "source_filtered",
+        "truncated_by_budget",
+        "deduped",
+        "injected"
+      ],
+      "block_fields": [
+        "rcpt",
+        "entries",
+        "drill_hint"
+      ],
+      "suppressed_reason_enum": [
+        "visible_off",
+        "no_candidates",
+        "all_source_filtered",
+        "all_deduped",
+        null
+      ],
+      "invariants": [
+        "len(items) <= inject.max_titles",
+        "visible_enabled=false -> enabled=false, items=[], block=null, identity_line=null, empty=true, suppressed_reason=visible_off, stats.injected=0",
+        "empty=true -> block=null (静默，不输出空块)",
+        "warnings/错误块不进入自动注入上下文"
+      ]
+    },
+    "status_stats_fields": {
+      "required": [
+        "knowledge_nodes",
+        "anchor_nodes",
+        "active_total"
+      ],
+      "invariant": "knowledge_nodes + anchor_nodes == active_total",
+      "basis": "nodes.status='active' 存储基底态；锚点按 id 前缀 anchor:v1: 识别"
+    }
+  },
+  "injection": {
+    "interfaces": {
+      "auto_injection_block": "只含标题+必要元信息+rcpt/钻取指引；禁止正文/参考原文/证据内容",
+      "retrieval_tool": "两档返回（简单档片段/完整档正文+用户原文的对话背景）；主动查询 include_content/钻取可返回正文；默认不返回正文与自动注入的只注标题互不替代"
+    },
+    "pipeline": [
+      {
+        "step": 1,
+        "name": "候选池与锚点排除",
+        "rule": "取上游召回候选；inject.anchor_exclusion_enabled=true（默认）时从知识候选/注入知识池剔除锚点节点自身内容（id 前缀 anchor:v1:）；锚点仍参与图传播与边演化"
+      },
+      {
+        "step": 2,
+        "name": "来源门控",
+        "rule": "保留 source_category ∈ inject.source_allow 的候选；未允许类别标注来源类别但不进入自动注入，不阻断主动查询"
+      },
+      {
+        "step": 3,
+        "name": "排序",
+        "rule": "按上游排名/分数降序；同分按 node_id 升序稳定 tie-break"
+      },
+      {
+        "step": 4,
+        "name": "条目上限截断",
+        "rule": "只取前 n = inject.max_titles（默认 20）条；仅按条数截断，不按字数/token 截断标题"
+      },
+      {
+        "step": 5,
+        "name": "去重",
+        "rule": "剔除本批重复（同 node id 或同归一化标题）、窗口内已注入过的 node id/同归一化标题、窗口内已钻取过详情的 node id"
+      },
+      {
+        "step": 6,
+        "name": "去重后不补位",
+        "rule": "去重后条数减少时不得从第 n+1 名及以后任何被截断候选回补；最终条数 <= n 且只来自第 4 步选中的前 n 条"
+      },
+      {
+        "step": 7,
+        "name": "输出",
+        "rule": "visible_enabled=true 时输出标题块并签发 rcpt；false 时无标题块；身份行独立（inject.visible_enabled 控制）"
+      }
+    ],
+    "dedupe": {
+      "sets": [
+        "batch_duplicate_node_id",
+        "batch_duplicate_normalized_title",
+        "already_injected_node_id",
+        "already_injected_normalized_title",
+        "drilled_node_id"
+      ],
+      "title_normalization": "复用 dedupe.title_normalize.* 同一算法",
+      "window_scope_key": "inject.dedupe.window_scope",
+      "window_turns_key": "inject.dedupe.window_turns",
+      "max_seen_ids_key": "inject.dedupe.max_seen_ids",
+      "no_backfill": true
+    },
+    "source_gate": {
+      "allow_key": "inject.source_allow",
+      "default_allow": [
+        "user_direct",
+        "user_confirmed"
+      ],
+      "labels_in_forced_excluded": true,
+      "exposed_field": "source_category",
+      "classification_rules": [
+        {
+          "match": "source_kind in {user}",
+          "category": "user_direct"
+        },
+        {
+          "match": "source_kind in {user_confirmed, confirmed}",
+          "category": "user_confirmed"
+        },
+        {
+          "match": "source_kind in {agent, retrieval_event, system, session}",
+          "category": "agent_inferred"
+        },
+        {
+          "match": "source_kind in {import, external_import, document}",
+          "category": "external_import"
+        },
+        {
+          "match": "source_kind empty or unknown",
+          "category": "agent_inferred"
+        },
+        {
+          "match": "evidence 含 {kind:'event', event_id:'user_confirmed:<non-empty>'}",
+          "category": "user_confirmed",
+          "override": true
+        }
+      ],
+      "confirm_event_prefix": "user_confirmed:",
+      "note": "基于既有字段的机械判定，不新增存储列；写入方须如实设置 source_kind 与确认证据"
+    },
+    "entry_fields": {
+      "required": [
+        "id",
+        "title",
+        "source_category"
+      ],
+      "optional": [
+        "score",
+        "structure"
+      ],
+      "forbidden": [
+        "body",
+        "reference_text",
+        "evidence",
+        "source_refs"
+      ],
+      "short_id_rule": "short_id(node_id) = node_id.startsWith('node:') ? node_id.slice(5) : node_id",
+      "title_truncation": "none",
+      "rcpt": {
+        "opaque": true,
+        "non_empty": true,
+        "contains_plaintext_forbidden": true,
+        "binds_exposure_set": true,
+        "min_retention_seconds_ref": "feedback.exposure.window_seconds"
+      },
+      "drill": "模型按 id 显式调用检索/详情工具获取正文；钻取登记已钻取集合并登记曝光归因（rcpt/query_id）"
+    },
+    "identity_line": {
+      "template": "当前定位：<scene_bind_key>",
+      "scene_bind_key_source": "当前场景锚点绑定的规范化工作区路径（scenes.workspace_path / anchor binding）",
+      "max_lines": 1,
+      "budget": "independent; not counted in inject.max_titles; not in items/知识结果列表",
+      "emitted_when": "inject.visible_enabled=true 且当前场景存在活跃场景锚点绑定；否则 null",
+      "controlled_by": "inject.visible_enabled",
+      "not_controlled_by": "inject.anchor_exclusion_enabled"
+    },
+    "visible_switch": {
+      "key": "inject.visible_enabled",
+      "default": true,
+      "off_behavior": "不输出记忆标题块与身份行；仅当 inject.session_summary.enabled=true 输出 1 行会话结束计数摘要",
+      "off_result_invariant": "enabled=false, items=[], block=null, identity_line=null, empty=true, suppressed_reason=visible_off, stats.injected=0"
+    },
+    "session_summary_line": {
+      "format": "记忆注入统计：注入标题 {injected_count} 条｜来源门控跳过 {source_skipped} 条｜去重跳过 {dedupe_skipped} 条",
+      "max_lines": 1,
+      "emitted_when": "inject.visible_enabled=false && inject.session_summary.enabled=true",
+      "when_visible_on": "不输出（避免重复）",
+      "enabled_key": "inject.session_summary.enabled"
+    },
+    "no_hit": {
+      "auto": {
+        "behavior": "silent_no_injection",
+        "emitted_bytes": 0,
+        "forbidden": [
+          "空记忆块",
+          "未找到记忆占位文本",
+          "错误提示块"
+        ],
+        "observability": "仅内部计数/日志"
+      },
+      "auto_error": {
+        "behavior": "silent_to_model",
+        "observability": "仅内部日志/失败计数；不签发 rcpt/曝光"
+      },
+      "active_query": {
+        "behavior": "explicit_structured_no_result",
+        "required_fields": {
+          "matches": [],
+          "empty": true,
+          "pending_related": 0,
+          "message": "未找到匹配记忆",
+          "message_code": "no_matching_memory",
+          "query_id": "<opaque non-empty>"
+        },
+        "query_id_always": true,
+        "source_ref": "M-30/M-31"
+      },
+      "active_query_error": {
+        "behavior": "error_envelope",
+        "not_no_hit": true,
+        "source_ref": "M-41"
+      }
+    },
+    "anchor": {
+      "exclusion_key": "inject.anchor_exclusion_enabled",
+      "default": true,
+      "knowledge_results_anchor_count": 0,
+      "graph_participation_preserved": true,
+      "edge_evolution_preserved": true,
+      "title_dedupe_excluded": true,
+      "identity_line_and_stats_unaffected_by_switch": true,
+      "anchor_detection": "id startsWith 'anchor:v1:'"
+    },
+    "stats": {
+      "fields": [
+        "knowledge_nodes",
+        "anchor_nodes",
+        "active_total"
+      ],
+      "invariant": "knowledge_nodes + anchor_nodes == active_total",
+      "basis": "nodes.status='active'",
+      "anchor_by_prefix": "anchor:v1:",
+      "no_historical_constants": true
+    },
+    "sensitivity": {
+      "injection_filter_enabled": false,
+      "params": [],
+      "note": "注入阶段不做敏感度门控/过滤/拦截；本契约不定义敏感度参数"
+    }
+  },
+  "error_codes": {
+    "engine": {
+      "E_CARD_GATE_BLOCKED": "全部业务 block（details.reason_code 见 enums.reason_codes；details.stage/rule_id/existing_node_id/suggestion/duplicate_candidates）",
+      "E_GATE_UNAVAILABLE": "gate.fail_open.enabled=false 且门禁自身故障（fail-closed），零状态变更",
+      "E_CHANNEL_EVIDENCE_REQUIRED": "U/A/P 通道证据不满足各自证据规则，零事件"
+    },
+    "mcp_mapping": {
+      "E_CARD_GATE_BLOCKED": {
+        "error_code": "invalid_argument",
+        "isError": true,
+        "details_must_carry": [
+          "engine_code",
+          "reason_code",
+          "stage",
+          "rule_id",
+          "existing_node_id",
+          "suggestion",
+          "duplicate_candidates"
+        ]
+      },
+      "E_GATE_UNAVAILABLE": {
+        "error_code": "internal_error",
+        "alt_error_code": "connection_unavailable",
+        "alt_condition": "仅连接/传输失败",
+        "isError": true,
+        "details_must_carry": [
+          "engine_code"
+        ]
+      },
+      "E_CHANNEL_EVIDENCE_REQUIRED": {
+        "error_code": "invalid_argument",
+        "isError": true,
+        "details_must_carry": [
+          "engine_code",
+          "channel"
+        ]
+      }
+    },
+    "http_mapping": {
+      "E_CARD_GATE_BLOCKED": {
+        "status": 400,
+        "error_code": "bad_request",
+        "details_must_carry": [
+          "engine_code",
+          "reason_code",
+          "stage",
+          "rule_id",
+          "existing_node_id",
+          "suggestion",
+          "duplicate_candidates"
+        ]
+      },
+      "E_GATE_UNAVAILABLE": {
+        "status": 503,
+        "error_code": "service_unavailable",
+        "details_must_carry": [
+          "engine_code"
+        ]
+      },
+      "E_CHANNEL_EVIDENCE_REQUIRED": {
+        "status": 400,
+        "error_code": "bad_request",
+        "details_must_carry": [
+          "engine_code",
+          "channel"
+        ]
+      }
+    }
+  },
+  "acceptance_cases": [
+    {
+      "id": "AC-01",
+      "refs": [
+        "WP-01",
+        "WP-05",
+        "WP-06"
+      ],
+      "kind": "implementation",
+      "input": "同场景写节点 A(title=T,body=B,合法来源)，再以同 T/B/来源保存第二次",
+      "expect": "第二次 decision=blocked, error.code=E_CARD_GATE_BLOCKED, reason_code=exact_duplicate, existing_node_id=A.id, suggestion.action=update_existing；既有节点零改动；update_memory 可成功"
+    },
+    {
+      "id": "AC-02",
+      "refs": [
+        "WP-06",
+        "WP-07"
+      ],
+      "kind": "implementation",
+      "input": "同场景已有 A(title=T,body=B1)；保存 B2(title=T) 不带选择；再用 keep / supersede / merge 各重试",
+      "expect": "不带选择: blocked + requires_choice=true + allowed_actions=[merge,supersede,keep] + duplicate_candidates 六字段含 needs_review=true + 既有节点零改动；keep: 新建节点无替代边；supersede: 恰一条 old->new supersede 边且旧节点存储态不变；merge: E_CARD_GATE_BLOCKED/merge_not_available_in_v1 零写入"
+    },
+    {
+      "id": "AC-03",
+      "refs": [
+        "WP-05"
+      ],
+      "kind": "implementation",
+      "input": "把 gate.quality.body_equals_title.level 由 warn 改 block；把 gate.pre_write.exact_duplicate.level 由 block 改 warn",
+      "expect": "前者同输入由 allowed_with_warnings 变 blocked；后者 exact 输入由 blocked 变 allowed_with_warnings（既有节点仍不改写）"
+    },
+    {
+      "id": "AC-04",
+      "refs": [
+        "WP-08"
+      ],
+      "kind": "implementation",
+      "input": "令门禁评估抛错后执行写入；再设 gate.fail_open.enabled=false 重复",
+      "expect": "默认: 写入成功 decision=fail_open_allowed, warnings.length=1 且 code=gate_fail_open, 审计新增 1 条 gate_fail_open_allowed, gate_health.fail_open_allowed_total+1 且 business_blocked_total 不变；关闭: E_GATE_UNAVAILABLE 零状态变更"
+    },
+    {
+      "id": "AC-05",
+      "refs": [
+        "EG-08"
+      ],
+      "kind": "script",
+      "input": "公式样例表 edge.samples（8 组，默认/覆盖 w_cap/封顶/阈值边界）",
+      "expect": "每组 |computed-expected|<=1e-9；改 edge.w_cap_ratio 后同一组 (u,a,p) 结果随参数变化"
+    },
+    {
+      "id": "AC-06",
+      "refs": [
+        "EG-09"
+      ],
+      "kind": "script",
+      "input": "existence: w=0.036<th=0.05 与 w=0.0504>=0.05 与 w=0.216==th=0.216; edge_floor: w=0.216 分别 tf 0/0.2/0.25；改 edge.silent_zero_threshold=0.3 重复 V1 全部判定",
+      "expect": "existence false/true/true；floor 通过/通过/过滤且通道与原 w 不变；V1 下改 silent_zero_threshold 不改变任何输出、边数、权重；silent_zero_threshold 标 v1_active=false"
+    },
+    {
+      "id": "AC-07",
+      "refs": [
+        "INJ-02",
+        "INJ-03",
+        "INJ-04"
+      ],
+      "kind": "script",
+      "input": "30 候选按排名 1..30；场景A top20 含 12 条已注入/重复标题；场景B top20 含 2 条重复；n=20；另改 n=5",
+      "expect": "A 返回 8 条（不是20）；B 返回 18 条；均不取第21-30名；n=5 返回 5 条；35 字标题完整返回"
+    },
+    {
+      "id": "AC-08",
+      "refs": [
+        "INJ-05"
+      ],
+      "kind": "script",
+      "input": "四类来源各 5 条共 20 条候选，默认 inject.source_allow；再改为含 agent_inferred",
+      "expect": "默认仅 user_direct+user_confirmed 共 10 条进入自动注入；agent_inferred/external_import 不注入但主动查询仍可返回；改配置后 agent_inferred 可注入"
+    },
+    {
+      "id": "AC-09",
+      "refs": [
+        "INJ-10",
+        "INJ-07",
+        "INJ-08"
+      ],
+      "kind": "script",
+      "input": "visible_enabled=false 且 session_summary.enabled=true；再关闭 summary；visible=true 且 n=2 + 场景锚点绑定存在；再切 anchor_exclusion_enabled=false/true",
+      "expect": "visible=false: block=null, identity_line=null, 恰 1 行摘要；summary=false: 0 行；visible=true: identity_line 单行且 items 仍可 2 条不占名额；anchor 开关不改变 identity_line；visible=false 时 identity_line 恒 0 行"
+    },
+    {
+      "id": "AC-10",
+      "refs": [
+        "INJ-07",
+        "INJ-09"
+      ],
+      "kind": "implementation",
+      "input": "固定 10 题问题集，库内构造含场景锚点的节点；再构造 锚点—相关边—普通节点 图并给锚点相邻边发送反馈",
+      "expect": "知识结果锚点 0 条；普通节点可经锚点路径获得传播分；锚点相邻相关边权重正常变化不被冻结；knowledge_nodes+anchor_nodes=active_total 且无历史常量"
+    },
+    {
+      "id": "AC-11",
+      "refs": [
+        "INJ-11"
+      ],
+      "kind": "implementation",
+      "input": "自动注入 0 命中 / 全部去重后空 / 主动 query_memory 0 命中 / 主动查询引擎异常",
+      "expect": "前两者对上下文追加 0 字节且无空块/占位；主动无命中返回 {matches:[],empty:true,pending_related:0,query_id,message:'未找到匹配记忆',message_code:'no_matching_memory'}；引擎异常走错误信封不伪装无命中"
+    },
+    {
+      "id": "AC-12",
+      "refs": [
+        "WP-03",
+        "WP-04",
+        "WP-11"
+      ],
+      "kind": "implementation",
+      "input": "保存空正文且无 event 来源的节点；再以 source_kind=retrieval_event 空正文+{kind:'event',event_id:'retr-1'} 保存；同场景已有同标题节点时执行 retrieval_word_upsert",
+      "expect": "前者 blocked empty_shell_without_source；后者成功入库 body='' 且来源为事件；同场景同词 upsert 复用既有节点 id（不改正文/不触发三选一）"
+    },
+    {
+      "id": "AC-13",
+      "refs": [
+        "EG-02",
+        "EG-03",
+        "EG-04",
+        "EG-05"
+      ],
+      "kind": "script",
+      "input": "U 带 event/citation 凭据、A 带 observation 证据、P 带 event/observation 统计来源；各再试空证据/不合法证据；U 正向后负向减量超过当前值",
+      "expect": "合法证据赋值成功；空/不合格证据被拒（E_CHANNEL_EVIDENCE_REQUIRED 零事件）；负向减量停在下限 0 不产生负值；无日历半衰与极性参数"
+    },
+    {
+      "id": "AC-14",
+      "refs": [
+        "EG-06"
+      ],
+      "kind": "script",
+      "input": "按默认步长连续正向赋值：U×4、A×5、P×7；默认步长下负向从 0 开始",
+      "expect": "U: 0.25→0.5→0.75→1.0→no-op；A: 0.2→0.4→0.6→0.7→no-op；P: 0.05…→0.3→no-op；均不超上限；从 0 做负向为 no-op"
+    },
+    {
+      "id": "AC-15",
+      "refs": [
+        "EG-07",
+        "EG-11"
+      ],
+      "kind": "implementation",
+      "input": "传入参数/配置键 deterministic_enabled=true；设置 edge.create_link.enabled=false 后发送显式反馈/统计共现",
+      "expect": "deterministic_enabled 不被注册/不触发任何分支；关闭 create_link 后创建瞬间不连边但后续反馈/统计路径仍可创建/更新相关边；不存在全局建边开关"
+    },
+    {
+      "id": "AC-16",
+      "refs": [
+        "WP-06"
+      ],
+      "kind": "script",
+      "input": "标题 'ＡＢＣ！ ' 与 'abc'（默认归一化）；标题相似度样例 '记忆注入' vs '记忆注人'；再把 dedupe.similarity_threshold 从 0.92 降为 0.5 复核",
+      "expect": "NFKC+trim+trailing punctuation+casefold 使两标题归一化相等（same_title）；默认阈值下低相似度对不命中 near_title，降阈值后命中；候选字段齐备"
+    },
+    {
+      "id": "AC-17",
+      "refs": [
+        "WP-06"
+      ],
+      "kind": "script",
+      "input": "候选池含锚点节点（id anchor:v1:scene:...）与规范标题相同的普通节点；写入一个锚点",
+      "expect": "锚点不出现在任何 duplicate_candidates；写入锚点不触发标题查重/三选一；普通节点候选不受影响"
+    },
+    {
+      "id": "AC-18",
+      "refs": [
+        "WP-10",
+        "EG-01"
+      ],
+      "kind": "implementation",
+      "input": "同一节点改 type 标签值或置空，比较写入分级、查重相似度、合成 w 与检索权重",
+      "expect": "以上全部不变；type 仅影响展示/筛选查询；空 type 正常；无固定分类枚举/标签表"
+    },
+    {
+      "id": "AC-19",
+      "refs": [
+        "INJ-12"
+      ],
+      "kind": "implementation",
+      "input": "候选节点带敏感标注（若有）参与自动注入与主动查询；扫描参数注册表与注入代码",
+      "expect": "不因敏感度被拦截/删除；参数注册表无敏感度参数；注入阶段无敏感度过滤代码路径"
+    },
+    {
+      "id": "AC-20",
+      "refs": [
+        "WP-02",
+        "WP-10"
+      ],
+      "kind": "script",
+      "input": "正文为两句独立事实（含 '。' 两段，各>=4 字），默认 write.granularity.max_units=1；再将该规则级别改 block",
+      "expect": "默认 warn: findings 含 write.granularity/granularity_multiple_units 且 suggestion.action=split，写入不被阻断；改 block 后 decision=blocked 零写入"
+    },
+    {
+      "id": "AC-21",
+      "refs": [
+        "EG-13"
+      ],
+      "kind": "script",
+      "input": "反馈事件 helped: used=[A,B], rejected=[C], unused=[D]；边 e1(A-X), e2(B-Y), e3(C-Z), e4(D-W), e_ab(A-B), e_ac(A-C)；再分别以 referenced/wrong/irrelevant 运行",
+      "expect": "helped: U+ 一次于 e1/e2/e_ab，U- 一次于 e3/e_ac（冲突边 e_ac 只降不升），e4 不变；referenced: 仅 A+；wrong: U 节点 A-、R 节点 U-；irrelevant: 无通道动作；unused 永不加分也不减分；evidence 含 feedback_event_id 事件项"
+    },
+    {
+      "id": "AC-22",
+      "refs": [
+        "EG-14"
+      ],
+      "kind": "script",
+      "input": "完整档轮携带 query_id=q1 的 P 连边请求 (A=原文节点, B=关键词节点)，对同一对连续请求 7 次；另有首轮简单档/普通检索",
+      "expect": "每次请求 P+0.05（饱和到 0.3 后 no-op），上限 0.3，evidence 含 {kind:'event', event_id:'q1'}；简单档/普通检索/纯按 id 详情/无命中不触发 P 连边"
+    }
+  ],
+  "deferred": [
+    {
+      "key": "edge.silent_zero_threshold",
+      "status": "reserved_v2",
+      "v1_active": false,
+      "note": "V1 仅登记键名/初值/归属；静默置零/弱化/恢复归 v5.1.0"
+    },
+    {
+      "key": "scene.cross_scene_weight_factor",
+      "status": "pending_calibration",
+      "v1_active": "unresolved",
+      "note": "memory-storage 归 M2；非本契约使用；实现阶段须给唯一默认值或证明 V1 未启用，不得硬编码兜底"
+    },
+    {
+      "key": "structural_up.*",
+      "status": "not_in_v1",
+      "v1_active": false,
+      "note": "结构向上三级注入组成归 v5.2.0（KU-PRD-C-5762/5818）"
+    },
+    {
+      "key": "write.title_max_chars / write.body_max_chars / edge.silent_floor / edge.zero_threshold",
+      "status": "not_registered_alias",
+      "v1_active": false,
+      "note": "仅为 PRD 描述性旧名，不得作为参数键/别名"
+    }
+  ]
+}

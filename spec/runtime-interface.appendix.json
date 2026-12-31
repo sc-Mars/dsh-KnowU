@@ -1,0 +1,1078 @@
+{
+  "schema": "knowu-v5-runtime-contract-appendix/1",
+  "contract_version": "KU-RT-CONTRACT-v5.0.0-rt1",
+  "frozen_at": "2026-12-29",
+  "prd_refs": [
+    "KU-PRD-C-5804",
+    "KU-PRD-C-5805",
+    "KU-PRD-C-5823",
+    "KU-PRD-C-5825",
+    "KU-PRD-C-5826",
+    "KU-PRD-C-5827",
+    "KU-PRD-C-5828",
+    "KU-PRD-C-5938"
+  ],
+  "authority_snapshot": {
+    "readonly_inventory_time": "2026-12-29",
+    "path_base": "legacy KnowU repo (read-only), paths relative to its repo root",
+    "ct1": {
+      "path": "legacy-baseline/clause-snapshots/v1.1/ct01_engine_mcp_tools.json",
+      "freeze_version": "v1.1",
+      "status": "FROZEN",
+      "sha256": "f6629d1b90357646a2cd30644ae5878b5e96e90fc34cb5953a9c4a31c8693104",
+      "tool_count": 29
+    },
+    "ct2": {
+      "path": "legacy-baseline/clause-snapshots/v1.1/ct02_internal_http.json",
+      "freeze_version": "v1.1",
+      "status": "EVOLVING",
+      "sha256": "a330dbc25e44edd56f1d841b96c62406027f0b144064d3afbae808819f507fdc",
+      "route_count": 33
+    },
+    "source_files": [
+      {
+        "path": "legacy-baseline/knowu_core/mcp/schemas.py",
+        "sha256": "1bb3c4ab789886b5c5644ad890e2452ffce2cf80b5997655c221beaa211bb6b6"
+      },
+      {
+        "path": "legacy-baseline/knowu_core/mcp/tools.py",
+        "sha256": "91147d5f8fe7917cb2c8046d3b0d0c7a709efd7cff79d790afc80d5133c83d20"
+      },
+      {
+        "path": "legacy-baseline/knowu_core/mcp/feedback_tools.py",
+        "sha256": "d2b4757baee288eeb24b5ce7fe36df32e989fda1f2c1042bfc6388da7a854bdc"
+      },
+      {
+        "path": "legacy-baseline/knowu_core/mcp/maintenance_tools.py",
+        "sha256": "badfe20548a1509630cd13f49cd25ac54c0a8576611c01bc26bbf20e21f1c294"
+      },
+      {
+        "path": "legacy-baseline/knowu_core/api/routes/internal.py",
+        "sha256": "d459051f84fccbee06c0fc0650f413b3ac3f4a424b00689c8ab7ee487f32f076"
+      },
+      {
+        "path": "legacy-baseline/knowu_core/mcp/bridge.py",
+        "sha256": "ddb475382c36b11e031a55d16059703a083317a6576181712d219c76c5d9c909"
+      },
+      {
+        "path": "legacy-baseline/knowu_core/mcp/ports.py",
+        "sha256": "62c518fa55ecd9ed613cfe002b8c50e1de886104dab0eb58b4bddd23f842fffc"
+      }
+    ]
+  },
+  "interface_forms": {
+    "dsh-plugin": "主形态；宿主扩展点、循环注入、配置声明",
+    "mcp": "通用保底；只补基础接口，不新增协议形态，不承载循环注入",
+    "internal-http": "内部复用；仅 /internal/*，不新增对外 HTTP 形态",
+    "loopback_only": true,
+    "forbidden_bind_hosts": [
+      "0.0.0.0",
+      "::"
+    ]
+  },
+  "mcp": {
+    "baseline": {
+      "canonical": [
+        "add_relation",
+        "clear_memory",
+        "consolidate",
+        "create_scene",
+        "delete_memory",
+        "delete_scene",
+        "export_memory",
+        "import_memory",
+        "label_confirm",
+        "label_pending",
+        "label_submit",
+        "list_memory",
+        "list_scenes",
+        "memory_status",
+        "promote_memory",
+        "query_memory",
+        "read_memory",
+        "reject_memory",
+        "rename_scene",
+        "restore_card",
+        "save_memory",
+        "set_scene_archived",
+        "settings_confirm",
+        "settings_get",
+        "settings_history",
+        "settings_list",
+        "settings_reset",
+        "settings_set",
+        "update_memory"
+      ],
+      "aliases": [
+        {
+          "name": "list_projects",
+          "alias_of": "list_scenes"
+        },
+        {
+          "name": "create_project",
+          "alias_of": "create_scene"
+        },
+        {
+          "name": "rename_project",
+          "alias_of": "rename_scene"
+        },
+        {
+          "name": "delete_project",
+          "alias_of": "delete_scene"
+        },
+        {
+          "name": "set_project_archived",
+          "alias_of": "set_scene_archived"
+        }
+      ],
+      "maintenance": [
+        "maintenance_preview",
+        "maintenance_apply",
+        "maintenance_rollback",
+        "memory_merge",
+        "memory_split",
+        "memory_duplicate_check"
+      ],
+      "feedback": {
+        "name": "memory_feedback",
+        "old_registration": "conditional on edge.evo_feedback_tool_enabled (default false)",
+        "v5_registration": "default registered; kill switch mcp.tools.memory_feedback.enabled default true",
+        "name_note": "旧版与 CT-1 v1.1 均不存在 report_memory_usage；v5 规范名沿用 memory_feedback"
+      },
+      "totals": {
+        "existing_names_total": 41,
+        "default_registered_in_old_runtime": 40,
+        "ct1_v11_names": 29,
+        "names_missing_from_ct1_v11": 12
+      }
+    },
+    "risk_tiers": {
+      "read-only": [
+        "query_memory",
+        "read_memory",
+        "list_memory",
+        "list_scenes",
+        "memory_status",
+        "label_pending",
+        "settings_get",
+        "settings_history",
+        "settings_list",
+        "list_projects",
+        "maintenance_preview",
+        "memory_duplicate_check"
+      ],
+      "controlled-write": [
+        "save_memory",
+        "update_memory",
+        "export_memory",
+        "import_memory",
+        "consolidate",
+        "promote_memory",
+        "reject_memory",
+        "label_submit",
+        "label_confirm",
+        "add_relation",
+        "restore_card",
+        "rename_scene",
+        "create_scene",
+        "settings_set",
+        "settings_confirm",
+        "settings_reset",
+        "create_project",
+        "rename_project",
+        "memory_feedback",
+        "restore_memory"
+      ],
+      "dangerous": [
+        "archive_memory",
+        "delete_memory",
+        "clear_memory",
+        "delete_scene",
+        "set_scene_archived",
+        "delete_project",
+        "set_project_archived",
+        "maintenance_apply",
+        "maintenance_rollback",
+        "memory_merge",
+        "memory_split"
+      ]
+    },
+    "tier_policy": {
+      "read-only": "默认开放；不改变业务状态",
+      "controlled-write": "默认开放；schema 校验 + 经门面/写闸门 + 幂等限速（反馈/保存类）",
+      "dangerous": "保留名称与 schema，但默认拒绝普通记忆 Agent 调用；须用户显式确认 + preview/confirm token 或授权维护会话"
+    },
+    "gaps": [
+      {
+        "id": "G-01",
+        "tool": "query_memory",
+        "kind": "additive-output-fields",
+        "change": "所有响应新增 query_id（string，必返，不透明）；无命中时（empty=true）追加 message=未找到匹配记忆、message_code=no_matching_memory；既有 matches/empty/pending_related/recall_id 不变",
+        "acceptance": "随机无命中查询返回非空结构化 JSON，含 empty=true、query_id、message/message_code"
+      },
+      {
+        "id": "G-02",
+        "tool": "memory_feedback",
+        "kind": "controlled-write-hardening + additive-fields",
+        "change": "历史基线记录（已被 v5.0.0 场景自动识别条款取代：scene_id 改为已弃用可选覆盖、不再必填）；原变更：scene_id 提升为必填；rcpt 与新 query_id 二选一必填；used/unused/rejected 节点 id 数组（≤20/数组）；新增可选 idempotency_key（8..128）；默认注册（kill switch 默认 true）；服务端校验本会话近期曝光集合并限速幂等；只在有效归因时写证据账本，不直接改节点正文/场景绑定/边权",
+        "acceptance": "历史基线验收（已由 v5.0.0 场景自动识别条款更新）：缺 scene_id 不再被 schema 拒绝，改由调用上下文自动解析场景；伪造/过期回执与未曝光节点 id 被拒或跳过并给原因；超限速返回 feedback_rate_limited；重复请求不重复生效；节点正文与场景绑定零变化"
+      },
+      {
+        "id": "G-03",
+        "tool": "GET /health (public loopback probe)",
+        "kind": "additive-fields + truthful-semantics",
+        "change": "保留 status/model_ready/warmup/embedder/port；additive 增加 engine_state（六态）与 protocol_version（整数 1）；model_ready 仅当 warmup=ready 时为 true；status 仅表示服务存活，不等于就绪",
+        "acceptance": "warming/failed 时 model_ready=false 且 warmup 如实；protocol_version 不匹配时 L2 握手失败"
+      },
+      {
+        "id": "G-04",
+        "tool": "CT-1 snapshot",
+        "kind": "snapshot-reconciliation",
+        "change": "v1.1 只含 29 规范名；v5 最新 CT-1 必须覆盖 41 个既有工具名（含 5 别名、6 维护工具、memory_feedback）及 registration/condition/alias_of/tier 元数据，由运行时 tools/list 对比通过后冻结",
+        "acceptance": "tools/list 与快照 100% 可解释；不写死工具数"
+      },
+      {
+        "id": "G-05",
+        "tool": "CT-2 snapshot",
+        "kind": "snapshot-reconciliation",
+        "change": "v1.1 含 33 条路由；旧版现行源码有 43 条（多 10 条未登记）；v5 最新 CT-2 必须由实际路由表生成并登记 additive delta；未带入 v5 的旧路由须在 changelog 记明去向，不得静默丢失",
+        "acceptance": "路由枚举与快照 100% 一致；无 /internal/ 之外的业务路由；不写死路由数"
+      }
+    ],
+    "no_new_tool_gap_note": "基础记忆检索/查询、按 id 取详情、保存/写入、场景信息、状态查询已有既有工具（query_memory/read_memory/save_memory/update_memory/list_scenes/memory_status 等）；本次只补 query_memory additive 字段与 memory_feedback 受控写硬化，不新增读写工具名，不新造 report_memory_usage。",
+    "feedback_schema": {
+      "tool": "memory_feedback",
+      "required": [
+        "anyOf(rcpt, query_id)"
+      ],
+      "properties": {
+        "scene_id": {
+          "type": "string",
+          "description": "已弃用（deprecated）可选兼容覆盖；场景由调用上下文自动解析，传入时须与解析结果一致，否则 E_SCENE_MISMATCH"
+        },
+        "rcpt": {
+          "type": "string"
+        },
+        "query_id": {
+          "type": "string"
+        },
+        "used": {
+          "type": "array",
+          "items": "string",
+          "default": [],
+          "maxItems": 20
+        },
+        "unused": {
+          "type": "array",
+          "items": "string",
+          "default": [],
+          "maxItems": 20
+        },
+        "rejected": {
+          "type": "array",
+          "items": "string",
+          "default": [],
+          "maxItems": 20
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "helped",
+            "referenced",
+            "irrelevant",
+            "wrong"
+          ],
+          "default": "helped"
+        },
+        "evidence": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "session_id": {
+          "type": "string",
+          "attribution_trusted": false
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "attribution": "服务端按 scene_id + query_id/rcpt + 会话上下文解析近期曝光集合；不在集合内的 id 跳过 reason=not_recently_exposed；全部不可归因则 feedback_unattributed 且零状态变更；客户端 session_id 不得扩大曝光集合",
+      "rate_limit": "按 会话上下文+scene_id 滑动窗口；超限 feedback_rate_limited + retry_after_s，零状态变更",
+      "idempotency": "idempotency_key 或服务端派生键（session/scene/rcpt|query_id/规范化数组/effect/evidence）在窗口内只生效一次，重复返回 idempotent_replay=true 与原结果",
+      "side_effect_boundary": "仅追加反馈/证据账本并经引擎规则影响边；不直接改写节点标题/正文/场景绑定/边权"
+    },
+    "query_no_hit_contract": {
+      "tool": "query_memory",
+      "required_existing": [
+        "matches",
+        "empty"
+      ],
+      "empty_response_required": [
+        "matches",
+        "empty",
+        "pending_related",
+        "query_id",
+        "message",
+        "message_code"
+      ],
+      "empty_values": {
+        "matches": [],
+        "empty": true,
+        "pending_related": 0,
+        "message": "未找到匹配记忆",
+        "message_code": "no_matching_memory"
+      },
+      "query_id_always": true,
+      "recall_id": "保留既有语义；与 query_id 独立，可同时出现",
+      "silent_empty_forbidden": true
+    },
+    "snapshot_governance": {
+      "new_repo_paths": [
+        "spec/ct01_engine_mcp_tools.json",
+        "spec/ct02_internal_http.json"
+      ],
+      "runtime_equality": "always 全在线 + conditional 按外置参数求值 + 无快照外工具",
+      "count_assertions_forbidden": true,
+      "existing_tools_zero_loss": true,
+      "additive_only_exception": "历史基线记录：memory_feedback.scene_id 曾为必填；v5.0.0 起场景由可信调用上下文自动识别，scene_id/project_id 改为已弃用的可选兼容覆盖，见 CT-1 CT1-D-20"
+    },
+    "naming_corrections": {
+      "version": "v5.0.0",
+      "date": "2026-12-30",
+        "rule": "公开工具名必须如实表达实际动作与对象；预览/一次性确认令/用户确认流程（confirmed_by 为模型声明字段，非宿主认证）由描述与确认边界如实说明；旧名保留为 deprecated 兼容别名（调用仍可用并在描述/返回中提示新名），不得静默破坏调用方。",
+      "renamed": [
+        {
+          "old": "delete_memory",
+          "new": "archive_memory",
+          "reason": "delete_memory 实际执行的是置 archived 的可恢复归档（非物理删除），原名与行为不符；规范名改为 archive_memory，旧名保留为 alias_of=archive_memory 的 deprecated 别名。",
+          "compat": "旧名 delete_memory 仍可调用并走同一归档流程；描述/返回提示弃用并指向 archive_memory；输出新增 archived，deleted 仅作 deprecated 兼容字段且恒等于 archived。"
+        },
+        {
+          "old": "restore_card",
+          "new": "restore_memory",
+          "reason": "恢复对象是记忆节点，工具命名统一为动词+_memory；restore_card 改名为 restore_memory，旧名保留为 deprecated 别名。",
+          "compat": "旧名 restore_card 仍可调用并走同一恢复流程；描述/返回提示弃用并指向 restore_memory。"
+        }
+      ],
+      "unchanged_checked": [
+        {
+          "name": "memory_feedback",
+          "disposition": "keep",
+          "reason": "实际是记录本轮记忆使用/否决证据的反馈工具，名实一致（沿用既有名；旧版不存在 report_memory_usage）。"
+        },
+        {
+          "name": "clear_memory",
+          "disposition": "keep",
+          "reason": "清空当前场景可召回记忆（归档保留原文、非物理删除），clear 语义与行为一致；未接线占位，不改名。"
+        },
+        {
+          "name": "delete_scene",
+          "disposition": "keep-with-risk-note",
+          "reason": "v5.0.0 未接线占位（调用返回能力尚未接入）；契约描述为需确认删除场景记忆库且原文归档保留，接线时须按真实动作重新核对名称，若实际为归档则应改名 archive_scene。"
+        },
+        {
+          "name": "seed/view/detail",
+          "disposition": "not-tool-names",
+          "reason": "41 个旧工具名与新增规范名中均不存在 seed/view/detail 工具；seed 是检索术语，view/detail 是 UI/描述用语，detail 仅旧内部 HTTP 路由名（未带入 v5）；无需改名。"
+        }
+      ]
+    }
+  },
+  "internal_http": {
+    "prefix": "/internal",
+    "bind_host": "127.0.0.1",
+    "allowed_non_internal_endpoints": [
+      {
+        "method": "GET",
+        "path": "/health",
+        "purpose": "只读健康探测（端口发现/自检）；仅回环可达"
+      },
+      {
+        "method": "ALL",
+        "path": "/mcp",
+        "purpose": "MCP 协议传输端点；属 MCP 通道，不是内部业务路由；仅回环"
+      }
+    ],
+    "auth": {
+      "header": "x-knowu-internal",
+      "token_external": true,
+      "token_file_default": "{data_root}/internal_token",
+      "missing_status": 401,
+      "missing_code": "internal_auth_missing",
+      "invalid_status": 401,
+      "invalid_code": "internal_auth_invalid",
+      "non_loopback_status": 403,
+      "non_loopback_code": "non_loopback_peer",
+      "legacy_literal_1_default_allowed": false
+    },
+    "error_shape": {
+      "ok": false,
+      "error": {
+        "code": "snake_case",
+        "message": "可操作说明",
+        "details": "optional object"
+      }
+    },
+    "http_status_codes": [
+      400,
+      401,
+      403,
+      404,
+      405,
+      409,
+      413,
+      429,
+      500,
+      503
+    ],
+    "no_stack_or_path_or_token_leak": true,
+    "dangerous_capabilities_keep_confirm_guards": true,
+    "ct2_snapshot_routes": [
+      {
+        "method": "POST",
+        "path": "/internal/bank/list"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/create"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/current"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/ensure"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/switch"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/backup"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/export"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/clear"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/delete"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/conflict/answer"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/retrieval/query"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/telemetry/stats"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/guide/summarize"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/retrieval/config"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/sensitivity/config"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/detail/config"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/audit/read"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/conflict/detect"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/source/record"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/source/stats"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/perception/resolve-origin"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/relation/confirm"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/relation/reject"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/feedback/record"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/l1/remind"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/anchor_bind"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/anchor/status"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/hierarchy/list"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/hierarchy/expand"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/hierarchy/by_card"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/cards/batch_get"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/cards/source_refs"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/l1/report"
+      }
+    ],
+    "current_source_routes": [
+      "/internal/anchor_bind",
+      "/internal/anchor/status",
+      "/internal/audit/read",
+      "/internal/bank/backup",
+      "/internal/bank/clear",
+      "/internal/bank/create",
+      "/internal/bank/current",
+      "/internal/bank/delete",
+      "/internal/bank/ensure",
+      "/internal/bank/export",
+      "/internal/bank/import",
+      "/internal/bank/import_cancel",
+      "/internal/bank/import_preview",
+      "/internal/bank/list",
+      "/internal/bank/switch",
+      "/internal/cards/batch_get",
+      "/internal/cards/source_refs",
+      "/internal/conflict_guard",
+      "/internal/conflict/answer",
+      "/internal/conflict/detect",
+      "/internal/consolidate/trigger",
+      "/internal/consolidation/config",
+      "/internal/detail/config",
+      "/internal/feedback/record",
+      "/internal/guide/summarize",
+      "/internal/hierarchy/by_card",
+      "/internal/hierarchy/expand",
+      "/internal/hierarchy/list",
+      "/internal/l1/remind",
+      "/internal/l1/report",
+      "/internal/perception/resolve-origin",
+      "/internal/relation/confirm",
+      "/internal/relation/reject",
+      "/internal/retrieval/config",
+      "/internal/retrieval/params",
+      "/internal/retrieval/query",
+      "/internal/scene_route",
+      "/internal/sensitivity/config",
+      "/internal/source/record",
+      "/internal/source/stats",
+      "/internal/telemetry/stats",
+      "/internal/used_nodes",
+      "/internal/warmup/retry"
+    ],
+    "delta_added_in_source": [
+      "/internal/bank/import_preview",
+      "/internal/bank/import",
+      "/internal/bank/import_cancel",
+      "/internal/scene_route",
+      "/internal/conflict_guard",
+      "/internal/retrieval/params",
+      "/internal/warmup/retry",
+      "/internal/consolidation/config",
+      "/internal/consolidate/trigger",
+      "/internal/used_nodes"
+    ],
+    "de_scope_rule": "未带入 v5 的旧路由须在 CT-2 changelog 逐条记录去向与依据；保留路由方法/路径不变；新增路由必须 /internal/* + 登记 + additive",
+    "new_route_registration_required": true
+  },
+  "parameter_source_note": "本 params 表只冻结契约面逻辑键与默认初值；运行期唯一默认值权威源归 M2 统一参数源，实现 MUST 迁入 M2 并经统一参数接口读取，不得把本附录当运行期第二参数源或在业务函数内保留第二份默认值/兜底值。",
+  "params": [
+    {
+      "key": "paths.port_file",
+      "default": "{data_root}/engine_port",
+      "unit": "path",
+      "tunable": true,
+      "note": "纯 ASCII 十进制端口数字，允许一个可选结尾换行"
+    },
+    {
+      "key": "paths.internal_token_file",
+      "default": "{data_root}/internal_token",
+      "unit": "path",
+      "tunable": true,
+      "note": "首启生成随机内部 token；仅属主可读"
+    },
+    {
+      "key": "paths.selfcheck_file",
+      "default": "{data_root}/connect/selfcheck.json",
+      "unit": "path",
+      "tunable": true
+    },
+    {
+      "key": "engine.bind_host",
+      "default": "127.0.0.1",
+      "unit": "host",
+      "tunable": false,
+      "note": "固定回环；禁止非回环值"
+    },
+    {
+      "key": "engine.port.start",
+      "default": 8765,
+      "unit": "port",
+      "tunable": true,
+      "range": "1..65535"
+    },
+    {
+      "key": "engine.port.end",
+      "default": 8790,
+      "unit": "port",
+      "tunable": true,
+      "range": "start..65535"
+    },
+    {
+      "key": "engine.connect_timeout_ms",
+      "default": 1000,
+      "unit": "ms",
+      "tunable": true,
+      "range": "1..60000"
+    },
+    {
+      "key": "engine.retry_interval_ms",
+      "default": 200,
+      "unit": "ms",
+      "tunable": true,
+      "range": "1..60000"
+    },
+    {
+      "key": "engine.discovery_timeout_ms",
+      "default": 10000,
+      "unit": "ms",
+      "tunable": true,
+      "range": "1..600000"
+    },
+    {
+      "key": "engine.wake_timeout_ms",
+      "default": 30000,
+      "unit": "ms",
+      "tunable": true,
+      "range": "1..3600000"
+    },
+    {
+      "key": "engine.cache_ttl_ms",
+      "default": 1000,
+      "unit": "ms",
+      "tunable": true,
+      "range": "0..60000"
+    },
+    {
+      "key": "engine.request_timeout_ms",
+      "default": 15000,
+      "unit": "ms",
+      "tunable": true,
+      "range": "1..600000"
+    },
+    {
+      "key": "engine.reconnect.max_attempts",
+      "default": 3,
+      "unit": "count",
+      "tunable": true,
+      "range": "1..20"
+    },
+    {
+      "key": "engine.reconnect.backoff_ms",
+      "default": [
+        100,
+        300,
+        900
+      ],
+      "unit": "ms[]",
+      "tunable": true
+    },
+    {
+      "key": "engine.heartbeat.interval_ms",
+      "default": 5000,
+      "unit": "ms",
+      "tunable": true,
+      "range": "100..60000"
+    },
+    {
+      "key": "engine.heartbeat.failure_threshold",
+      "default": 3,
+      "unit": "count",
+      "tunable": true,
+      "range": "1..100"
+    },
+    {
+      "key": "engine.restart.backoff_ms",
+      "default": [
+        0,
+        1000,
+        3000
+      ],
+      "unit": "ms[]",
+      "tunable": true
+    },
+    {
+      "key": "engine.restart.window_seconds",
+      "default": 60,
+      "unit": "s",
+      "tunable": true,
+      "range": "1..3600"
+    },
+    {
+      "key": "engine.restart.max_in_window",
+      "default": 3,
+      "unit": "count",
+      "tunable": true,
+      "range": "1..100"
+    },
+    {
+      "key": "engine.model.warmup_timeout_ms",
+      "default": 300000,
+      "unit": "ms",
+      "tunable": true,
+      "range": "1000..86400000"
+    },
+    {
+      "key": "feedback.rate_limit.max_requests",
+      "default": 60,
+      "unit": "count",
+      "tunable": true,
+      "range": "1..100000"
+    },
+    {
+      "key": "feedback.rate_limit.window_seconds",
+      "default": 3600,
+      "unit": "s",
+      "tunable": true,
+      "range": "1..86400"
+    },
+    {
+      "key": "feedback.max_ids_per_request",
+      "default": 20,
+      "unit": "count",
+      "tunable": true,
+      "range": "1..200"
+    },
+    {
+      "key": "feedback.idempotency_window_seconds",
+      "default": 3600,
+      "unit": "s",
+      "tunable": true,
+      "range": "1..604800"
+    },
+    {
+      "key": "feedback.exposure.window_seconds",
+      "default": 86400,
+      "unit": "s",
+      "tunable": true,
+      "range": "1..2592000"
+    },
+    {
+      "key": "feedback.exposure.max_ids",
+      "default": 500,
+      "unit": "count",
+      "tunable": true,
+      "range": "1..10000"
+    },
+    {
+      "key": "mcp.tools.memory_feedback.enabled",
+      "default": true,
+      "unit": "bool",
+      "tunable": true,
+      "note": "默认开启；false 时快照 conditional 求值为不在线"
+    },
+    {
+      "key": "selfcheck.handshake",
+      "default": "http_health",
+      "unit": "enum",
+      "tunable": true,
+      "enum": [
+        "http_health",
+        "mcp"
+      ]
+    },
+    {
+      "key": "selfcheck.probe_scene_id",
+      "default": "main",
+      "unit": "string",
+      "tunable": true
+    },
+    {
+      "key": "selfcheck.probe_query",
+      "default": "knowu-selfcheck",
+      "unit": "string",
+      "tunable": true
+    },
+    {
+      "key": "selfcheck.probe_top_k",
+      "default": 1,
+      "unit": "count",
+      "tunable": true,
+      "range": "1..5"
+    },
+    {
+      "key": "selfcheck.step_timeout_ms",
+      "default": 5000,
+      "unit": "ms",
+      "tunable": true,
+      "range": "100..600000"
+    },
+    {
+      "key": "selfcheck.hard_fail",
+      "default": false,
+      "unit": "bool",
+      "tunable": true
+    }
+  ],
+  "selfcheck": {
+    "default_path": "{data_root}/connect/selfcheck.json",
+    "schema_version": 1,
+    "contract_version": "KU-RT-CONTRACT-v5.0.0-rt1",
+    "layers": [
+      "L1",
+      "L2",
+      "L3"
+    ],
+    "layer_names": {
+      "L1": "port_reachable",
+      "L2": "protocol_handshake",
+      "L3": "capability_probe"
+    },
+    "status_enum": [
+      "ok",
+      "degraded",
+      "absent",
+      "workspace-scoped"
+    ],
+    "check_status_enum": [
+      "ok",
+      "degraded",
+      "absent",
+      "skipped"
+    ],
+    "engine_states": [
+      "running",
+      "starting",
+      "restarting",
+      "reconnecting",
+      "stopped",
+      "unavailable"
+    ],
+    "warmup_enum": [
+      "warming",
+      "ready",
+      "failed"
+    ],
+    "top_level_required": [
+      "schema_version",
+      "contract_version",
+      "checked_at",
+      "status",
+      "engine",
+      "hosts",
+      "reasons"
+    ],
+    "engine_required": [
+      "state",
+      "port",
+      "model_ready",
+      "warmup"
+    ],
+    "host_required": [
+      "host",
+      "installed",
+      "configured",
+      "status",
+      "checked_at",
+      "checks",
+      "reasons"
+    ],
+    "check_required": [
+      "layer",
+      "name",
+      "status",
+      "checked_at",
+      "duration_ms",
+      "reason_code",
+      "message",
+      "hint"
+    ],
+    "hosts_v1_expected": [
+      "dsh"
+    ],
+    "status_precedence": "任一已安装/已配置宿主 degraded -> 顶层 degraded；否则至少一个 ok -> ok；否则显式工作区模式 -> workspace-scoped；否则 absent；status!=ok 时顶层 reasons 非空；ok 时 reasons=[] 且全部 checks=ok",
+    "exit_codes": {
+      "default_all_statuses": 0,
+      "hard_fail_non_ok": 1,
+      "write_error": 2
+    },
+    "atomic_write": "同目录临时文件 -> fsync -> 原子 rename 替换；并发由锁/原子写串行化，产物必须完整可解析 JSON",
+    "redaction": "不输出原始 data_root/端口文件路径/用户名/token/堆栈；使用占位符与可操作原因",
+    "forbidden_reason": "unknown",
+    "reason_codes": [
+      "ok",
+      "not_installed",
+      "not_configured",
+      "workspace_scoped_only",
+      "port_file_missing",
+      "port_file_invalid",
+      "tcp_refused",
+      "tcp_timeout",
+      "port_not_listening",
+      "blocked_by_L1",
+      "health_http_status",
+      "health_invalid_json",
+      "health_timeout",
+      "protocol_version_mismatch",
+      "mcp_handshake_failed",
+      "blocked_by_L2",
+      "model_warming",
+      "model_failed",
+      "model_ready_false",
+      "warmup_timeout",
+      "probe_timeout",
+      "probe_failed",
+      "probe_unavailable",
+      "index_unavailable",
+      "embedder_unavailable",
+      "dual_owner_conflict",
+      "slow_path_degraded",
+      "engine_state_not_running",
+      "engine_unreachable",
+      "engine_restarting",
+      "engine_unavailable",
+      "engine_stopped",
+      "port_range_exhausted",
+      "bind_failed",
+      "selfcheck_write_failed"
+    ]
+  },
+  "error_codes": {
+    "mcp": [
+      "invalid_argument",
+      "internal_error",
+      "rate_limited",
+      "confirmation_required",
+      "forbidden",
+      "connection_unavailable",
+      "wake_timeout",
+      "protocol_handshake_failed",
+      "feedback_scene_required",
+      "feedback_ids_required",
+      "feedback_ids_too_many",
+      "feedback_unattributed",
+      "feedback_receipt_mismatch",
+      "feedback_evidence_required",
+      "feedback_rate_limited",
+      "feedback_failed"
+    ],
+    "internal_http": [
+      "internal_auth_missing",
+      "internal_auth_invalid",
+      "non_loopback_peer",
+      "bad_request",
+      "route_not_found",
+      "method_not_allowed",
+      "conflict",
+      "payload_too_large",
+      "rate_limited",
+      "internal_error",
+      "service_unavailable"
+    ],
+    "selfcheck": [
+      "ok",
+      "not_installed",
+      "not_configured",
+      "workspace_scoped_only",
+      "port_file_missing",
+      "port_file_invalid",
+      "tcp_refused",
+      "tcp_timeout",
+      "port_not_listening",
+      "blocked_by_L1",
+      "health_http_status",
+      "health_invalid_json",
+      "health_timeout",
+      "protocol_version_mismatch",
+      "mcp_handshake_failed",
+      "blocked_by_L2",
+      "model_warming",
+      "model_failed",
+      "model_ready_false",
+      "warmup_timeout",
+      "probe_timeout",
+      "probe_failed",
+      "probe_unavailable",
+      "index_unavailable",
+      "embedder_unavailable",
+      "dual_owner_conflict",
+      "slow_path_degraded",
+      "engine_state_not_running",
+      "engine_unreachable",
+      "engine_restarting",
+      "engine_unavailable",
+      "engine_stopped",
+      "port_range_exhausted",
+      "bind_failed",
+      "selfcheck_write_failed"
+    ]
+  },
+  "snapshot_governance": {
+    "new_repo_paths": [
+      "spec/ct01_engine_mcp_tools.json",
+      "spec/ct02_internal_http.json"
+    ],
+    "count_assertions_forbidden": true,
+    "existing_tool_names_zero_loss": true,
+    "existing_routes_no_silent_drop": true,
+    "additive_only": true,
+    "check_equality_required": "runtime tools/list == CT-1; runtime route table == CT-2"
+  }
+}

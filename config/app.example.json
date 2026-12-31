@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "data_root": "../data",
+  "parameters_file": "parameters.json",
+  "bank_file_name": "main.knowu.db",
+  "bank_dir_pattern": "banks/{bank_id}",
+  "archive_confirmation_ttl_seconds": 300.0
+}

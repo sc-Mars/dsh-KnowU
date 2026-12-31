@@ -1,0 +1,4519 @@
+{
+  "schema": "knowu-v5-ct01-engine-mcp-tools/1",
+  "contract_id": "CT-1",
+  "contract_version": "KU-RT-CONTRACT-v5.0.0-rt1",
+  "freeze_version": "v5.0.0-1",
+  "status": "FROZEN",
+  "freeze_date": "2026-12-30",
+  "release": "v5.0.0",
+  "source": {
+    "kind": "runtime_tool_catalog",
+    "tool_specs": "m4_channels_hosts/mcp/tool_specs.json",
+    "tool_specs_sha256": "9e699de3cf18d1a43a3bfe8e13923cb5360f4309ac64097bf8ce9da7070133c3",
+    "registry_sha256": "8898759029e63b0a1725faa0f1c7c25d2dcf27c6a7516c5c764bf360292b8e8c",
+    "legacy_baseline": "spec/runtime-interface.appendix.json (mcp.baseline, read-only inventory)"
+  },
+  "governance": {
+    "additive_only": true,
+    "existing_tool_names_zero_loss": true,
+    "count_assertions_forbidden": true,
+    "runtime_equality": "tools/list == snapshot (always + conditional evaluated from external params; no unregistered runtime tool)",
+    "dangerous_default_deny": true,
+    "same_source_stable_core": {
+      "stable_core_id": "KU-STABLE-CORE-v5.0.0",
+      "stable_core_version": "2026-12-30.5",
+      "ct03_source_sha256": "efed029d6781904e44bd881dab80791661022321a00570e869dd93b746dd8407",
+      "stable_core_render_sha256": "4c13901f0aa31be29e7cc876c56964036a4f9a704c1f5cf87c4d88d352486958",
+      "instructions_sha256": "4c13901f0aa31be29e7cc876c56964036a4f9a704c1f5cf87c4d88d352486958"
+    }
+  },
+  "condition_parameters": {
+    "mcp.tools.memory_feedback.enabled": true,
+    "mcp.tools.unwired.enabled": false
+  },
+  "tools": [
+    {
+      "name": "add_relation",
+      "description": "【v5.0.0 未接线占位】宿主辅助语义关系（R1b）：仅在用户明确表达两节点相关时调用一次；relation=semantic、confidence=0.6、evidence=用户原话≤200字；走 proposed 确认门，默认开关关\n何时该用：用户明确表达两个节点相关时，追加一次语义关系提议（relation=semantic、confidence=0.6、evidence 用用户原话）。\n何时不该用：不要自行推断关系或批量建边；不要用它改边权、删除关系或改场景绑定。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "enum": [
+              0.6
+            ],
+            "type": "number"
+          },
+          "evidence": {
+            "description": "用户原话片段（必填；无 evidence 拒写）",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "relation": {
+            "enum": [
+              "semantic"
+            ],
+            "type": "string"
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "source_card": {
+            "description": "源节点 id",
+            "type": "string"
+          },
+          "target_card": {
+            "description": "目标节点 id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_card",
+          "target_card",
+          "relation",
+          "confidence",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "edge_id": {
+            "type": "string"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "clear_memory",
+      "description": "【v5.0.0 未接线占位】清空记忆：清空当前场景全部可召回记忆（需 confirm=true，原文保留归档记录可查，A-US4）；preview=true 先返回影响面预检（不删除）；单库模式影响面大时须回传 expected_cleared_count + confirm_token\n何时该用：仅用户显式确认并持有 preview/confirm token 清空指定场景时。\n何时不该用：普通记忆 Agent 默认拒绝；不要用它替代正常遗忘、归档或更新。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；仅用户显式确认并持有 preview/confirm token 或经服务端授权的维护会话才可执行；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "description": "确认清空（必填 true；缺省/False 服务端硬拒绝——纵深防御，UI 两步确认仍为主责任方）",
+            "type": "boolean"
+          },
+          "confirm_token": {
+            "description": "preview 返回的确认串（单库影响面大时必填，防旧数字确认）",
+            "type": "string"
+          },
+          "expected_cleared_count": {
+            "description": "期望清空节点数（=preview.scene_card_count；单库影响面大时必填并与实时预检一致）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "preview": {
+            "default": false,
+            "description": "true=仅返回影响面预检（不删除）；与 confirm 同给时以 preview 优先",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "cleared_count": {
+            "description": "被清空的节点数（计数级，不含任何内容）",
+            "type": "integer"
+          },
+          "cold_archived": {
+            "description": "原文是否归档保留可查（恒 true）",
+            "type": "boolean"
+          },
+          "executed": {
+            "description": "是否实际执行清空（preview=true 时为 false）",
+            "type": "boolean"
+          },
+          "preview": {
+            "description": "影响面预检（只读）：将归档/清空的节点数与全库占比",
+            "properties": {
+              "active_ratio": {
+                "description": "本场景 active / 全库 active 比例",
+                "type": "number"
+              },
+              "confirm_token": {
+                "description": "随删除/清空请求回传的确认串",
+                "type": "string"
+              },
+              "db_active_total": {
+                "description": "全库 active 节点数（单库模式）",
+                "type": "integer"
+              },
+              "fusion": {
+                "description": "是否 scene_fusion 单库模式",
+                "type": "boolean"
+              },
+              "other_scenes_active": {
+                "description": "其它场景 active 节点数",
+                "type": "integer"
+              },
+              "require_extra_confirm": {
+                "description": "是否需要回传 expected_*_count + confirm_token",
+                "type": "boolean"
+              },
+              "scene_by_status": {
+                "description": "本场景按状态计数 {active, superseded}",
+                "properties": {
+                  "active": {
+                    "type": "integer"
+                  },
+                  "superseded": {
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "scene_card_count": {
+                "description": "本场景将被归档/清空的节点数（active+superseded）",
+                "type": "integer"
+              },
+              "scene_id": {
+                "description": "场景标识",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "cleared_count",
+          "cold_archived"
+        ],
+        "type": "object"
+      },
+      "tier": "dangerous",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "consolidate",
+      "description": "【v5.0.0 未接线占位】巩固记忆：提交会话轮数据触发巩固处理（提取→合并→建边），返回是否触发与新增/合并数\n何时该用：会话结束或用户要求把本轮对话提炼成记忆并巩固时（带 session_id 与非空 turns）。\n何时不该用：不要传入空 turns；不要用它直接写节点正文或绕过证据与确认规则。",
+      "input": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "session_end": {
+            "default": false,
+            "description": "是否会话结束触发（默认 false；false 时按轮次间隔判定）",
+            "type": "boolean"
+          },
+          "session_id": {
+            "description": "调用方会话标识（必填；MCP 边界无会话句柄，由此映射）",
+            "type": "string"
+          },
+          "turns": {
+            "description": "会话轮数据（必填；**空数组=守卫，不触发巩固**）",
+            "items": {
+              "properties": {
+                "card_ids": {
+                  "description": "该轮新建节点在本批的下标（可空）",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "text": {
+                  "description": "该轮文本（必填）",
+                  "type": "string"
+                },
+                "turn_id": {
+                  "description": "轮序号（缺省按数组下标）",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "session_id",
+          "turns"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "created": {
+            "description": "本次新增节点数",
+            "type": "integer"
+          },
+          "merged": {
+            "description": "本次合并数",
+            "type": "integer"
+          },
+          "triggered": {
+            "description": "是否触发巩固（归档项目/空轮次/未达阈值为 false）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "triggered",
+          "created",
+          "merged"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "create_scene",
+      "description": "确保当前工作区场景：按可信调用上下文解析并（首次）自动创建当前会话工作区对应的场景绑定；兼容保留旧名 create_project。场景=工作区规范绝对路径，不再按 name 造合成路径。\n何时该用：需要显式确保当前工作区已有记忆场景/取回 scene_id 时（通常无需调用：读写工具会自动建绑定）。name 仅作兼容展示标签。\n何时不该用：不要用它新建任意名称的合成场景或默认场景；多工作区且无唯一当前工作区时返回 E_SCENE_AMBIGUOUS；缺少可信上下文返回 E_SCENE_UNRESOLVED。",
+      "input": {
+        "properties": {
+          "name": {
+            "description": "兼容展示标签（必填、非空）；不再用于生成场景标识——场景由可信调用上下文的工作区路径自动识别与绑定",
+            "examples": [
+              "我的应用"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "created_at": {
+            "description": "创建时间（ISO）",
+            "type": "string"
+          },
+          "name": {
+            "description": "展示标签回显",
+            "type": "string"
+          },
+          "project_id": {
+            "description": "当前工作区绑定的场景唯一标识（与 scene_id 相同）",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "scene_id": {
+            "type": "string"
+          },
+          "workspace_path": {
+            "type": "string"
+          },
+          "canonical_path": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "idempotent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "archive_memory",
+      "description": "归档记忆：按节点标识把单条记忆置为 archived（可恢复、非物理删除；归档后不再被默认检索/列表召回）。默认拒绝普通 Agent；流程要求 preview 后取得一次性 confirm_token，再由用户本人确认流程携带 confirmed_by=user:<id> 执行（服务端只校验字段/令牌格式，不证明真人确认）；恢复用 restore_memory。\n何时该用：仅经用户确认流程并持有引擎签发的预览/确认令时，归档指定节点：先 preview=true 只读预览影响面并获取一次性 confirm_token，再由用户本人确认后携带 confirm=true、confirm_token 与 confirmed_by=user:<id> 执行。confirmed_by 是模型声明字段，不是宿主认证；真正确认依赖宿主对话。\n何时不该用：普通记忆 Agent 默认拒绝；不得以模型自述替代预览、确认令与用户确认；不需要归档时不要调用；本工具不能物理删除或清空记忆。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；只做归档（status=archived，可恢复，非物理删除）。先 preview=true 获取一次性 confirm_token，再携带 confirm=true、confirm_token 与 confirmed_by=user:<id> 执行；confirmed_by 为模型声明字段，服务端不证明真人确认，调用者可能是模型；拒绝时零状态变更。",
+      "input": {
+        "properties": {
+          "card_id": {
+            "description": "待归档记忆的节点标识（card_id；必填）",
+            "examples": [
+              "card-20260924-0007"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "preview": {
+            "description": "true=只读预览：返回归档影响面与一次性 confirm_token（零状态变更、不修改节点）；未同时 confirm 执行时默认拒绝执行",
+            "type": "boolean"
+          },
+          "confirm": {
+            "description": "true 且同时携带 confirm_token 与 confirmed_by=user:<id> 时，执行用户确认流程后的归档（置为 archived，可恢复、非物理删除；confirmed_by 为模型声明字段，不是宿主认证）",
+            "type": "boolean"
+          },
+          "confirm_token": {
+            "description": "preview=true 返回的一次性确认令牌（格式 preview:<preview_id>.<token>）；绑定目标节点、过期失效、仅可使用一次",
+            "type": "string"
+          },
+          "confirmed_by": {
+            "description": "确认人标识，调用者需传 user:<id>（流程字段；由模型声明，不是宿主认证，调用者可能是模型）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "card_id"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "description": "被归档的节点标识（回显）",
+            "type": "string"
+          },
+          "archived": {
+            "description": "是否归档成功（本次操作后节点状态为 archived；预览/失败时为 false）",
+            "type": "boolean"
+          },
+          "deleted": {
+            "description": "已弃用（deprecated）兼容字段：仅为旧 delete_memory 调用方保留，恒等于 archived；新调用请读取 archived",
+            "type": "boolean"
+          },
+          "deprecation": {
+            "description": "使用旧别名调用时返回的弃用提示（deprecated=true、tool、replaced_by、message）；使用规范名调用时不返回",
+            "type": "object",
+            "properties": {
+              "deprecated": {
+                "type": "boolean"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "replaced_by": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "deprecated",
+              "tool",
+              "replaced_by",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "archived",
+          "card_id"
+        ]
+      },
+      "tier": "dangerous",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "delete_scene",
+      "description": "【v5.0.0 未接线占位】删除场景：删除该场景的记忆库（需 confirm=true；原文保留归档记录，U5；旧名 delete_project 为兼容别名）；preview=true 先返回影响面预检（不删除）；单库模式影响面大时须回传 expected_archived_count + confirm_token\n何时该用：仅用户显式确认并持有 preview/confirm token 删除场景时。\n何时不该用：普通记忆 Agent 默认拒绝；不要用它重命名或归档场景。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；仅用户显式确认并持有 preview/confirm token 或经服务端授权的维护会话才可执行；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "description": "确认删除（必填 true；缺省/False 服务端硬拒绝——纵深防御，UI 两步确认仍为主责任方）",
+            "type": "boolean"
+          },
+          "confirm_token": {
+            "description": "preview 返回的确认串（单库影响面大时必填，防旧数字确认）",
+            "type": "string"
+          },
+          "expected_archived_count": {
+            "description": "期望归档节点数（=preview.scene_card_count；单库影响面大时必填并与实时预检一致）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "preview": {
+            "default": false,
+            "description": "true=仅返回影响面预检（不删除）；与 confirm 同给时以 preview 优先",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "deleted": {
+            "description": "是否删除成功",
+            "type": "boolean"
+          },
+          "executed": {
+            "description": "是否实际执行删除（preview=true 时为 false）",
+            "type": "boolean"
+          },
+          "preview": {
+            "description": "影响面预检（只读）：将归档/清空的节点数与全库占比",
+            "properties": {
+              "active_ratio": {
+                "description": "本场景 active / 全库 active 比例",
+                "type": "number"
+              },
+              "confirm_token": {
+                "description": "随删除/清空请求回传的确认串",
+                "type": "string"
+              },
+              "db_active_total": {
+                "description": "全库 active 节点数（单库模式）",
+                "type": "integer"
+              },
+              "fusion": {
+                "description": "是否 scene_fusion 单库模式",
+                "type": "boolean"
+              },
+              "other_scenes_active": {
+                "description": "其它场景 active 节点数",
+                "type": "integer"
+              },
+              "require_extra_confirm": {
+                "description": "是否需要回传 expected_*_count + confirm_token",
+                "type": "boolean"
+              },
+              "scene_by_status": {
+                "description": "本场景按状态计数 {active, superseded}",
+                "properties": {
+                  "active": {
+                    "type": "integer"
+                  },
+                  "superseded": {
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "scene_card_count": {
+                "description": "本场景将被归档/清空的节点数（active+superseded）",
+                "type": "integer"
+              },
+              "scene_id": {
+                "description": "场景标识",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "project_id": {
+            "description": "被删除的场景标识（回显）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "tier": "dangerous",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "export_memory",
+      "description": "【v5.0.0 未接线占位】导出记忆：把本机记忆库导出到指定目录（JSON 机读 + Markdown 人读，U6）\n何时该用：用户明确要求把某场景记忆导出到指定本机目录做备份或迁移时。\n何时不该用：不要用它把记忆外传到本机之外；它不是日常读取接口，路径与格式按契约。\n确认边界：仅本机路径导出。",
+      "input": {
+        "properties": {
+          "path": {
+            "description": "导出目录（必填；不存在则创建，输出 memory_export.json + memory_export.md）",
+            "examples": [
+              "/Users/me/exports/proj-myapp"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "exported_count": {
+            "description": "导出节点数（空库=0，不生成文件）",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exported_count"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "import_memory",
+      "description": "【v5.0.0 未接线占位】导入记忆：从导出 JSON 回读导入（同 id 冲突跳过，保本地现场；出参含新增/跳过计数，U6）\n何时该用：用户提供本机导出的记忆文件并明确要求导入某场景时。\n何时不该用：不要导入来路不明的文件或用于恢复旧库；同 id 冲突跳过，不得静默覆盖既有数据。",
+      "input": {
+        "properties": {
+          "path": {
+            "description": "导出 JSON 文件路径（必填；或含 memory_export.json 的目录）",
+            "examples": [
+              "/Users/me/exports/proj-myapp/memory_export.json"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "imported_count": {
+            "description": "新增节点数（同 id 冲突跳过的不计入）",
+            "type": "integer"
+          },
+          "skipped_count": {
+            "description": "同 id 冲突跳过条数（保本地现场）",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "imported_count",
+          "skipped_count"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "label_confirm",
+      "description": "【v5.0.0 未接线占位】确认入库（#54：user_confirmed 缺/false 即拒；只确认已打标条目）\n何时该用：用户确认待打标候选入库时（user_confirmed 必须为 true，仅确认已打标条目）。\n何时不该用：未经用户确认不得调用；不要用它改写已入库节点。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "tier": {
+            "default": "default",
+            "enum": [
+              "default",
+              "batch",
+              "scene_auto"
+            ],
+            "type": "string"
+          },
+          "user_confirmed": {
+            "description": "必填 true；缺/false 即拒",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "candidate_ids",
+          "user_confirmed"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "confirmed": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "pending_label_count": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "label_pending",
+      "description": "【v5.0.0 未接线占位】取待打标清单（#54 软约束：只读；limit 1..10；不生成标题）\n何时该用：需要查看待打标候选队列以继续打标流程时。\n何时不该用：不是记忆检索入口；不要用它读取正式节点正文。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "batch_limit": {
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pending_label_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "pending_label_count"
+        ],
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "label_submit",
+      "description": "【v5.0.0 未接线占位】提交打标（#54：逐条返回 ok/failed；批量 1..10；标题由调用方提供）\n何时该用：需要给待打标候选补充标题与类型时（1..10 条，标题建议 ≤16 字、硬上限 32 字）。\n何时不该用：不要用它修改已入库节点正文；候选 id 必须来自 label_pending。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "description": "幂等批次 id（可选；服务端生成）",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "candidate_id": {
+                  "type": "string"
+                },
+                "title": {
+                  "maxLength": 32,
+                  "type": "string",
+                  "description": "节点标题（建议不超过 16 字，硬上限 32 字）"
+                },
+                "type": {
+                  "type": "string",
+                  "description": "可选内容标签（自由字符串，可自定义增删；不参与检索排序/召回权重/扩散/分档，不是节点类型）。空值/未分类合法；旧版固定分类字符串仍可作为普通标签兼容读取；不做类别白名单。缺省=未分类。"
+                }
+              },
+              "required": [
+                "candidate_id",
+                "title"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "accepted": {
+            "type": "integer"
+          },
+          "batch_id": {
+            "type": "string"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "pending_label_count": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array"
+          },
+          "submitted": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "batch_id",
+          "results"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "list_memory",
+      "description": "列出记忆：分页列出当前工作区场景的记忆节点内容（缺省排除归档节点；未传 limit 时按 chat.list.preview_items 折叠预览，其余按 id 调 read_memory 钻取；显式 status=archived 才列出归档）\n何时该用：需要分页浏览当前工作区场景节点清单、按状态或类型筛选、核对已有记忆时（场景由系统自动识别；多工作区读取覆盖调用者场景集合；缺省只列出未归档节点；未传 limit 默认最多展开 chat.list.preview_items 条（默认 8，范围 1..50）短预览，其余折叠为总数+剩余条数，详情按 id 调 read_memory 钻取；查看归档节点请显式传 status=archived）。\n何时不该用：做语义/关键词检索请用 query_memory；查场景清单用 list_scenes；不要用它批量读取正文替代检索或用缺省预览替代详情读取（长正文按 id 调 read_memory 钻取）；缺省列表不包含归档节点，查看归档请显式 status=archived。",
+      "input": {
+        "properties": {
+          "limit": {
+            "default": 8,
+            "description": "每页条数。不传（preview 折叠模式）时最多展开 chat.list.preview_items 条（M2 参数，默认 8，范围 1..50），每条仅给 id/短标题/短摘要，其余以 total/remaining/has_more 折叠并按 id 调 read_memory 钻取；显式传入时沿用 1..200 分页并保持原完整正文行为",
+            "examples": [
+              8
+            ],
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "description": "翻页偏移（从 0 开始；preview 模式与显式 limit 模式均按当前筛选结果计算）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "status": {
+            "description": "状态筛选（可选）：active=生效中 / superseded=已更新 / archived=已归档 / proposed=提议态 / rejected=已拒绝；缺省=未归档（不包含 archived，按 AR-RECALL-02）；显式 status=archived 才列出归档节点",
+            "enum": [
+              "active",
+              "superseded",
+              "archived",
+              "proposed",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "可选内容标签（自由字符串，可自定义增删）；按内容标签精确筛选：不传=不筛选；空字符串或「未分类」=仅返回未打标签（type 为空/NULL）的节点；其余值按 type 精确匹配（旧版固定分类字符串按普通标签兼容）；未知标签返回空列表与 total=0（不报错）。可与 status/分页组合；标签不参与检索打分。"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "items": {
+            "description": "本页节点摘要列表（缺省不含归档节点；显式 status=archived 时列出归档；未传 limit 的 preview 模式 content 为简短预览而非长正文，正文≤head+tail（默认 160 码点）时预览即全文，详情按 id 调 read_memory）",
+            "items": {
+              "properties": {
+                "card_id": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string",
+                  "description": "节点正文（未传 limit 的 preview 模式为按 search.snippet.head_chars/tail_chars 截取的简短预览，正文长度≤head+tail（默认 160 码点）时预览即全文；显式 limit 模式保持原完整正文）"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "last_activated_at": {
+                  "type": "string"
+                },
+                "provenance": {
+                  "description": "引用溯源出处（可选；缺则整键不下发）。created_at=ISO 字符串（与 read_memory 出参同口径，便于逐字段字面比较）；脱敏节点（sensitivity_level == sensitive）省略 source",
+                  "properties": {
+                    "created_at": {
+                      "description": "创建时间（ISO 字符串，与 read_memory 出参同口径，便于逐字段字面比较）",
+                      "type": "string"
+                    },
+                    "cross_scene": {
+                      "description": "是否跨场景（card.project_id != 查询 scene_id；只标不删）",
+                      "type": "boolean"
+                    },
+                    "scene_id": {
+                      "description": "节点所属场景标识（规范名）",
+                      "type": "string"
+                    },
+                    "scene_name": {
+                      "description": "场景显示名（保存/查询时点快照；未取到不下发）",
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "节点来源二值（脱敏节点不下发）",
+                      "enum": [
+                        "hook_capture",
+                        "model_save"
+                      ],
+                      "type": "string"
+                    },
+                    "source_scene": {
+                      "description": "来源场景标注：跨场景节点的节点自身归属场景标识；本场景节点不下发",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "节点状态（superseded 只标不滤；proposed/rejected 为确认门状态）",
+                      "enum": [
+                        "active",
+                        "superseded",
+                        "archived",
+                        "proposed",
+                        "rejected"
+                      ],
+                      "type": "string"
+                    },
+                    "superseded_by": {
+                      "description": "替代本节点的新节点标识（仅 supersede 边存在时下发）",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "source": {
+                  "description": "节点来源二值（批B 契约批只增）",
+                  "enum": [
+                    "hook_capture",
+                    "model_save"
+                  ],
+                  "type": "string"
+                },
+                "status": {
+                  "description": "节点状态（R5）：active|superseded|archived|proposed|rejected",
+                  "enum": [
+                    "active",
+                    "superseded",
+                    "archived",
+                    "proposed",
+                    "rejected"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "description": "节点标题（可选；批B 契约批只增）",
+                  "type": "string"
+                },
+                "type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "内容标签（自由字符串；未设置/空串为 null 或空，归入未分类；不参与检索排序）"
+                }
+              },
+              "required": [
+                "card_id",
+                "content",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "page": {
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "description": "本页生效的 limit（preview 模式为 chat.list.preview_items 的生效值；显式 limit 时为其值）"
+              },
+              "offset": {
+                "type": "integer",
+                "description": "本页生效的 offset"
+              }
+            },
+            "type": "object"
+          },
+          "total": {
+            "description": "当前筛选结果总数（缺省排除归档节点；折叠计数基数）",
+            "type": "integer"
+          },
+          "remaining": {
+            "description": "当前筛选结果中本页之后剩余的条数（折叠计数；用于提示还有多少条可按 id 调 read_memory 钻取）",
+            "type": "integer"
+          },
+          "has_more": {
+            "description": "是否还有未展开条目（remaining > 0）",
+            "type": "boolean"
+          },
+          "counts_by_type": {
+            "type": "object",
+            "description": "当前场景与 status 过滤作用域内、排除 type 筛选后的分面计数（与列表同一快照；键=库内实际内容标签值，空值/空串归「未分类」；未出现的标签即 0；各键之和=该作用域当前可见节点总数）。",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "scene_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次调用生效的场景集合（读取=调用者可见场景/覆盖后的单场景；写入=当前工作区目标场景）"
+          },
+          "scene_resolution": {
+            "type": "object",
+            "description": "场景解析回执（agent_id/session_id/current_scene_id/primary_scene_id/writable/deprecated_override/deprecated_field）；additive"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "remaining",
+          "has_more",
+          "counts_by_type"
+        ],
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "list_scenes",
+      "description": "列出场景：返回调用者当前可访问场景清单（由可信调用上下文的工作区路径解析，仅用于查看/管理，不是调用前置；含 id、工作区规范路径、记忆条数、最近使用时间；旧名 list_projects 为兼容别名）\n何时该用：需要查看本人可访问场景清单或核对工作区与场景绑定时（只返回调用者工作区对应场景；新工作区首次调用会自动建场景，无需先调用本工具）。\n何时不该用：不要把它当作每次读写前的场景选择前置；读写工具会从调用上下文自动识别场景。也不要默认落到某个场景。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。",
+      "input": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "projects": {
+            "description": "可访问场景清单（按 project_id 升序）",
+            "items": {
+              "properties": {
+                "archived": {
+                  "description": "场景是否已归档（true=只读、召回/列表视同排除）",
+                  "type": "boolean"
+                },
+                "card_count": {
+                  "description": "该场景活跃节点数（status=active）",
+                  "type": "integer"
+                },
+                "last_used_at": {
+                  "description": "最近使用时间（ISO；该场景最近一次记忆活动，无节点为空串）",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "场景显示名（id 与 name 解耦）",
+                  "type": "string"
+                },
+                "project_id": {
+                  "description": "场景唯一标识",
+                  "type": "string"
+                },
+                "scene_id": {
+                  "type": "string",
+                  "description": "场景标识（与 project_id 相同）"
+                },
+                "workspace_path": {
+                  "type": "string",
+                  "description": "场景对应工作区规范绝对路径"
+                },
+                "canonical_path": {
+                  "type": "string",
+                  "description": "规范绝对路径别名（与 workspace_path 相同）"
+                }
+              },
+              "required": [
+                "project_id",
+                "name",
+                "card_count",
+                "last_used_at",
+                "archived"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "scene_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次调用生效的场景集合（读取=调用者可见场景/覆盖后的单场景；写入=当前工作区目标场景）"
+          },
+          "scene_resolution": {
+            "type": "object",
+            "description": "场景解析回执（agent_id/session_id/current_scene_id/primary_scene_id/writable/deprecated_override/deprecated_field）；additive"
+          }
+        },
+        "required": [
+          "projects"
+        ],
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "memory_status",
+      "description": "记忆健康查询：返回本机库统计摘要与（已装配时）模型下载/联网说明 additive 字段（只读，无出网，G4/B8）\n何时该用：需要查看当前工作区场景范围的记忆库健康统计、存储状态或节点/场景计数以判断服务是否可用时（场景由系统自动识别；多工作区统计覆盖调用者场景集合）；如需查看模型下载进度/自动下载开关（model 字段）或首次运行联网例外说明（network_notice，首次呈现后不再下发）也可用本工具。\n何时不该用：不用于读取记忆正文；模型与端口就绪判断请看 /health 或 connect/selfcheck.json；模型下载控制（查看进度/手动重试/关闭或开启自动下载）请用 dsh-knowu-access model status|retry|auto-download on|off。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。",
+      "input": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "candidate_count": {
+            "description": "待确认候选数（P0 恒为 0——候选确认区属 P1/B5，字段先行预留以保持工具契约稳定）",
+            "type": "integer"
+          },
+          "card_count": {
+            "description": "活跃节点数（status=active）",
+            "type": "integer"
+          },
+          "conflict_count": {
+            "description": "待处理冲突数（P0=superseded 归档计数；真冲突提问属 P1/B9）",
+            "type": "integer"
+          },
+          "project_count": {
+            "description": "场景数（缺省 project_id 时有意义）",
+            "type": "integer"
+          },
+          "storage_state": {
+            "description": "库状态枚举 ok/missing/corrupt（对齐附录 A #18）",
+            "enum": [
+              "ok",
+              "missing",
+              "corrupt"
+            ],
+            "type": "string"
+          },
+          "type_counts": {
+            "type": "object",
+            "description": "活跃节点（不含锚点）按内容标签计数：键=库内实际 type 值（自由动态，不写死分类枚举）；空值/空串归「未分类」；各键之和等于 card_count；标签不参与检索权重。",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "model": {
+            "description": "模型下载/生命周期 additive 状态（可选；引擎装配模型管理器时下发）：state/warmup/model_ready/auto_download/verified_files/total_files/bytes_verified/bytes_total/downloaded_bytes/reason_code/reason_message/retryable/model_id/revision/precision/dim/updated_at",
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string"
+              },
+              "warmup": {
+                "type": "string"
+              },
+              "model_ready": {
+                "type": "boolean"
+              },
+              "auto_download": {
+                "type": "boolean"
+              },
+              "verified_files": {
+                "type": "integer"
+              },
+              "total_files": {
+                "type": "integer"
+              },
+              "bytes_verified": {
+                "type": "integer"
+              },
+              "bytes_total": {
+                "type": "integer"
+              },
+              "downloaded_bytes": {
+                "type": "integer"
+              },
+              "reason_code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason_message": {
+                "type": "string"
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "model_id": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "precision": {
+                "type": "string"
+              },
+              "dim": {
+                "type": "integer"
+              },
+              "updated_at": {
+                "type": "string"
+              }
+            }
+          },
+          "network_notice": {
+            "description": "首次运行联网例外说明（additive；仅首次 memory_status 调用下发一次）：notice_id/first_time/text。后续调用不再下发；可用 dsh-knowu-access model status 随时查看联网说明与下载进度。",
+            "type": "object",
+            "properties": {
+              "notice_id": {
+                "type": "string"
+              },
+              "first_time": {
+                "type": "boolean"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          "scene_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次调用生效的场景集合（读取=调用者可见场景/覆盖后的单场景；写入=当前工作区目标场景）"
+          },
+          "scene_resolution": {
+            "type": "object",
+            "description": "场景解析回执（agent_id/session_id/current_scene_id/primary_scene_id/writable/deprecated_override/deprecated_field）；additive"
+          }
+        },
+        "required": [
+          "card_count",
+          "storage_state",
+          "type_counts"
+        ],
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "promote_memory",
+      "description": "【v5.0.0 未接线占位】确认记忆：把提议态（proposed）节点转 active（须 user_confirmed=true；仅 proposed 可确认）\n何时该用：用户显式确认把 proposed 候选转为 active 节点时（user_confirmed 必须为 true）。\n何时不该用：未经用户确认不得调用；不要用它改写节点内容或替代正常保存。",
+      "input": {
+        "properties": {
+          "card_id": {
+            "description": "待确认的提议态节点标识（必填）",
+            "examples": [
+              "card-20260924-0007"
+            ],
+            "type": "string"
+          },
+          "idempotent": {
+            "default": true,
+            "description": "幂等（可选；默认 true=已 active 时返回 already_active，不重复改状态；显式 false 保留旧“非法状态”错误）",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "user_confirmed": {
+            "default": false,
+            "description": "用户已确认（必填 true；服务端硬拒绝 false/缺省，纵深防御）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "card_id",
+          "user_confirmed"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "already_active": {
+            "description": "幂等命中：此前已是 active（仅 idempotent=true 且未改状态时下发）",
+            "type": "boolean"
+          },
+          "card_id": {
+            "description": "节点标识（回显）",
+            "type": "string"
+          },
+          "status": {
+            "description": "确认后状态（active）",
+            "enum": [
+              "active"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "card_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "query_memory",
+      "description": "查询记忆：返回与查询相关的记忆文本片段（筛选后按相关度排序；默认最多返回 30 条结果；include_content 默认 false 时 matches[].content 为简单档简短预览（按 search.snippet.head_chars/tail_chars 首尾截取，正文长度≤head+tail（默认 160 码点）时预览即全文，不保证不下发全文）；不默认强制下发完整正文，完整正文传 include_content=true 或按返回节点 id 调 read_memory 钻取）\n何时该用：需要回忆用户偏好、规范、决策、踩坑或项目约定，或用户说“上次/按老规矩”，动手改代码、配置或数据前查既定规范与踩坑时。场景由系统自动识别，无需传 scene_id 或先调用 list_scenes。\n何时不该用：闲聊、公开常识、本轮已明确给出的信息；要看某条完整正文时不要反复检索，改用 read_memory 按节点 id 钻取；不要用它承载自动循环注入。\n稳定核心·triggers：**何时查、何时不查**：遇到偏好/习惯、历史选择、项目约定、验收判据，或用户说「上次」「按老规矩」时先查记忆；动手改代码、配置或数据前先查既定规范与踩坑。公开常识、一次性语法、闲聊、用户本轮已明确给出的信息不必查。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。",
+      "input": {
+        "properties": {
+          "deep_recall": {
+            "default": false,
+            "description": "深度回忆扩展（预留参数，E3 本期不实装；开启后由引擎内部配额校验，不暴露跳数概念）",
+            "type": "boolean"
+          },
+          "include_superseded": {
+            "default": false,
+            "description": "是否包含已废止旧节点（被 active supersede 边标记为 derived superseded 的旧节点）；默认 false：只回 active 且排除已被替代的旧节点；true 时按普通关键词/语义检索纳入旧节点用于历史对比。不含沿替代边链式检索（按替代边检索归 v5.1.0，本参数不提供链式查找）。",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "query": {
+            "description": "查询文本（必填；原始查询词，不做二次改写）",
+            "examples": [
+              "本项目用什么包管理器"
+            ],
+            "type": "string"
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "top_k": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 30,
+            "description": "最终返回命中条数上限（result top_k）。不传=使用 query 默认值（注册表 search.result.top_k，默认 30，不是 10）；显式传入正整数时以显式值为准覆盖默认，不暗降为默认值、不设未经确认的业务硬上限；超过可配置安全上限 search.result.max_top_k（参数化可调，默认 500）时明确返回 invalid_argument 且不静默截断。在融合排序后截断、不补位；实际命中少于 top_k 或空结果时如实返回（空结果 empty=true + message_code=no_matching_memory）。",
+            "examples": [
+              30
+            ]
+          },
+          "include_content": {
+            "type": "boolean",
+            "default": false,
+            "description": "是否在 matches 中返回完整正文（默认 false：content 为简单档简短预览，按 search.snippet.head_chars/tail_chars 首尾截取；正文长度≤head+tail（默认 160 码点）时预览即全文，不保证不下发全文；true 时 content 为完整正文）。v5 additive。"
+          },
+          "feedback": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "可选捎带反馈（与 memory_feedback 同构；scene_id 取本次查询场景；失败不阻塞检索主结果）。v5 additive。",
+            "properties": {
+              "rcpt": {
+                "type": "string",
+                "description": "旧回执 token（与 query_id 至少给其一）"
+              },
+              "query_id": {
+                "type": "string",
+                "description": "检索动作标识（与 rcpt 至少给其一，格式 qid_<32 hex>）"
+              },
+              "used": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "description": "节点 id 列表（取值语义为节点 id，旧键 card_id 同义）；只报本会话近期曝光集合内的 id"
+              },
+              "unused": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "description": "节点 id 列表（取值语义为节点 id，旧键 card_id 同义）；只报本会话近期曝光集合内的 id"
+              },
+              "rejected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "description": "节点 id 列表（取值语义为节点 id，旧键 card_id 同义）；只报本会话近期曝光集合内的 id"
+              },
+              "effect": {
+                "type": "string",
+                "enum": [
+                  "helped",
+                  "referenced",
+                  "irrelevant",
+                  "wrong"
+                ],
+                "default": "helped",
+                "description": "helped=直接采纳 / referenced=间接参考 / irrelevant=看过未用 / wrong=内容错误或过期"
+              },
+              "evidence": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "可回指的原文片段/工具结果/文件行号（≤200 字）"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "判定置信度（缺省 0.7）"
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "判错/弃用原因（≤200 字）"
+              },
+              "idempotency_key": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 128,
+                "description": "可选幂等键（8..128 字符）"
+              }
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "rcpt"
+                ]
+              },
+              {
+                "required": [
+                  "query_id"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "empty": {
+            "description": "空结果标记：true 表示本次无命中（对齐 E2 空结果用例）",
+            "type": "boolean"
+          },
+          "matches": {
+            "description": "命中的记忆片段（已筛选，仅文本级信息；按相关度从高到低排列）",
+            "items": {
+              "properties": {
+                "card_id": {
+                  "description": "记忆节点唯一标识",
+                  "type": "string"
+                },
+                "content": {
+                  "description": "记忆内容文本（单字段 content，R2：人读+检索+召回三用；筛选后交 LLM 的片段本体）",
+                  "type": "string"
+                },
+                "hit_channels": {
+                  "description": "该节点命中的召回通道（v5.0.0 为 keyword/semantic 两路子集，升序；旧值 vec/fts/graph 仅作兼容枚举保留，不代表已交付结构检索或图检索）",
+                  "items": {
+                    "enum": [
+                      "vec",
+                      "fts",
+                      "graph",
+                      "keyword",
+                      "semantic"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "last_activated_at": {
+                  "description": "末次激活时间（ISO），供 LLM 判断时效性；不暴露任何强度数值",
+                  "type": "string"
+                },
+                "provenance": {
+                  "description": "引用溯源出处（可选；缺则整键不下发）。created_at=ISO 字符串（与 read_memory 出参同口径，便于逐字段字面比较）；脱敏节点（sensitivity_level == sensitive）省略 source",
+                  "properties": {
+                    "created_at": {
+                      "description": "创建时间（ISO 字符串，与 read_memory 出参同口径，便于逐字段字面比较）",
+                      "type": "string"
+                    },
+                    "cross_scene": {
+                      "description": "是否跨场景（card.project_id != 查询 scene_id；只标不删）",
+                      "type": "boolean"
+                    },
+                    "scene_id": {
+                      "description": "节点所属场景标识（规范名）",
+                      "type": "string"
+                    },
+                    "scene_name": {
+                      "description": "场景显示名（保存/查询时点快照；未取到不下发）",
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "节点来源二值（脱敏节点不下发）",
+                      "enum": [
+                        "hook_capture",
+                        "model_save"
+                      ],
+                      "type": "string"
+                    },
+                    "source_scene": {
+                      "description": "来源场景标注：跨场景节点的节点自身归属场景标识；本场景节点不下发",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "节点状态（superseded 只标不滤；proposed/rejected 为确认门状态）",
+                      "enum": [
+                        "active",
+                        "superseded",
+                        "archived",
+                        "proposed",
+                        "rejected"
+                      ],
+                      "type": "string"
+                    },
+                    "superseded_by": {
+                      "description": "替代本节点的新节点标识（仅 supersede 边存在时下发）",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "score": {
+                  "description": "score=融合层最终归一分（结果集内相对排序分，非原始余弦；经融合 Eq.5 与 decay/baseline 归一后的最终排序分），仅供结果集内相对排序与可观测性",
+                  "type": "number"
+                },
+                "source": {
+                  "description": "节点来源二值（hook_capture=采集捕获 / model_save=模型保存；批B 契约批只增）",
+                  "enum": [
+                    "hook_capture",
+                    "model_save"
+                  ],
+                  "type": "string"
+                },
+                "source_ref": {
+                  "description": "来源引用（节点来源指针，不是归档日志位置）",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "节点标题（可选；建议 ≤16 字、硬上限 32 字；未打标为空不下发）",
+                  "type": "string"
+                },
+                "node_id": {
+                  "type": "string",
+                  "description": "节点 id（v5 规范键；与 card_id 同值）"
+                },
+                "hit_sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "命中字段标记（title/body/reference_text）"
+                },
+                "simple_tier": {
+                  "type": "object",
+                  "description": "简单档渲染（检索方式 + 首尾截断主片段）"
+                },
+                "reference_pointers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "has_body": {
+                  "type": "boolean"
+                },
+                "has_reference_text": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "card_id",
+                "content"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "pending_related": {
+            "description": "v2.0.10 B1：与本次查询相关的待确认记忆计数（只计数；不返回标题/正文/原文；0=无）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "本次检索动作的不透明标识（qid_<32 小写 hex>）；命中与无命中都返回"
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "场景标识（回显）"
+          },
+          "recall_id": {
+            "type": "string",
+            "description": "既有回执 token（存在时兼容保留；与 query_id 相互独立）"
+          },
+          "message": {
+            "type": "string",
+            "description": "仅当 empty=true 时返回，固定为“未找到匹配记忆”"
+          },
+          "message_code": {
+            "type": "string",
+            "description": "仅当 empty=true 时返回，固定为 no_matching_memory"
+          },
+          "retrieval": {
+            "type": "object",
+            "description": "检索元数据（模式、降级标记与实际 top_k）"
+          },
+          "pending_feedback": {
+            "type": "object",
+            "description": "待反馈提示（存在待反馈时返回 count/shown_ids/feedback_hint）"
+          },
+          "feedback_receipt": {
+            "type": "object",
+            "description": "捎带反馈回执（仅本次请求带 feedback 时返回；失败不阻塞检索主结果）"
+          },
+          "scene_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次调用生效的场景集合（读取=调用者可见场景/覆盖后的单场景；写入=当前工作区目标场景）"
+          },
+          "scene_resolution": {
+            "type": "object",
+            "description": "场景解析回执（agent_id/session_id/current_scene_id/primary_scene_id/writable/deprecated_override/deprecated_field）；additive"
+          }
+        },
+        "required": [
+          "matches",
+          "empty",
+          "query_id"
+        ],
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "read_memory",
+      "description": "读取记忆：按节点标识直取单个节点（含内容/状态/来源引用，G1；ID 直取与语义召回分立）\n何时该用：看到检索/注入返回的节点 id 后需要完整正文、参考原文与待反馈提示时（可带 query_id 钻取）。场景由系统从调用上下文识别，无需传 scene_id。\n何时不该用：未持有节点 id 时不要猜 id；无检索上下文的普通详情不要伪造 query_id；不要用它改写任何内容或场景绑定。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。",
+      "input": {
+        "properties": {
+          "card_id": {
+            "description": "待读取的节点标识（必填）",
+            "examples": [
+              "card-20260924-0007"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "node_id": {
+            "type": "string",
+            "description": "节点 id（v5 规范键；与 card_id 至少给其一）"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "检索动作标识（可选；仅在携带有效 query_id 且节点属于该次曝光集合时登记待反馈）"
+          },
+          "pointer": {
+            "type": "object",
+            "description": "可选：按某条参考原文指针回读校验"
+          }
+        },
+        "required": [],
+        "type": "object",
+        "anyOf": [
+          {
+            "required": [
+              "card_id"
+            ]
+          },
+          {
+            "required": [
+              "node_id"
+            ]
+          }
+        ]
+      },
+      "output": {
+        "properties": {
+          "card_id": {
+            "description": "节点唯一标识（回显）",
+            "type": "string"
+          },
+          "content": {
+            "description": "记忆内容文本（单字段 content，R2）",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "创建时间（ISO）",
+            "type": "string"
+          },
+          "last_activated_at": {
+            "description": "末次激活时间（ISO）",
+            "type": "string"
+          },
+          "provenance": {
+            "description": "引用溯源出处（可选；缺则整键不下发）。created_at=ISO 字符串（与 read_memory 出参同口径，便于逐字段字面比较）；脱敏节点（sensitivity_level == sensitive）省略 source",
+            "properties": {
+              "created_at": {
+                "description": "创建时间（ISO 字符串，与 read_memory 出参同口径，便于逐字段字面比较）",
+                "type": "string"
+              },
+              "cross_scene": {
+                "description": "是否跨场景（card.project_id != 查询 scene_id；只标不删）",
+                "type": "boolean"
+              },
+              "scene_id": {
+                "description": "节点所属场景标识（规范名）",
+                "type": "string"
+              },
+              "scene_name": {
+                "description": "场景显示名（保存/查询时点快照；未取到不下发）",
+                "type": "string"
+              },
+              "source": {
+                "description": "节点来源二值（脱敏节点不下发）",
+                "enum": [
+                  "hook_capture",
+                  "model_save"
+                ],
+                "type": "string"
+              },
+              "source_scene": {
+                "description": "来源场景标注：跨场景节点的节点自身归属场景标识；本场景节点不下发",
+                "type": "string"
+              },
+              "status": {
+                "description": "节点状态（superseded 只标不滤；proposed/rejected 为确认门状态）",
+                "enum": [
+                  "active",
+                  "superseded",
+                  "archived",
+                  "proposed",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              "superseded_by": {
+                "description": "替代本节点的新节点标识（仅 supersede 边存在时下发）",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "source": {
+            "description": "节点来源二值（hook_capture/model_save，批B 契约批只增）",
+            "enum": [
+              "hook_capture",
+              "model_save"
+            ],
+            "type": "string"
+          },
+          "source_refs": {
+            "description": "来源引用列表（指向归档记录原文位置，U3 回溯入口）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "节点状态：active|superseded|archived|proposed|rejected",
+            "enum": [
+              "active",
+              "superseded",
+              "archived",
+              "proposed",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "节点标题"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "节点 id（v5 规范键；与 card_id 同值）"
+          },
+          "revision": {
+            "type": "integer",
+            "description": "节点修订号"
+          },
+          "retrieval_tier": {
+            "type": "string",
+            "enum": [
+              "simple",
+              "full"
+            ],
+            "description": "返回档位；按 id 取详情为 full"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "本次钻取关联的检索动作标识（请求带 query_id 时回显）"
+          },
+          "reference_text": {
+            "type": "string",
+            "description": "完整参考原文留档片段（无则为 null）"
+          },
+          "reference_pointers": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "original_index_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "user_original_dialogue_background": {
+            "type": "object",
+            "description": "用户原文的对话背景（仅当节点有参考原文与指针时给出；无则 null；不得以正文填充）"
+          },
+          "pending_feedback": {
+            "type": "object",
+            "description": "待反馈提示（仅带有效 query_id 且节点属于该次曝光集合时登记并返回）"
+          },
+          "scene_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次调用生效的场景集合（读取=调用者可见场景/覆盖后的单场景；写入=当前工作区目标场景）"
+          },
+          "scene_resolution": {
+            "type": "object",
+            "description": "场景解析回执（agent_id/session_id/current_scene_id/primary_scene_id/writable/deprecated_override/deprecated_field）；additive"
+          }
+        },
+        "required": [
+          "card_id",
+          "content",
+          "status",
+          "source_refs"
+        ],
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "reject_memory",
+      "description": "【v5.0.0 未接线占位】拒绝记忆：把提议态（proposed）节点标记为 rejected（不删除节点；拒绝后不进默认召回）\n何时该用：用户拒绝某条 proposed 候选、明确不采纳时。\n何时不该用：不要用它对 active 节点做“删除”；拒绝只针对 proposed 状态。",
+      "input": {
+        "properties": {
+          "card_id": {
+            "description": "待拒绝的提议态节点标识（必填）",
+            "examples": [
+              "card-20260924-0007"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "reason": {
+            "default": "",
+            "description": "拒绝原因（可选，审计/回显用；不写正文）",
+            "type": "string"
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "card_id"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "card_id": {
+            "description": "节点标识（回显）",
+            "type": "string"
+          },
+          "reason": {
+            "description": "拒绝原因回显（可为空）",
+            "type": "string"
+          },
+          "status": {
+            "description": "拒绝后状态（rejected）",
+            "enum": [
+              "rejected"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "card_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "rename_scene",
+      "description": "【v5.0.0 未接线占位】重命名场景：仅改场景显示名（标识不变，不动记忆，U5；旧名 rename_project 为兼容别名）\n何时该用：用户明确要求修改场景显示名时（只改显示名，不动任何记忆）。\n何时不该用：不要用它改场景标识或归属；跨场景迁移不提供。",
+      "input": {
+        "properties": {
+          "new_name": {
+            "description": "新显示名（必填）",
+            "examples": [
+              "我的新应用"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "new_name"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "name": {
+            "description": "新显示名（回显）",
+            "type": "string"
+          },
+          "project_id": {
+            "description": "场景唯一标识（不变，回显）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "restore_memory",
+      "description": "恢复记忆：把已归档（archived）的记忆节点恢复为 active（仅翻转状态、内容不变；场景已归档时须先恢复场景）。\n何时该用：需要把已归档节点恢复为 active 时（受控写，无需二次确认）。\n何时不该用：不要用它恢复未归档节点、新建节点或改场景绑定；节点 id 须存在。",
+      "input": {
+        "properties": {
+          "card_id": {
+            "description": "节点标识（必填，来自 list_memory/query_memory 的 card_id/node_id）",
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "card_id"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "description": "节点标识（回显）",
+            "type": "string"
+          },
+          "status": {
+            "description": "恢复后状态（active；节点原本非归档则回显当前态）",
+            "type": "string"
+          },
+          "deprecation": {
+            "description": "使用旧别名调用时返回的弃用提示（deprecated=true、tool、replaced_by、message）；使用规范名调用时不返回",
+            "type": "object",
+            "properties": {
+              "deprecated": {
+                "type": "boolean"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "replaced_by": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "deprecated",
+              "tool",
+              "replaced_by",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "card_id",
+          "status"
+        ]
+      },
+      "tier": "controlled-write",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "save_memory",
+      "description": "保存记忆：将一条记忆文本写入当前工作区场景\n何时该用：主动识别到值得日后复用的内容（偏好、规则/约束、纠正与决策承诺、稳定事实、可复用经验、任务上下文、接受/拒绝/反馈等；具体触发、scope、置信门槛、来源要求与每轮/每会话上限以 MCP instructions/托管块中动态渲染的「主动记笔记」规则段为准，由 note_taking.* 参数控制），或用户明确要求记住/采纳时写入独立节点；场景由系统自动识别并落在当前会话工作区（多工作区无唯一当前工作区时返回 E_SCENE_AMBIGUOUS）。给可解析 source_ref/证据（note_taking.require_source=true 时主动写入必须有来源，用户明示保存按写入闸门），并按真实产生方式选择 source（用户明示保存→user_direct；用户确认草稿→user_confirmed 且携带 user_confirmed 事件证据；agent 主动/推断→agent_inferred 或兼容旧值 model_save；不得把 agent 自述当作用户确认）。主动写入受 note_taking.enabled/trigger_mode/scope/min_confidence/写入上限门禁；用户明示保存（user_direct/user_confirmed）不受主动开关与限流限制。 注意：source 是模型调用时声明的语义字段，不是宿主认证；用户明示保存绕过主动开关/限流的设计允许模型自贴 user_direct，凭据模式检测与来源格式闸门仍会执行。\n何时不该用：寒暄闲聊、临时调试中间态、草稿待办、未确认猜测、密码/令牌/私钥/完整凭据与不必要高敏个人信息、整段原文、重复内容不要写入；无长期价值且可直接获取的内容不记；修订已有节点用 update_memory；不要用它绕过查重、敏感内容拒绝与写入闸门。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。\n稳定核心·source-privacy：**本机与隐私边界**：记忆进入模型上下文后随宿主通道传输。凭据/密钥/隐私仅模式尽力拦截（非完整 DLP），不要入库。来源/查重/限流见动态规则段；关闭后不注入，用户明示保存可用（来源模型声明）。\n确认边界：经引擎写入闸门、查重与 note_taking.* 门禁；常见凭据/密钥按模式尽力检测并拒绝（非完整 DLP）；用户明示保存仍按写入闸门要求来源；source=user_direct/user_confirmed 为模型声明语义字段，不是宿主密码学验证。",
+      "input": {
+        "properties": {
+          "content": {
+            "description": "要保存的节点正文（必填；单条硬上限 500 字，与写入校验一致，超长拒绝并提示拆分为多个节点、不静默截断；上限来自参数 node.body.max_chars）",
+            "examples": [
+              "本项目统一使用 pnpm，禁止 npm"
+            ],
+            "type": "string",
+            "maxLength": 500
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "可选：本次主动记笔记的置信度（0-1）。主动写入时低于有效阈值（note_taking.min_confidence；proactivity=low 时至少 0.8、high 时至多 0.4）会被拒绝；用户明示保存不受限。"
+          },
+          "note_scope": {
+            "type": "string",
+            "enum": [
+              "preferences",
+              "rules",
+              "facts",
+              "decisions",
+              "pitfalls",
+              "task_context",
+              "feedback"
+            ],
+            "description": "可选：本次主动记笔记的内容范围；主动写入时必须属于 note_taking.scope 配置的范围。"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "source": {
+            "default": "model_save",
+            "description": "落库来源表达（可选；缺省 model_save 兼容旧模型保存语义）。user_direct=用户明示“记住/采纳”的直接告知（映射写入 source_kind=user → source_category=user_direct）；user_confirmed=用户明确确认的草稿/推断（映射 source_kind=user_confirmed，需在 evidence 中携带 {kind:\"event\", event_id:\"user_confirmed:<确认事件 id>\"} 确认证据，禁止 agent 自述代替用户确认）；agent_inferred=agent 推断（映射 source_kind=agent）；旧 model_save 等价 agent_inferred（兼容）；hook_capture=系统采集捕获（兼容）。写入方 MUST 按真实产生方式设置（INJ-05）；默认注入仅 user_direct/user_confirmed。",
+            "enum": [
+              "hook_capture",
+              "model_save",
+              "user_direct",
+              "user_confirmed",
+              "agent_inferred"
+            ],
+            "type": "string"
+          },
+          "source_ref": {
+            "description": "可解析的本机来源引用（如文件路径+章节或会话轮次/偏移）；用户明示保存（user_direct）按写入闸门必填（可由 source_ref 或 evidence 提供）；主动写入受 note_taking.require_source 控制（默认 true，必须带可解析来源/证据）",
+            "examples": [
+              "docs/design.md#2-主要数据流"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "description": "标题（写入时必填，由写入门禁校验；建议不超过 16 字（软限，不校验），硬上限 32 字（超过拒绝）；概括「记住了什么」，名词短语优先；不含「用户说/我说」前缀、时间戳、来源标记、机制词、「记忆：xxx」等元词）",
+            "examples": [
+              "周报用金字塔结构"
+            ],
+            "maxLength": 32,
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "可选内容标签（自由字符串，可自定义增删；不参与检索排序/召回权重/扩散/分档，不是节点类型）。空值/未分类合法；旧版固定分类字符串仍可作为普通标签兼容读取；不做类别白名单。缺省=不设置（未分类）。"
+          },
+          "write_state": {
+            "default": "confirmed",
+            "description": "#27 写状态：缺省 confirmed（旧行为直接 active）；proposed=显式 opt-in 提议态（不进正常召回/默认列表，须确认）",
+            "enum": [
+              "proposed",
+              "confirmed"
+            ],
+            "type": "string"
+          },
+          "duplicate_decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "显式三选一回执（收到 same_title 回执后在下一次写入携带；action=merge 在 V1 被拒 merge_not_available_in_v1）。additive。",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "keep",
+                  "supersede",
+                  "merge"
+                ]
+              },
+              "candidate_card_id": {
+                "type": "string",
+                "description": "本次回执 same_title 候选集合内的节点 id"
+              },
+              "reason": {
+                "type": "string",
+                "description": "可选说明"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                },
+                "description": "可选证据列表（supersede 时作为替代边证据）"
+              }
+            },
+            "required": [
+              "action",
+              "candidate_card_id"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "description": "可选证据列表（additive；标准 EvidenceItem）。user_confirmed 来源必须含至少一条 {kind:\"event\", event_id:\"user_confirmed:<确认事件 id>\"}（INJ-05 用户确认覆盖/来源真实性）；缺省由 source_ref(s) 生成 citation 证据。",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "card_id": {
+            "description": "新节点标识（写入成功返回的节点 id；与 node_id 相同）",
+            "type": "string"
+          },
+          "contradiction": {
+            "description": "B5 反矛盾检查提醒（仅命中时下发；同题只提醒一次；不含正文）",
+            "properties": {
+              "card_a": {
+                "type": "string"
+              },
+              "card_b": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "scene_id": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "source": {
+            "description": "落库来源回显（批B 契约批只增；新增 user_direct/user_confirmed/agent_inferred，旧 hook_capture/model_save 保留）",
+            "enum": [
+              "hook_capture",
+              "model_save",
+              "user_direct",
+              "user_confirmed",
+              "agent_inferred"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "结果状态：created（新建节点）/ merged（兼容保留值，V1 写入门禁不返回）；rejected 不出现在工具输出",
+            "enum": [
+              "created",
+              "merged"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "description": "节点标题回显（可选；未给标题时不下发）",
+            "type": "string"
+          },
+          "write_state": {
+            "description": "#27 写状态回显（proposed 时下发；confirmed 兼容旧出参不下发）",
+            "enum": [
+              "proposed",
+              "confirmed"
+            ],
+            "type": "string"
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "写入成功的新/更新节点 id；blocked 为 null（additive）"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "allowed",
+              "allowed_with_warnings",
+              "blocked",
+              "fail_open_allowed"
+            ],
+            "description": "写入门禁四态回执（additive；WriteGateReceipt）"
+          },
+          "stage_reached": {
+            "type": "string",
+            "enum": [
+              "write_gate",
+              "quality_gate",
+              "source_required",
+              "pre_write_gate",
+              "persisted"
+            ],
+            "description": "门禁到达阶段（additive）"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "门禁 findings（additive）"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "仅 gate_fail_open 告警（additive）"
+          },
+          "duplicate_candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "card_id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "similarity": {
+                  "type": "number"
+                },
+                "recommended_action": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "needs_review": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "card_id",
+                "title",
+                "similarity",
+                "recommended_action",
+                "reason",
+                "needs_review"
+              ]
+            },
+            "description": "查重候选六字段数组（additive）"
+          },
+          "requires_choice": {
+            "type": "boolean",
+            "description": "same_title 为 block 且未收到有效选择时 true（additive）"
+          },
+          "allowed_actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "merge",
+                "supersede",
+                "keep"
+              ]
+            },
+            "description": "same_title 候选存在时的三动作（additive）"
+          },
+          "chosen_action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "keep",
+              "supersede",
+              null
+            ],
+            "description": "仅显式选择后回显（additive）"
+          },
+          "existing_node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "exact 重复既有节点 id 或 same_title 首个候选 id（additive）"
+          },
+          "audit": {
+            "type": "object",
+            "description": "审计摘要 {decision, rule_ids[], gate_error|null, warning_count}（additive）"
+          },
+          "revision": {
+            "type": "integer",
+            "description": "新节点当前 revision（新建为 1）"
+          },
+          "scene_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次调用生效的场景集合（读取=调用者可见场景/覆盖后的单场景；写入=当前工作区目标场景）"
+          },
+          "scene_resolution": {
+            "type": "object",
+            "description": "场景解析回执（agent_id/session_id/current_scene_id/primary_scene_id/writable/deprecated_override/deprecated_field）；additive"
+          }
+        },
+        "required": [
+          "card_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "set_scene_archived",
+      "description": "【v5.0.0 未接线占位】设置场景归档：归档后转只读并从召回/列表视同排除，恢复为单字段翻转（不动节点，PD-019；旧名 set_project_archived 为兼容别名）\n何时该用：仅用户显式确认并持有 preview/confirm token 后归档或恢复场景时。\n何时不该用：普通记忆 Agent 默认拒绝；不要用它删除场景或改场景绑定。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；仅用户显式确认并持有 preview/confirm token 或经服务端授权的维护会话才可执行；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "properties": {
+          "archived": {
+            "description": "true=归档（转只读、召回/列表视同排除）；false=恢复（单字段翻转，不动节点）",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "archived"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "archived": {
+            "description": "设置后的归档状态（回显）",
+            "type": "boolean"
+          },
+          "project_id": {
+            "description": "场景标识（回显）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "archived"
+        ],
+        "type": "object"
+      },
+      "tier": "dangerous",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "settings_confirm",
+      "description": "确认危险设置写入（token 一次性，绑定 key/value/当前值；复用/过期/错配拒绝）。\n何时该用：对 settings_set 返回的确认 token 做二次确认时（token 一次性，绑定 key/value/当前值）。\n何时不该用：不要复用、伪造或跨设置项使用 token；不要在未收到确认 token 时调用。\n确认边界：仅确认 settings_set 签发的未过期 token；一次性使用。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_token": {
+            "description": "settings_set 首次返回的 confirm token",
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "value": {
+            "description": "敏感项确认须提供与首次写入一致的 value"
+          }
+        },
+        "required": [
+          "confirm_token"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "settings_get",
+      "description": "读取单个设置项（同 settings_list 单项）；未知 key 返回 SETTINGS_KEY_NOT_FOUND。sensitive current 打码。\n何时该用：需要读取单个外置设置项的当前值与可选值范围时。\n何时不该用：不要用它探测未注册 key 或写入设置；写入用 settings_set（危险键需确认 token）。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "设置 key（点号路径，如 llm.apiKey）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "settings_history",
+      "description": "读取某设置的最近变更历史（settings_audit.jsonl，敏感值打码）。\n何时该用：需要查看某个设置项最近变更审计时。\n何时不该用：不用于读取记忆数据；不返回敏感值明文。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "settings_list",
+      "description": "列出全部设置项（数量以 M2 参数注册表为准）：{key,type,default,options,range,description,danger,writable_by,access,confirm_required,sensitive,current,source}；sensitive 的 current/default 打码。\n何时该用：需要总览全部设置项、默认值与可写性时。\n何时不该用：普通记忆读写不需要设置；不要用它修改任何值。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "output": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "settings_reset",
+      "description": "回滚设置到默认值或上一值；sensitive 项禁止 previous 回滚（CONFLICT）。\n何时该用：用户明确要求把某个设置项重置为默认值或上一值时。\n何时不该用：敏感项禁止回滚上一值；不要用它重置未改动的设置或绕过确认。\n确认边界：敏感项不可回滚上一值；其余按设置注册表校验。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_token": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "to": {
+            "default": "default",
+            "enum": [
+              "default",
+              "previous"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "settings_set",
+      "description": "写入单个设置（校验/事务/乐观锁/幂等/confirm token）；错误码见设置通道契约。\n何时该用：需要按设置注册表修改单个设置项时；危险设置键先无 token 调用取得确认 token，再用 settings_confirm 确认。 危险键的 confirm_token 由同一调用者经 settings_confirm 完成，属流程令牌，不是宿主审批或真人认证。\n何时不该用：不要写未注册/只读/未启用 key；普通记忆读写无需改设置；不得绕过危险项确认 token。\n确认边界：经设置注册表校验；危险设置键须 settings_confirm 确认 token；不得绕过。",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_token": {
+            "description": "危险项二次确认 token（先以无 token 调用获取）",
+            "type": "string"
+          },
+          "expected_current": {
+            "description": "可选乐观锁：当前值须等于该值，否则 CONFLICT"
+          },
+          "key": {
+            "type": "string"
+          },
+          "request_id": {
+            "description": "幂等请求 id",
+            "type": "string"
+          },
+          "value": {
+            "description": "目标值（类型由注册表约束）"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "update_memory",
+      "description": "更新记忆：原地修订同一节点内容并同步重建检索索引/向量（节点 id 不变、revision 递增；编辑即生效）\n何时该用：同一节点身份/同一断言内的编辑性修订（措辞、错别字、补充细节/适用范围、补来源/证据、修正标签）：给出节点 id 与完整新内容；返回 revision。场景由系统自动识别，修订节点必须属于当前工作区写入场景（否则 E_SCENE_MISMATCH）。知识被纠正/否定/过时、旧结论需要保留新旧关系时不要用本工具，改用 save_memory 新建节点并提交 duplicate_decision.action=supersede（旧→新替代边，旧节点可回溯）。\n何时不该用：不要用它新建节点（用 save_memory）、删除/归档节点或修改场景绑定；不要用本工具静默替代旧结论（update 不创建新节点/替代边/归档；merge/split 走维护工具，V1 merge 尚未接入）。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。\n确认边界：仅原地修订当前节点的正文/标题/来源/标签等字段，不改场景绑定/状态；不创建新节点、不创建替代边、不归档。revision 为节点内容修订号（初始 1，成功修改 +1；失败/无变化/幂等重复不递增），不是产品版本号也不是替代链版本；可带 expected_revision 做乐观校验（不一致返回冲突且不覆盖，details.actual_revision 为当前 revision）；默认旧正文不保留为可检索版本，审计日志只追加操作 id/actor/时间/before-after sha256 与 revision；参数 update.keep_previous_body=false 默认关，开启时旧正文仅写入只读审计日志，仍不参与检索/注入。",
+      "input": {
+        "properties": {
+          "card_id": {
+            "description": "待更新的节点标识（必填）",
+            "examples": [
+              "card-20260924-0007"
+            ],
+            "type": "string"
+          },
+          "content": {
+            "description": "节点新的完整正文（必填；单条硬上限 500 字，与写入校验一致，超长拒绝；保存后同步重编码即时生效）",
+            "examples": [
+              "本项目统一使用 pnpm，禁止 npm"
+            ],
+            "type": "string",
+            "maxLength": 500
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "duplicate_decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "可选显式同标题裁决（additive）：update 原地修订路径仅接受 action=keep（经门禁校验候选）；supersede/merge 不使用 update_memory（会返回 invalid_argument 并引导使用 save_memory）；V1 不实现 merge。",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "keep",
+                  "supersede",
+                  "merge"
+                ]
+              },
+              "candidate_card_id": {
+                "type": "string",
+                "description": "本次回执 same_title 候选集合内的节点 id"
+              },
+              "reason": {
+                "type": "string",
+                "description": "可选说明"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                },
+                "description": "可选证据列表（supersede 时作为替代边证据）"
+              }
+            },
+            "required": [
+              "action",
+              "candidate_card_id"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "可选内容标签（自由字符串，可自定义增删；不参与检索排序/召回权重/扩散/分档，不是节点类型）。空值/未分类合法；旧版固定分类字符串仍可作为普通标签兼容读取；不做类别白名单。不传=保持不变；空串=清空为未分类。"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "可选乐观并发校验：须等于节点当前 revision；不一致返回冲突（invalid_argument，details.engine_code=E_NODE_REVISION_CONFLICT、details.actual_revision=当前 revision）且不覆盖；不传则以读取到的当前 revision 做条件写入。"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "可选新标题；建议不超过 16 字（软限，不校验），硬上限 32 字（超过拒绝）；不传=保持不变"
+          },
+          "source_ref": {
+            "type": "string",
+            "description": "可选新来源引用（可解析本机原文位置）；不传=保持不变"
+          }
+        },
+        "required": [
+          "card_id",
+          "content"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "card_id": {
+            "description": "被更新的节点标识（回显）",
+            "type": "string"
+          },
+          "status": {
+            "description": "节点状态（编辑后保持原状态）：active|superseded|archived",
+            "enum": [
+              "active",
+              "superseded",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "本次编辑时刻（ISO）",
+            "type": "string"
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "写入成功的新/更新节点 id；blocked 为 null（additive）"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "allowed",
+              "allowed_with_warnings",
+              "blocked",
+              "fail_open_allowed"
+            ],
+            "description": "写入门禁四态回执（additive；WriteGateReceipt）"
+          },
+          "stage_reached": {
+            "type": "string",
+            "enum": [
+              "write_gate",
+              "quality_gate",
+              "source_required",
+              "pre_write_gate",
+              "persisted"
+            ],
+            "description": "门禁到达阶段（additive）"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "门禁 findings（additive）"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "仅 gate_fail_open 告警（additive）"
+          },
+          "duplicate_candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "card_id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "similarity": {
+                  "type": "number"
+                },
+                "recommended_action": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "needs_review": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "card_id",
+                "title",
+                "similarity",
+                "recommended_action",
+                "reason",
+                "needs_review"
+              ]
+            },
+            "description": "查重候选六字段数组（additive）"
+          },
+          "requires_choice": {
+            "type": "boolean",
+            "description": "same_title 为 block 且未收到有效选择时 true（additive）"
+          },
+          "allowed_actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "merge",
+                "supersede",
+                "keep"
+              ]
+            },
+            "description": "same_title 候选存在时的三动作（additive）"
+          },
+          "chosen_action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "keep",
+              "supersede",
+              null
+            ],
+            "description": "仅显式选择后回显（additive）"
+          },
+          "existing_node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "exact 重复既有节点 id 或 same_title 首个候选 id（additive）"
+          },
+          "audit": {
+            "type": "object",
+            "description": "审计摘要 {decision, rule_ids[], gate_error|null, warning_count}（additive）"
+          },
+          "revision": {
+            "type": "integer",
+            "description": "节点当前 revision（原地修订成功或幂等无变化/失败不覆盖时返回的当前修订号；新建节点初始为 1）"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "本次调用是否实际修改了节点（false=幂等无变化，revision 不递增，审计不追加）"
+          },
+          "scene_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次调用生效的场景集合（读取=调用者可见场景/覆盖后的单场景；写入=当前工作区目标场景）"
+          },
+          "scene_resolution": {
+            "type": "object",
+            "description": "场景解析回执（agent_id/session_id/current_scene_id/primary_scene_id/writable/deprecated_override/deprecated_field）；additive"
+          }
+        },
+        "required": [
+          "card_id",
+          "status",
+          "updated_at",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "list_projects",
+      "description": "旧 scene 兼容别名（等价于 list_scenes；行为与返回字段一致）\n何时该用：兼容旧客户端的场景列表入口（等价于 list_scenes）。\n何时不该用：新代码请使用 list_scenes；行为与返回字段完全一致。",
+      "input": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "projects": {
+            "description": "可访问场景清单（按 project_id 升序）",
+            "items": {
+              "properties": {
+                "archived": {
+                  "description": "场景是否已归档（true=只读、召回/列表视同排除）",
+                  "type": "boolean"
+                },
+                "card_count": {
+                  "description": "该场景活跃节点数（status=active）",
+                  "type": "integer"
+                },
+                "last_used_at": {
+                  "description": "最近使用时间（ISO；该场景最近一次记忆活动，无节点为空串）",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "场景显示名（id 与 name 解耦）",
+                  "type": "string"
+                },
+                "project_id": {
+                  "description": "场景唯一标识",
+                  "type": "string"
+                },
+                "scene_id": {
+                  "type": "string",
+                  "description": "场景标识（与 project_id 相同）"
+                },
+                "workspace_path": {
+                  "type": "string",
+                  "description": "场景对应工作区规范绝对路径"
+                },
+                "canonical_path": {
+                  "type": "string",
+                  "description": "规范绝对路径别名（与 workspace_path 相同）"
+                }
+              },
+              "required": [
+                "project_id",
+                "name",
+                "card_count",
+                "last_used_at",
+                "archived"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "scene_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次调用生效的场景集合（读取=调用者可见场景/覆盖后的单场景；写入=当前工作区目标场景）"
+          },
+          "scene_resolution": {
+            "type": "object",
+            "description": "场景解析回执（agent_id/session_id/current_scene_id/primary_scene_id/writable/deprecated_override/deprecated_field）；additive"
+          }
+        },
+        "required": [
+          "projects"
+        ],
+        "type": "object"
+      },
+      "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": "list_scenes",
+      "deprecated": true
+    },
+    {
+      "name": "create_project",
+      "description": "旧 scene 兼容别名（等价于 create_scene；行为与返回字段一致）\n何时该用：兼容旧客户端的场景创建入口（等价于 create_scene）。\n何时不该用：新代码请使用 create_scene；行为与返回字段完全一致。",
+      "input": {
+        "properties": {
+          "name": {
+            "description": "兼容展示标签（必填、非空）；不再用于生成场景标识——场景由可信调用上下文的工作区路径自动识别与绑定",
+            "examples": [
+              "我的应用"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "created_at": {
+            "description": "创建时间（ISO）",
+            "type": "string"
+          },
+          "name": {
+            "description": "展示标签回显",
+            "type": "string"
+          },
+          "project_id": {
+            "description": "当前工作区绑定的场景唯一标识（与 scene_id 相同）",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "scene_id": {
+            "type": "string"
+          },
+          "workspace_path": {
+            "type": "string"
+          },
+          "canonical_path": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "idempotent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "always",
+      "condition": null,
+      "alias_of": "create_scene",
+      "deprecated": true
+    },
+    {
+      "name": "rename_project",
+      "description": "【v5.0.0 未接线占位】旧 scene 兼容别名（等价于 rename_scene；行为与返回字段一致）\n何时该用：兼容旧客户端的场景重命名入口（等价于 rename_scene）。\n何时不该用：新代码请使用 rename_scene；只改显示名，不动场景标识。",
+      "input": {
+        "properties": {
+          "new_name": {
+            "description": "新显示名（必填）",
+            "examples": [
+              "我的新应用"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "new_name"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "name": {
+            "description": "新显示名（回显）",
+            "type": "string"
+          },
+          "project_id": {
+            "description": "场景唯一标识（不变，回显）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": "rename_scene",
+      "deprecated": true
+    },
+    {
+      "name": "delete_project",
+      "description": "【v5.0.0 未接线占位】旧 scene 兼容别名（等价于 delete_scene；行为与返回字段一致）\n何时该用：兼容旧客户端的场景删除入口（等价于 delete_scene，危险工具级别）。\n何时不该用：普通记忆 Agent 默认拒绝；新代码请使用 delete_scene。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；仅用户显式确认并持有 preview/confirm token 或经服务端授权的维护会话才可执行；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "description": "确认删除（必填 true；缺省/False 服务端硬拒绝——纵深防御，UI 两步确认仍为主责任方）",
+            "type": "boolean"
+          },
+          "confirm_token": {
+            "description": "preview 返回的确认串（单库影响面大时必填，防旧数字确认）",
+            "type": "string"
+          },
+          "expected_archived_count": {
+            "description": "期望归档节点数（=preview.scene_card_count；单库影响面大时必填并与实时预检一致）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "preview": {
+            "default": false,
+            "description": "true=仅返回影响面预检（不删除）；与 confirm 同给时以 preview 优先",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "deleted": {
+            "description": "是否删除成功",
+            "type": "boolean"
+          },
+          "executed": {
+            "description": "是否实际执行删除（preview=true 时为 false）",
+            "type": "boolean"
+          },
+          "preview": {
+            "description": "影响面预检（只读）：将归档/清空的节点数与全库占比",
+            "properties": {
+              "active_ratio": {
+                "description": "本场景 active / 全库 active 比例",
+                "type": "number"
+              },
+              "confirm_token": {
+                "description": "随删除/清空请求回传的确认串",
+                "type": "string"
+              },
+              "db_active_total": {
+                "description": "全库 active 节点数（单库模式）",
+                "type": "integer"
+              },
+              "fusion": {
+                "description": "是否 scene_fusion 单库模式",
+                "type": "boolean"
+              },
+              "other_scenes_active": {
+                "description": "其它场景 active 节点数",
+                "type": "integer"
+              },
+              "require_extra_confirm": {
+                "description": "是否需要回传 expected_*_count + confirm_token",
+                "type": "boolean"
+              },
+              "scene_by_status": {
+                "description": "本场景按状态计数 {active, superseded}",
+                "properties": {
+                  "active": {
+                    "type": "integer"
+                  },
+                  "superseded": {
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "scene_card_count": {
+                "description": "本场景将被归档/清空的节点数（active+superseded）",
+                "type": "integer"
+              },
+              "scene_id": {
+                "description": "场景标识",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "project_id": {
+            "description": "被删除的场景标识（回显）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "tier": "dangerous",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": "delete_scene",
+      "deprecated": true
+    },
+    {
+      "name": "set_project_archived",
+      "description": "【v5.0.0 未接线占位】旧 scene 兼容别名（等价于 set_scene_archived；行为与返回字段一致）\n何时该用：兼容旧客户端的场景归档入口（等价于 set_scene_archived，危险工具级别）。\n何时不该用：普通记忆 Agent 默认拒绝；新代码请使用 set_scene_archived。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；仅用户显式确认并持有 preview/confirm token 或经服务端授权的维护会话才可执行；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "properties": {
+          "archived": {
+            "description": "true=归档（转只读、召回/列表视同排除）；false=恢复（单字段翻转，不动节点）",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "archived"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "archived": {
+            "description": "设置后的归档状态（回显）",
+            "type": "boolean"
+          },
+          "project_id": {
+            "description": "场景标识（回显）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "archived"
+        ],
+        "type": "object"
+      },
+      "tier": "dangerous",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": "set_scene_archived",
+      "deprecated": true
+    },
+    {
+      "name": "maintenance_preview",
+      "description": "【v5.0.0 未接线占位】维护预览（只读）：影响面 + confirm_token；执行前必须先调用\n何时该用：受授权维护会话准备执行维护前，先只读预览影响面并获取一次性确认 token。\n何时不该用：普通记忆读写不需要；它不产生任何维护变更，不得拿预览替代 apply。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "anchors",
+              "duplicates",
+              "types",
+              "coretrieval",
+              "structural",
+              "zombie_edges",
+              "duplicate_review",
+              "evo",
+              "retitle",
+              "archive"
+            ],
+            "description": "维护操作类型（evo=边演化轮；retitle=单节点改标题；archive=单节点归档）"
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "description": "op 参数（keep_project/keep_session/min_similarity/limit 等）"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tier": "read-only",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "maintenance_apply",
+      "description": "【v5.0.0 未接线占位】维护执行一批（token+confirm 必填；返回对账与 remaining）\n何时该用：仅授权维护会话且携带 maintenance_preview 返回的一次性 token 与 confirm=true 时执行维护批次。\n何时不该用：普通记忆 Agent 默认拒绝；禁止无预览直接 apply，禁止把它当日常写入接口。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；仅用户显式确认并持有 preview/confirm token 或经服务端授权的维护会话才可执行；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "description": "维护操作类型（同 preview）"
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "params": {
+            "type": "object"
+          },
+          "token": {
+            "type": "string",
+            "description": "preview 返回的 confirm_token"
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "必须 true（agent 已看过预览）"
+          },
+          "out_dir": {
+            "type": "string",
+            "description": "manifest/rollback 输出目录（可选）"
+          }
+        },
+        "required": [
+          "op",
+          "token",
+          "confirm"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tier": "dangerous",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "maintenance_rollback",
+      "description": "【v5.0.0 未接线占位】维护回滚（按 rollback jsonl；只置状态/0 权，不物理删除节点/边）\n何时该用：仅授权维护会话按 rollback jsonl 回滚维护批次时（apply_changes=false 为 dry-run）。\n何时不该用：普通记忆 Agent 默认拒绝；不要用它物理删除节点或边。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；仅用户显式确认并持有 preview/confirm token 或经服务端授权的维护会话才可执行；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "description": "anchors/duplicates/types/coretrieval/structural/duplicate_review/retitle/archive；evo 用 round:R<n> 或 edges:<key,...>"
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "rollback_file": {
+            "type": "string"
+          },
+          "apply_changes": {
+            "type": "boolean",
+            "description": "false=dry-run（默认），true=执行回滚"
+          }
+        },
+        "required": [
+          "op",
+          "rollback_file"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tier": "dangerous",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "memory_merge",
+      "description": "【v5.0.0 未接线占位】合并节点：被并节点 superseded + 旧→新 supersede 边（preview→token→confirm）\n何时该用：仅授权维护流程在预览→token→confirm 后合并重复节点时。\n何时不该用：普通记忆 Agent 默认拒绝；不要用它改场景绑定或删正文以外的数据。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；仅用户显式确认并持有 preview/confirm token 或经服务端授权的维护会话才可执行；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "keep_card_id": {
+            "type": "string"
+          },
+          "merge_card_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "merged_content": {
+            "type": "string",
+            "description": "可选：合并后正文写入 keep 节点"
+          },
+          "merged_title": {
+            "type": "string",
+            "description": "可选：合并后标题"
+          },
+          "token": {
+            "type": "string"
+          },
+          "confirm": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "true=预览（默认）"
+          }
+        },
+        "required": [
+          "keep_card_id",
+          "merge_card_ids"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tier": "dangerous",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "memory_split",
+      "description": "【v5.0.0 未接线占位】拆分节点：旧节点 superseded，片段建新节点 + 旧→新 supersede 边（preview→confirm）\n何时该用：仅授权维护流程在预览→token→confirm 后拆分节点时。\n何时不该用：普通记忆 Agent 默认拒绝；不要用它伪造来源或改场景绑定。\n确认边界：默认拒绝普通记忆 Agent（服务端强制）；仅用户显式确认并持有 preview/confirm token 或经服务端授权的维护会话才可执行；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "source_card_id": {
+            "type": "string"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "片段 [{content,title,type}]"
+          },
+          "token": {
+            "type": "string"
+          },
+          "confirm": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source_card_id",
+          "parts"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tier": "dangerous",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "memory_duplicate_check",
+      "description": "【v5.0.0 未接线占位】写入前查重（只读）：同标题/同正文候选 + 建议动作（merge/supersede/keep）+ 原因；不阻断写入\n何时该用：保存或更新前查重（同标题/同正文候选与建议动作），只读且不阻断写入。\n何时不该用：不要用它写入或修改节点；它不替代 save_memory 的正常查重闸门。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "description": "待建/待更新节点的正文（可只给 title 查同标题组）"
+          },
+          "title": {
+            "type": "string",
+            "description": "待建节点标题（同标题组判定主键）"
+          },
+          "similarity": {
+            "type": "number",
+            "description": "near 阈值（缺省读设置 memory.dup_similarity_threshold）"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "每类候选上限（默认 5）"
+          }
+        },
+        "required": []
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tier": "read-only",
+      "registration": "conditional",
+      "condition": "mcp.tools.unwired.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "memory_feedback",
+      "description": "受控反馈（沿用旧名 memory_feedback）：提交本轮真实使用/否决的节点 id 证据，由引擎按规则间接影响边。\n何时该用：本轮确实使用或否决了本会话近期 query_memory 或注入返回的节点时，按 rcpt/query_id 回写真实用到的节点 id（命中/采纳/拒绝数组）；场景由系统从调用上下文识别，无需传 scene_id；失败最多重试一次且不阻塞主回答。\n何时不该用：无近期曝光、仅凭印象猜测、本轮未使用，或想修改节点正文/场景绑定时不得调用；客户端 session_id 不能扩大归因。\n稳定核心·feedback：**用完回写**：本轮确实采用或否决了检索/注入返回的节点时，用 `memory_feedback` 回写（场景由系统自动识别，无需传 `scene_id`；带 `rcpt` 或 `query_id`，只报本轮真实用到的节点 id）；无命中或未使用不回写；回写失败最多重试 1 次且不阻塞主回答。\n确认边界：受控写：只追加反馈证据账本并经受控路径间接影响边，不直接改节点正文/场景绑定/边权；受曝光归因、限速与幂等约束。",
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。"
+          },
+          "rcpt": {
+            "type": "string",
+            "description": "旧回执 token（与 query_id 至少给其一）"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "检索动作标识（与 rcpt 至少给其一，格式 qid_<32 hex>）"
+          },
+          "used": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "节点 id 列表（取值语义为节点 id，旧键 card_id 同义）；只报本会话近期曝光集合内的 id"
+          },
+          "unused": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "节点 id 列表（取值语义为节点 id，旧键 card_id 同义）；只报本会话近期曝光集合内的 id"
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "节点 id 列表（取值语义为节点 id，旧键 card_id 同义）；只报本会话近期曝光集合内的 id"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "helped",
+              "referenced",
+              "irrelevant",
+              "wrong"
+            ],
+            "default": "helped",
+            "description": "helped=直接采纳 / referenced=间接参考 / irrelevant=看过未用 / wrong=内容错误或过期"
+          },
+          "evidence": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "可回指的原文片段/工具结果/文件行号（≤200 字）"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "判定置信度（缺省 0.7）"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "判错/弃用原因（≤200 字）"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "description": "可选幂等键（8..128 字符）"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "可选；仅参考，不得作为归因可信来源"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "rcpt"
+            ]
+          },
+          {
+            "required": [
+              "query_id"
+            ]
+          }
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "recorded": {
+            "type": "object",
+            "properties": {
+              "used": {
+                "type": "integer"
+              },
+              "partial": {
+                "type": "integer"
+              },
+              "unused": {
+                "type": "integer"
+              },
+              "rejected": {
+                "type": "integer"
+              }
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "card_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "nodes_touched": {
+            "type": "integer"
+          },
+          "edges_strengthened": {
+            "type": "integer"
+          },
+          "edges_weakened": {
+            "type": "integer"
+          },
+          "observe_only": {
+            "type": "boolean"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "duplicate": {
+            "type": "integer"
+          },
+          "idempotent_replay": {
+            "type": "boolean"
+          },
+          "scene_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次调用生效的场景集合（读取=调用者可见场景/覆盖后的单场景；写入=当前工作区目标场景）"
+          },
+          "scene_resolution": {
+            "type": "object",
+            "description": "场景解析回执（agent_id/session_id/current_scene_id/primary_scene_id/writable/deprecated_override/deprecated_field）；additive"
+          }
+        }
+      },
+      "tier": "controlled-write",
+      "registration": "conditional",
+      "condition": "mcp.tools.memory_feedback.enabled",
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "delete_memory",
+      "description": "已弃用（deprecated）兼容别名：等价于 archive_memory（归档记忆，可恢复、非物理删除）；请改用 archive_memory。\n何时该用：仅旧客户端兼容：调用仍按 archive_memory 的归档语义执行（preview=true → 一次性 confirm_token → confirm=true + confirm_token + confirmed_by=user:<id> 的确认流程；confirmed_by 为模型声明字段，不是宿主认证）；新调用请改用 archive_memory。\n何时不该用：新代码不要使用本别名；不要把它当作物理删除。\n确认边界：已弃用别名，确认边界与 archive_memory 相同：默认拒绝普通记忆 Agent（服务端强制）；只做归档（可恢复、非物理删除）。先 preview=true 获取一次性 confirm_token，再携带 confirm=true、confirm_token 与 confirmed_by=user:<id> 执行；confirmed_by 为模型声明字段，服务端不证明真人确认；拒绝时零状态变更、不泄露内部细节。",
+      "input": {
+        "properties": {
+          "card_id": {
+            "description": "待归档记忆的节点标识（card_id；必填）",
+            "examples": [
+              "card-20260924-0007"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "preview": {
+            "description": "true=只读预览：返回归档影响面与一次性 confirm_token（零状态变更、不修改节点）；未同时 confirm 执行时默认拒绝执行",
+            "type": "boolean"
+          },
+          "confirm": {
+            "description": "true 且同时携带 confirm_token 与 confirmed_by=user:<id> 时，执行用户确认流程后的归档（置为 archived，可恢复、非物理删除；confirmed_by 为模型声明字段，不是宿主认证）",
+            "type": "boolean"
+          },
+          "confirm_token": {
+            "description": "preview=true 返回的一次性确认令牌（格式 preview:<preview_id>.<token>）；绑定目标节点、过期失效、仅可使用一次",
+            "type": "string"
+          },
+          "confirmed_by": {
+            "description": "确认人标识，调用者需传 user:<id>（流程字段；由模型声明，不是宿主认证，调用者可能是模型）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "card_id"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "description": "被归档的节点标识（回显）",
+            "type": "string"
+          },
+          "archived": {
+            "description": "是否归档成功（本次操作后节点状态为 archived；预览/失败时为 false）",
+            "type": "boolean"
+          },
+          "deleted": {
+            "description": "已弃用（deprecated）兼容字段：仅为旧 delete_memory 调用方保留，恒等于 archived；新调用请读取 archived",
+            "type": "boolean"
+          },
+          "deprecation": {
+            "description": "使用旧别名调用时返回的弃用提示（deprecated=true、tool、replaced_by、message）；使用规范名调用时不返回",
+            "type": "object",
+            "properties": {
+              "deprecated": {
+                "type": "boolean"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "replaced_by": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "deprecated",
+              "tool",
+              "replaced_by",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "archived",
+          "card_id"
+        ]
+      },
+      "tier": "dangerous",
+      "registration": "always",
+      "condition": null,
+      "alias_of": "archive_memory",
+      "deprecated": true
+    },
+    {
+      "name": "restore_card",
+      "description": "已弃用（deprecated）兼容别名：等价于 restore_memory（恢复已归档记忆节点为 active）；请改用 restore_memory。\n何时该用：仅旧客户端兼容：调用仍按 restore_memory 语义恢复归档节点；新调用请改用 restore_memory。\n何时不该用：新代码不要使用本别名；不要用它恢复未归档节点、新建节点或改场景绑定。",
+      "input": {
+        "properties": {
+          "card_id": {
+            "description": "节点标识（必填，来自 list_memory/query_memory 的 card_id/node_id）",
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）兼容别名，与 scene_id 等价：仅兼容期旧客户端可传；必须与调用上下文解析出的场景一致，否则 E_SCENE_MISMATCH。新调用无需传入。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "已弃用（deprecated）可选覆盖：新调用不应传入，场景由系统从可信调用上下文（agent/session/工作区）自动识别；仅兼容期旧客户端可传，且必须与系统解析出的场景一致（写入还必须等于当前工作区写入目标），否则返回 E_SCENE_MISMATCH。旧的 project_id 与此等价。",
+            "examples": [
+              "scene-20261230-0001"
+            ]
+          }
+        },
+        "required": [
+          "card_id"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "description": "节点标识（回显）",
+            "type": "string"
+          },
+          "status": {
+            "description": "恢复后状态（active；节点原本非归档则回显当前态）",
+            "type": "string"
+          },
+          "deprecation": {
+            "description": "使用旧别名调用时返回的弃用提示（deprecated=true、tool、replaced_by、message）；使用规范名调用时不返回",
+            "type": "object",
+            "properties": {
+              "deprecated": {
+                "type": "boolean"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "replaced_by": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "deprecated",
+              "tool",
+              "replaced_by",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "card_id",
+          "status"
+        ]
+      },
+      "tier": "controlled-write",
+      "registration": "always",
+      "condition": null,
+      "alias_of": "restore_memory",
+      "deprecated": true
+    }
+  ],
+  "additive_delta": [
+    {
+      "id": "CT1-D-01",
+      "kind": "snapshot-coverage",
+      "change": "CT-1 v1.1 只含 29 个规范名工具；v5 冻结快照保留全部 41 个既有工具名（29 规范 + 5 旧 scene 别名 + 6 维护工具 + memory_feedback），并新增 2 个规范名（archive_memory、restore_memory；旧名 delete_memory、restore_card 作为 deprecated 别名保留），带 tier/registration/condition/alias_of/deprecated 元数据。"
+    },
+    {
+      "id": "CT1-D-02",
+      "kind": "additive-input-output",
+      "tool": "query_memory",
+      "change": "入参加 include_content（默认 false）与反馈对象 feedback；出参加 query_id（所有响应必返）、scene_id、recall_id、retrieval、pending_feedback、feedback_receipt；empty=true 时追加 message=未找到匹配记忆、message_code=no_matching_memory（命中时不返回这两个字段）；matches 项加 node_id/hit_sources/simple_tier/reference_pointers/has_body/has_reference_text。"
+    },
+    {
+      "id": "CT1-D-03",
+      "kind": "additive-input-output",
+      "tool": "read_memory",
+      "change": "入参加 node_id/query_id/pointer，required 由 card_id 放宽为 card_id|node_id anyOf；出参加 node_id/revision/retrieval_tier/query_id/reference_text/reference_pointers/original_index_refs/user_original_dialogue_background/pending_feedback。旧 content 仍为 string（正文）；完整档参考原文以 additive 字段返回，不改旧字段类型。"
+    },
+    {
+      "id": "CT1-D-04",
+      "kind": "contract-driven-semantic-note",
+      "tool": "query_memory",
+      "change": "按 RR-FLOW-10，matches[].content 默认返回简单档预览文本（仍为 string），include_content=true 时返回完整正文；旧键名/类型保留。此项为检索契约要求的语义调整，非工具改名。"
+    },
+    {
+      "id": "CT1-D-05",
+      "kind": "registration-change+security-tightening",
+      "tool": "memory_feedback",
+      "change": "默认注册（kill switch mcp.tools.memory_feedback.enabled 默认 true）；场景由可信调用上下文自动识别，scene_id/project_id 为已弃用可选兼容覆盖（匹配才接受，不匹配 E_SCENE_MISMATCH）；rcpt/query_id anyOf；idempotency_key 新增；输出新增 idempotent_replay；错误码沿用附录 C.1（feedback_scene_required/feedback_ids_required/feedback_ids_too_many/feedback_unattributed/feedback_receipt_mismatch/feedback_rate_limited/feedback_failed 等）。"
+    },
+    {
+      "id": "CT1-D-06",
+      "kind": "descriptions-and-same-source",
+      "change": "全部工具描述补「何时该用/何时不该用」；危险工具补确认边界；query_memory/read_memory/save_memory/update_memory/memory_status/list_scenes 引用稳定核心 triggers/tools/source-privacy 段，memory_feedback 引用 feedback 段（来自 CT-3 spec/ct03_prompt_block.json，经 generate_mcp_catalog 生成同源模块并留哈希）。"
+    },
+    {
+      "id": "CT1-D-07",
+      "kind": "governance",
+      "change": "三分级：read-only 默认开放；controlled-write 默认开放且 schema 校验；dangerous 工具服务端默认拒绝（confirmation_required/forbidden，零状态变更），仅服务端授权维护会话可执行；archive_memory（含旧别名 delete_memory）按自身 preview/confirm/用户确认流程执行。旧别名 tier 继承规范工具。"
+    },
+    {
+      "id": "CT1-D-08",
+      "kind": "additive-input-output",
+      "tool": "save_memory, update_memory",
+      "change": "按写入门禁契约登记 additive 传输字段：入参加 duplicate_decision{action,candidate_card_id,reason?,evidence?}（显式三选一；merge 在 V1 被拒）；出参加 node_id/decision/stage_reached/findings/warnings/duplicate_candidates/requires_choice/allowed_actions/chosen_action/existing_node_id/audit（与 WriteGateReceipt 同义，旧输出字段保留）。错误映射：E_CARD_GATE_BLOCKED / E_CHANNEL_EVIDENCE_REQUIRED → invalid_argument 且 details.engine_code 携带引擎码；E_GATE_UNAVAILABLE → internal_error + engine_code。"
+    },
+    {
+      "id": "CT1-D-09",
+      "kind": "contract-alignment-semantics-description",
+      "tool": "list_memory",
+      "change": "按 AR-RECALL-02 与 E08-C5 约定（2026-12-30）：list_memory 缺省（不传 status）只返回未归档节点（active/superseded/proposed/rejected，排除 archived）；显式 status=archived 才列出归档节点；显式 status=active 等按契约保持；默认视图的 total 与分页在排除归档后的集合上计算。工具名、入参/出参 schema 字段不变，仅 status/items 描述与工具摘要/何时该用同步更正；属描述纠偏与缺省语义对齐 v5 归档契约，不是新增/改名/删除工具。"
+    },
+    {
+      "id": "CT1-D-10",
+      "kind": "additive-input-output",
+      "tool": "list_memory",
+      "change": "limit 缺省语义变为 preview 折叠——未显式传 limit 时默认最多展开 chat.list.preview_items 条（M2 参数，默认 8，范围 1..50），items[].content 改为短摘要（按 search.snippet.head_chars/tail_chars 截取），新增输出 remaining/has_more 与 page.limit 生效值（total 保留）；显式 limit 仍按 1..200 分页并保持原完整正文；详情按 id 调 read_memory 钻取。旧字段 items/total/page/items[].card_id/content/status 等保留。"
+    },
+    {
+      "id": "CT1-D-11",
+      "kind": "schema-doc-completion",
+      "tool": "delete_memory",
+      "change": "additive 描述补全，运行时行为不变：input schema 补齐 handler 已支持的可选确认流入参 preview/confirm/confirm_token/confirmed_by（boolean/string）及描述；摘要/确认边界同步注明 V1 语义=归档（可恢复、非物理删除），默认拒绝，先 preview=true 获取一次性 confirm_token，再由用户本人携带 confirm=true、confirm_token、confirmed_by=user:<id> 执行。（2026-12-30 工具命名纠偏起规范名改为 archive_memory，delete_memory 为 deprecated 别名，见 CT1-D-18）"
+    },
+    {
+      "id": "CT1-D-12",
+      "kind": "additive-input-output",
+      "tool": "save_memory",
+      "change": "input source 枚举 additive 扩展为 hook_capture|model_save|user_direct|user_confirmed|agent_inferred（旧值兼容）；新增 source→source_kind 映射（user_direct→user、user_confirmed→user_confirmed、agent_inferred/model_save→agent、hook_capture 保留）；user_confirmed 必须携带 evidence 中 {kind:\"event\", event_id:\"user_confirmed:<确认事件 id>\"} 用户确认证据，否则 invalid_argument 零状态变更（不得以 agent 自述当作用户确认；user_direct 缺 source_ref/evidence 由写入闸门拒绝）；新增 evidence 输入数组声明；output source 枚举 additive 扩展同 5 值。默认 inject.source_allow 保持 [user_direct,user_confirmed]，agent_inferred 不自动注入但主动查询可见并带 source_category。"
+    },
+    {
+      "id": "CT1-D-13",
+      "kind": "additive-output",
+      "tool": "memory_status",
+      "change": "output additive 增加 model（state/warmup/model_ready/auto_download/verified_files/total_files/bytes_verified/bytes_total/downloaded_bytes/reason_code/reason_message/retryable/model_id/revision/precision/dim/updated_at）与 network_notice（{notice_id, first_time, text}，首次运行联网例外说明仅首次 memory_status 呈现一次）；工具名/入参/必填输出不变。首次提示由引擎启动调用 ModelManager.show_network_exception_notice() 触发并由 memory_status 呈现一次；模型进度查看/手动重试/关闭开启自动下载经 dsh-knowu-access model ...（CT-2 additive 内部路由），不新增 MCP 工具、不改稳定核心常驻文本、不新增 M2 参数键。"
+    },
+    {
+      "id": "CT1-D-14",
+      "kind": "schema-semantic-alignment",
+      "tool": "save_memory, update_memory, list_memory, memory_status, label_submit",
+      "change": "按 KU-PRD-C-6004 / KU-PRD-C-5718 / KU-PRD-C-5883 对齐内容标签 type 工具契约（v5.0.0）：save_memory/update_memory/list_memory/label_submit 的 type 改为可选自由字符串（移除固定分类 enum 与类别白名单；空值合法，旧版固定分类字符串自然兼容；标签不参与检索打分/权重）；update_memory 新增可选 type（空串=清空为未分类）；list_memory 支持 type 精确筛选（空串或「未分类」筛选未分类节点；未知标签返回空列表与 total=0）并新增输出 counts_by_type（与列表同一快照、排除 type 筛选的分面计数，空值归「未分类」）与 items[].type；memory_status 实现输出 type_counts（活跃知识节点动态键计数，空值归「未分类」，各键之和=card_count）。"
+    },
+    {
+      "id": "CT1-D-15",
+      "kind": "semantic-alignment+additive",
+      "tool": "update_memory, query_memory, save_memory",
+      "change": "按 KU-PRD-C-6002 对齐记忆更新语义（v5.0.0）：update_memory 明确为原地修订（节点 id 不变、仅替换当前字段、不建新节点/不建替代边/不归档）；input 新增可选 expected_revision（乐观并发，不一致返回 invalid_argument + details.engine_code=E_NODE_REVISION_CONFLICT + details.actual_revision，不覆盖），output 新增 revision（必返）与 changed（false=幂等无变化，revision 不递增、审计不追加）；无变化/失败不加 revision；默认旧正文不保留（审计只追加 op_id/actor/at/before-after sha256/revision/changed_fields），参数 update.keep_previous_body=false 默认关，开启时旧正文仅写只追加审计日志（previous_body/previous_body_scope=audit_only，检索/注入不可见）；save_memory output 增 revision；update 路径收到 duplicate_decision.action=supersede 明确拒绝并引导 save_memory 新建节点走替代边；query_memory 实现 include_superseded：默认 false 只回 active 且排除被 active supersede 边标记的旧节点，true 时按普通关键词/语义检索纳入旧节点（不含沿替代边链式检索，归 v5.1.0）。"
+    },
+    {
+      "id": "CT1-D-16",
+      "kind": "semantic-alignment+default-change",
+      "tool": "query_memory",
+      "change": "按 KU-PRD-C-6003 / KU-PRD-C-5693 / KU-PRD-C-5921 统一检索默认值与范围（v5.0.0）：result top_k 默认由 10 改为 30（注册表 search.result.top_k），显式正整数 top_k 覆盖默认（不再被默认值截断/暗降；超过可配置安全上限 search.result.max_top_k 默认 500 时明确 invalid_argument，不静默截断）；检索元数据新增 result_top_k/candidate_top_k 字段并保留 top_k=effective（result 与 candidate 分离，candidate 用注册表 search.candidate.top_k 默认 30）；默认 include_content=false 时 content 为简单档简短预览（按 search.snippet.head_chars/tail_chars 首尾截取；正文≤head+tail 时预览即全文，不保证不下发全文），不默认强制下发完整正文；自动注入块严格不含正文；融合排序后截断、不补位；空结果明确 empty=true + message_code=no_matching_memory；v5.0.0 只交付关键词+语义两路节点召回与按 id 钻取，时间/结构/相关/替代边链式检索归 v5.1.0（不新增实现、工具描述不宣称已交付，hit_channels 旧值仅兼容保留）。"
+    },
+    {
+      "id": "CT1-D-17",
+      "kind": "additive-input-output+dynamic-description",
+      "tool": "save_memory",
+      "change": "按 KU-PRD-C-6000 新增可选入参 confidence(0..1) 与 note_scope(preferences|rules|facts|decisions|pitfalls|task_context|feedback)：仅 agent 主动写入（source=agent_inferred/model_save）受 note_taking.enabled/trigger_mode/scope/min_confidence/require_source/max_writes_per_turn/max_writes_per_session 参数门禁与限流；用户明示保存（user_direct/user_confirmed）不受主动开关/限流限制，常见凭据/密钥按模式尽力检测并拒绝（非完整 DLP，后续按 S-03/S-05 校准）。save_memory 描述改为 PRD 6000 广口径并指向动态规则段；MCP server instructions 按 M2 note_taking.* 参数在每次 initialize 时动态渲染规则段（enabled=false 时不注入），工具集与既有 schema 字段保持兼容。"
+    },
+    {
+      "id": "CT1-D-18",
+      "kind": "naming-correction+alias-preserving",
+      "tool": "archive_memory, restore_memory",
+      "change": "按用户 2026-12-30 要求纠正工具名实不符：delete_memory 实际执行可恢复归档（置 archived、非物理删除，且需 preview→一次性 confirm_token→confirmed_by=user:<id> 的用户确认流程；该字段为模型声明，不是宿主认证），规范名改为 archive_memory（tier=dangerous，确认流程与行为不变），旧名 delete_memory 保留为 alias_of=archive_memory 的 deprecated 兼容别名；restore_card 规范名改为 restore_memory（tier=controlled-write，行为不变），旧名 restore_card 保留为 alias_of=restore_memory 的 deprecated 兼容别名。描述/错误文案/返回同步如实表达归档与恢复：archive_memory 预览/执行返回 archived 布尔主字段，deleted 仅作旧调用方 deprecated 兼容字段且恒等于 archived；旧别名调用成功时返回 deprecation={deprecated,tool,replaced_by,message}。既有 41 个旧工具名全部保留可用（零删除），新增 2 个规范名；未改其他工具语义。"
+    },
+    {
+      "id": "CT1-D-19",
+      "kind": "schema-length-alignment+description-cleanup",
+      "tool": "save_memory, update_memory, label_submit",
+      "change": "按 KU-PRD-C-5682 / KU-PRD-C-5710 统一长度口径：节点标题建议 ≤16 字（软限，不校验）、硬上限 32 字（schema maxLength=32，超过拒绝）；节点正文硬上限 500 字（schema maxLength=500，超过拒绝）。update_memory 的 input schema 补齐 handler 已支持的 title（maxLength=32）与 source_ref 可选字段。工具描述统一用「节点/场景」术语并清除旧版术语，settings_list 不再写死设置项数量；未接线占位工具在摘要标注「v5.0.0 未接线占位」。不改变工具集合、不改写业务行为。"
+    },
+    {
+      "id": "CT1-D-20",
+      "kind": "scene-schema-alignment+description-cleanup",
+      "tool": "save_memory, query_memory, list_memory, update_memory, memory_status, memory_feedback 等场景相关工具",
+      "change": "按 KU-PRD-C-6001 / KU-PRD-C-5825 / KU-PRD-C-5805 统一场景契约：scene_id/project_id 均为已弃用可选兼容覆盖（不再必填；新调用无需传入），场景由可信调用上下文按规范化工作区绝对路径自动识别与创建；不匹配返回 E_SCENE_MISMATCH；工具描述与稳定核心删除 list_scenes 作为场景前置的旧指引。list_memory 支持 type 精确筛选与 counts_by_type；memory_status 返回动态 type_counts。"
+    },
+    {
+      "id": "CT1-D-21",
+      "kind": "description-accuracy+terminology-cleanup",
+      "tool": "query_memory, read_memory, list_memory, add_relation, clear_memory, delete_scene, maintenance_preview 等",
+      "change": "按 KU-PRD-C-6003 / KU-PRD-C-5753 与实现 m1_memory_core/retrieval/text.py::render_preview 写实：query_memory 默认 include_content=false 时 matches[].content 为简单档简短预览（search.snippet.head_chars/tail_chars 首尾截取，默认 80+80=160 码点），正文长度≤head+tail 时预览即全文，不保证不下发全文；不默认强制下发完整正文，自动注入块严格只含标题/短标识/来源类别与 rcpt、不含正文或摘要。清理工具描述残留 v4「卡」式旧称（统一改为节点/记忆等 v5 用语），不改工具名/行为，未接线占位仍标注。"
+    },
+    {
+      "id": "CT1-D-22",
+      "kind": "exposure-hardening",
+      "tool": "22 个未接线占位工具",
+      "change": "按开源可用性评估 U-04：22 个 v5.0.0 未接线占位工具改为 conditional（condition=mcp.tools.unwired.enabled，默认 false），默认 tools/list 不再向模型暴露必错的占位（默认 21 个可调用工具面）；名称/契约保留，调试或兼容时把 mcp.tools.unwired.enabled 设为 true 可重新发现（调用仍返回未接入）。不删除工具名、不改变已接线工具行为。"
+    },
+    {
+      "id": "CT1-D-23",
+      "kind": "trust-boundary-wording",
+      "tool": "save_memory, archive_memory, settings_set, settings_confirm",
+      "change": "按开源安全评估 S-03/S-05 校准工具描述：source=user_direct/user_confirmed、confirmed_by、user_confirmed 事件证据都是模型调用时可声明的语义字段/流程字段，不是宿主密码学验证；危险操作保留 preview+一次性 token+调用者确认步骤，但调用者可能是模型；凭据检测按常见模式尽力拦截，不是完整 DLP；实际用户确认依赖宿主对话。不改变入参/出参 schema 与既有门禁行为。"
+    }
+  ],
+  "changelog": {
+    "from": "CT-1 v1.1 (2026-11-16, 29 canonical tool names; sha256 f6629d1b...)",
+    "to": "v5.0.0-1",
+    "previous_snapshot_preserved_readonly": true,
+    "renamed": [
+      {
+        "from": "delete_memory",
+        "to": "archive_memory",
+        "disposition": "alias-preserving",
+        "note": "旧名仍可调用（deprecated 别名，alias_of=archive_memory）；规范名如实表达归档而非删除。"
+      },
+      {
+        "from": "restore_card",
+        "to": "restore_memory",
+        "disposition": "alias-preserving",
+        "note": "旧名仍可调用（deprecated 别名，alias_of=restore_memory）；规范名统一为 restore_memory。"
+      }
+    ],
+    "removed": [],
+    "entries": [
+      {
+        "name": "add_relation",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "clear_memory",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "consolidate",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "create_scene",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "archive_memory",
+        "disposition": "renamed-in-v5+new-canonical",
+        "note": "由旧名 delete_memory 改名（旧名保留为 deprecated 兼容别名）：语义纠偏改名：旧名 delete_memory 实际执行可恢复归档（置 archived、非物理删除），与名称不符；规范名改为 archive_memory，旧名保留为 alias_of=archive_memory 的 deprecated 兼容别名（调用仍可用，描述/返回提示弃用并指向新名）。输出新增 archived 为主字段；deleted 仅作旧 delete_memory 调用方的 deprecated 兼容字段且恒等于 archived；描述/错误文案/确认流程统一按归档如实表述（preview→一次性 confirm_token→confirmed_by=user:<id>）。"
+      },
+      {
+        "name": "delete_scene",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "export_memory",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "import_memory",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "label_confirm",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "label_pending",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "label_submit",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "list_memory",
+        "disposition": "retained+additive+description-semantic-fix",
+        "note": "工具名不变；additive：不传 limit 时默认最多展开 chat.list.preview_items 条（M2 参数，默认 8，范围 1..50），默认 preview 条目 content 为短摘要（按 search.snippet.head_chars/tail_chars 截取，不堆长正文），新增 remaining/has_more 与 page.limit 生效值（total 保留）；显式 limit 仍 1..200 分页并保持原完整正文；详情按 id 调 read_memory。并保持 AR-RECALL-02 缺省语义：不传 status 时只返回未归档节点（排除 archived），显式 status=archived 才列出归档，显式 active 等按契约保持；摘要/status/items/content/page 描述同步更新。"
+      },
+      {
+        "name": "list_scenes",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "memory_status",
+        "disposition": "retained+additive",
+        "note": "additive：output 增加 model（模型状态/下载进度/auto_download，引擎装配模型管理器时下发）与 network_notice（首次运行联网例外说明，首次 memory_status 调用呈现一次后不再下发）；工具名/入参不变。模型下载控制经 dsh-knowu-access model status|retry|auto-download on|off（CT-2 additive 内部路由），不新增 MCP 工具、不改稳定核心常驻文本。"
+      },
+      {
+        "name": "promote_memory",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "query_memory",
+        "disposition": "retained+additive",
+        "note": "入参加 include_content/feedback；出参加 query_id（必返）、message/message_code（仅无命中）、scene_id/retrieval/pending_feedback/feedback_receipt/recall_id；matches 项加 node_id/hit_sources/simple_tier/reference_pointers/has_body/has_reference_text，hit_channels 枚举 additive 扩为 keyword/semantic（旧 vec/fts/graph 保留）。"
+      },
+      {
+        "name": "read_memory",
+        "disposition": "retained+additive",
+        "note": "入参加 node_id/query_id/pointer（旧 card_id 仍可用，required 放宽为 card_id|node_id anyOf）；出参加 node_id/revision/retrieval_tier/query_id/reference_text/reference_pointers/original_index_refs/user_original_dialogue_background/pending_feedback，旧 content:string/status/source_refs 等保持不变。"
+      },
+      {
+        "name": "reject_memory",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "rename_scene",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "restore_memory",
+        "disposition": "renamed-in-v5+new-canonical",
+        "note": "由旧名 restore_card 改名（旧名保留为 deprecated 兼容别名）：命名统一：恢复对象是记忆节点，工具名统一为动词+_memory；restore_card 的规范名改为 restore_memory，旧名保留为 alias_of=restore_memory 的 deprecated 兼容别名（调用仍可用，描述/返回提示弃用并指向新名）。"
+      },
+      {
+        "name": "save_memory",
+        "disposition": "retained+additive",
+        "note": "additive 合法来源表达：input source 枚举扩为 hook_capture/model_save/user_direct/user_confirmed/agent_inferred（旧值兼容；user_direct→source_kind=user，user_confirmed→source_kind=user_confirmed 且须 evidence 含 user_confirmed: 事件证据，agent_inferred/model_save→source_kind=agent，hook_capture 保留）；新增 evidence 证据数组声明；output source 枚举同步扩展。默认 inject.source_allow 不放宽，按 INJ-05 分类：默认注入仅 user_direct/user_confirmed，agent_inferred 不自动注入但主动查询可见。"
+      },
+      {
+        "name": "set_scene_archived",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "settings_confirm",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "settings_get",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "settings_history",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "settings_list",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "settings_reset",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "settings_set",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "update_memory",
+        "disposition": "retained",
+        "note": "名称、入参、出参保持；仅描述补「何时该用/何时不该用」。"
+      },
+      {
+        "name": "list_projects",
+        "disposition": "added-to-snapshot(legacy-alias)",
+        "note": "旧版运行时已有的兼容别名（alias_of=list_scenes），CT-1 v1.1 未收录；v5 快照补录 alias_of/tier/deprecated=true，运行时保持可调用并路由到规范工具。"
+      },
+      {
+        "name": "create_project",
+        "disposition": "added-to-snapshot(legacy-alias)",
+        "note": "旧版运行时已有的兼容别名（alias_of=create_scene），CT-1 v1.1 未收录；v5 快照补录 alias_of/tier/deprecated=true，运行时保持可调用并路由到规范工具。"
+      },
+      {
+        "name": "rename_project",
+        "disposition": "added-to-snapshot(legacy-alias)",
+        "note": "旧版运行时已有的兼容别名（alias_of=rename_scene），CT-1 v1.1 未收录；v5 快照补录 alias_of/tier/deprecated=true，运行时保持可调用并路由到规范工具。"
+      },
+      {
+        "name": "delete_project",
+        "disposition": "added-to-snapshot(legacy-alias)",
+        "note": "旧版运行时已有的兼容别名（alias_of=delete_scene），CT-1 v1.1 未收录；v5 快照补录 alias_of/tier/deprecated=true，运行时保持可调用并路由到规范工具。"
+      },
+      {
+        "name": "set_project_archived",
+        "disposition": "added-to-snapshot(legacy-alias)",
+        "note": "旧版运行时已有的兼容别名（alias_of=set_scene_archived），CT-1 v1.1 未收录；v5 快照补录 alias_of/tier/deprecated=true，运行时保持可调用并路由到规范工具。"
+      },
+      {
+        "name": "maintenance_preview",
+        "disposition": "added-to-snapshot(legacy-maintenance)",
+        "note": "旧版运行时已有的维护工具，CT-1 v1.1 未收录；v5 快照补录，schema 保持既有定义；apply/rollback/merge/split 归危险分级默认拒绝。"
+      },
+      {
+        "name": "maintenance_apply",
+        "disposition": "added-to-snapshot(legacy-maintenance)",
+        "note": "旧版运行时已有的维护工具，CT-1 v1.1 未收录；v5 快照补录，schema 保持既有定义；apply/rollback/merge/split 归危险分级默认拒绝。"
+      },
+      {
+        "name": "maintenance_rollback",
+        "disposition": "added-to-snapshot(legacy-maintenance)",
+        "note": "旧版运行时已有的维护工具，CT-1 v1.1 未收录；v5 快照补录，schema 保持既有定义；apply/rollback/merge/split 归危险分级默认拒绝。"
+      },
+      {
+        "name": "memory_merge",
+        "disposition": "added-to-snapshot(legacy-maintenance)",
+        "note": "旧版运行时已有的维护工具，CT-1 v1.1 未收录；v5 快照补录，schema 保持既有定义；apply/rollback/merge/split 归危险分级默认拒绝。"
+      },
+      {
+        "name": "memory_split",
+        "disposition": "added-to-snapshot(legacy-maintenance)",
+        "note": "旧版运行时已有的维护工具，CT-1 v1.1 未收录；v5 快照补录，schema 保持既有定义；apply/rollback/merge/split 归危险分级默认拒绝。"
+      },
+      {
+        "name": "memory_duplicate_check",
+        "disposition": "added-to-snapshot(legacy-maintenance)",
+        "note": "旧版运行时已有的维护工具，CT-1 v1.1 未收录；v5 快照补录，schema 保持既有定义；apply/rollback/merge/split 归危险分级默认拒绝。"
+      },
+      {
+        "name": "memory_feedback",
+        "disposition": "added-to-snapshot(conditional-default-on)+security-tightening",
+        "note": "旧版条件注册（edge.evo_feedback_tool_enabled 默认 false）；v5 改为默认注册（condition=mcp.tools.memory_feedback.enabled 默认 true）。schema 变更：scene_id 由可选提升为必填（security-tightening，非 additive）；rcpt 与新增 query_id 至少其一；used/unused/rejected 节点 id 数组（maxItems 取反馈参数）；effect/evidence/confidence/reason/session_id 保留；新增 idempotency_key；输出新增 idempotent_replay。服务端新增曝光归因、限速、幂等、证据账本，不直接改节点正文/场景绑定/边权。"
+      },
+      {
+        "name": "delete_memory",
+        "disposition": "renamed-in-v5+retained-as-deprecated-alias",
+        "note": "v5.0.0 命名纠偏：该旧名保留为 alias_of=archive_memory 的 deprecated 兼容别名，调用仍可用、行为与原实现一致（按规范工具语义执行），描述与返回 deprecation 字段明确提示已弃用并指向新名；不删除旧名、不静默破坏调用方。"
+      },
+      {
+        "name": "restore_card",
+        "disposition": "renamed-in-v5+retained-as-deprecated-alias",
+        "note": "v5.0.0 命名纠偏：该旧名保留为 alias_of=restore_memory 的 deprecated 兼容别名，调用仍可用、行为与原实现一致（按规范工具语义执行），描述与返回 deprecation 字段明确提示已弃用并指向新名；不删除旧名、不静默破坏调用方。"
+      }
+    ]
+  }
+}

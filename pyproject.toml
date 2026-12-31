@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dsh-knowu"
+version = "5.0.0"
+description = "KnowU v5 rewrite: local-first personal memory and knowledge service"
+license = "AGPL-3.0-only"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.uv]
+package = true
+
+[tool.setuptools]
+packages = [
+  "common",
+  "common.diagnostics",
+  "m1_memory_core",
+  "m1_memory_core.model",
+  "m1_memory_core.storage",
+  "m1_memory_core.retrieval",
+  "m2_memory_policy",
+  "m2_memory_policy.parameters",
+  "m2_memory_policy.retrieval",
+  "m2_memory_policy.write",
+  "m2_memory_policy.injection",
+  "m3_data_governance",
+  "m3_data_governance.archive",
+  "m3_data_governance.migration",
+  "m4_channels_hosts",
+  "m4_channels_hosts.loopback",
+  "m4_channels_hosts.runtime",
+  "m4_channels_hosts.mcp",
+  "m4_channels_hosts.http",
+  "m4_channels_hosts.selfcheck",
+  "m4_channels_hosts.engine",
+  "m4_channels_hosts.bridge",
+  "m5_platform",
+  "m5_platform.artifacts",
+  "m5_platform.download",
+  "m5_platform.model",
+  "m5_platform.runtime",
+  "composition",
+]
+
+[tool.setuptools.package-data]
+"m2_memory_policy.parameters" = ["registry.json"]
+"m1_memory_core.storage" = ["migrations/*.sql"]
+"m4_channels_hosts.mcp" = ["tool_specs.json"]

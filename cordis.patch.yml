@@ -1,0 +1,12 @@
+# dsh-knowu bundle patch.
+# The DSH host plugin registers the engine MCP catalog as host tools itself so
+# every tool call carries trusted per-call caller context (exec.agent session
+# and workspace cwd) over the authenticated loopback MCP endpoint. The stock
+# DSH MCP client spawns one shared stdio process per plugin instance and
+# forwards no session/agent identity, so it is intentionally not mounted here.
+# The stdio proxy (bin/knowu-mcp.mjs) remains available for other MCP hosts
+# that can configure a workspace-scoped adapter environment.
+- insert:
+    - id: dsh-knowu
+      name: dsh-knowu
+      config: {}

@@ -1,0 +1,676 @@
+{
+  "schema": "knowu-v5-ct02-internal-http/1",
+  "contract_id": "CT-2",
+  "contract_version": "KU-RT-CONTRACT-v5.0.0-rt1",
+  "freeze_version": "v5.0.0-1",
+  "status": "FROZEN",
+  "freeze_date": "2026-12-30",
+  "release": "v5.0.0",
+  "source": {
+    "kind": "runtime_route_table",
+    "route_table": "m4_channels_hosts.http.HttpApplication.route_table",
+    "route_table_sha256": "dd412185499ef4bdaedb3011a49314c96dc534762ecc66e968f04b32c059bff6",
+    "legacy_baseline": "spec/runtime-interface.appendix.json (internal_http)"
+  },
+  "bind_host": "127.0.0.1",
+  "public_exceptions": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "purpose": "只读健康探测（端口发现/自检）；仅回环可达"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp",
+      "purpose": "MCP 协议传输端点；属 MCP 通道，不是内部业务路由；仅回环"
+    }
+  ],
+  "auth": {
+    "header": "x-knowu-internal",
+    "token_external": true,
+    "token_file": "paths.internal_token_file (default {data_root}/internal_token)",
+    "token_generation": "first run: secrets.token_urlsafe(32) (256-bit), owner-only permissions (0600 best effort), atomic replace",
+    "legacy_literal_1_default_allowed": false,
+    "missing_status": 401,
+    "missing_code": "internal_auth_missing",
+    "invalid_status": 401,
+    "invalid_code": "internal_auth_invalid",
+    "non_loopback_status": 403,
+    "non_loopback_code": "non_loopback_peer",
+    "constant_time_compare": true,
+    "token_never_logged_or_returned": true
+  },
+  "error_shape": {
+    "ok": false,
+    "error": {
+      "code": "snake_case",
+      "message": "可操作说明",
+      "details": "optional object"
+    }
+  },
+  "http_status_codes": [
+    400,
+    401,
+    403,
+    404,
+    405,
+    409,
+    413,
+    429,
+    500,
+    503
+  ],
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "prefix": "",
+      "auth": "public",
+      "tier": "read-only",
+      "request": {
+        "body": null
+      },
+      "response": {
+        "status": "string (liveness only, not readiness)",
+        "model_ready": "boolean (true only when warmup == ready)",
+        "warmup": "warming|ready|failed",
+        "embedder": "{state, disabled, paused}",
+        "port": "integer",
+        "pid": "integer (engine process id, for stop/status identity checks)",
+        "engine_state": "running|starting|restarting|reconnecting|stopped|unavailable",
+        "protocol_version": 1
+      },
+      "errors": [
+        "route_not_found",
+        "method_not_allowed",
+        "internal_error"
+      ],
+      "semantics": "Public loopback health probe for port discovery/selfcheck/engine stop; existing status/model_ready/warmup/embedder/port kept, engine_state + protocol_version additive; engine_state=running once the loopback HTTP service is listening, independent of model warmup (model_ready/warmup report embedding readiness separately); pid is this engine process id used with engine-runtime.json for stop identity checks; never contains token/path/user config."
+    },
+    {
+      "method": "POST",
+      "path": "/mcp",
+      "prefix": "",
+      "auth": "public",
+      "tier": "mcp-transport",
+      "request": {
+        "body": "JSON-RPC 2.0 message (initialize|tools/list|tools/call|ping); optional header x-knowu-mcp-session"
+      },
+      "response": {
+        "body": "JSON-RPC 2.0 response; response header Mcp-Session-Id",
+        "notification_status": "202"
+      },
+      "errors": [
+        "bad_request",
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "route_not_found",
+        "method_not_allowed",
+        "internal_error"
+      ],
+      "semantics": "MCP protocol transport on loopback. initialize/tools/list/ping remain anonymously discoverable, but every tools/call requires the valid x-knowu-internal adapter token (401 internal_auth_missing/internal_auth_invalid otherwise); non-scene tools such as settings_* additionally require a parsed trusted host caller context (x-knowu-caller-context) or return E_SCENE_UNRESOLVED. Tool results keep MCP isError envelopes; additive session header binds exposure/feedback attribution."
+    },
+    {
+      "method": "POST",
+      "path": "/internal/retrieval/query",
+      "prefix": "/internal",
+      "auth": "internal",
+      "tier": "read-only",
+      "request": {
+        "body": "query_memory arguments (query required; scene_id|project_id, top_k?, include_content?, feedback?)",
+        "header": "x-knowu-internal; optional x-knowu-session"
+      },
+      "response": {
+        "ok": true,
+        "data": "query_memory output envelope (matches, empty, pending_related, query_id, ...)"
+      },
+      "errors": [
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "non_loopback_peer",
+        "bad_request",
+        "invalid_argument",
+        "feedback_rate_limited",
+        "internal_error"
+      ],
+      "semantics": "Old CT-2 route retained (POST path unchanged); delegates to the same query pipeline as MCP query_memory, exposure registration and piggyback feedback included."
+    },
+    {
+      "method": "POST",
+      "path": "/internal/feedback/record",
+      "prefix": "/internal",
+      "auth": "internal",
+      "tier": "controlled-write",
+      "request": {
+        "body": "memory_feedback arguments (scene_id required; rcpt|query_id anyOf; used/unused/rejected; effect/evidence/confidence/reason; optional idempotency_key)",
+        "header": "x-knowu-internal; x-knowu-session binds receipts issued over internal HTTP"
+      },
+      "response": {
+        "ok": true,
+        "data": "memory_feedback output (ok/recorded/skipped/nodes_touched/edges_*/observe_only/error_code/duplicate/idempotent_replay)"
+      },
+      "errors": [
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "non_loopback_peer",
+        "bad_request",
+        "feedback_scene_required",
+        "feedback_ids_required",
+        "feedback_ids_too_many",
+        "feedback_unattributed",
+        "feedback_receipt_mismatch",
+        "feedback_rate_limited",
+        "conflict",
+        "internal_error"
+      ],
+      "semantics": "Old CT-2 route retained (POST path unchanged); same attribution/rate-limit/idempotency/ledger pipeline as MCP memory_feedback; token never bypasses confirmation or governance."
+    },
+    {
+      "method": "POST",
+      "path": "/internal/status",
+      "prefix": "/internal",
+      "auth": "internal",
+      "tier": "read-only",
+      "request": {
+        "body": "{} (empty object allowed)",
+        "header": "x-knowu-internal"
+      },
+      "response": {
+        "ok": true,
+        "data": "health payload + checked_at"
+      },
+      "errors": [
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "non_loopback_peer",
+        "bad_request",
+        "internal_error"
+      ],
+      "semantics": "Additive V5 route: internal status view (liveness/engine_state/warmup/model_ready/port/protocol_version/checked_at); no memory content, no token/path leak."
+    },
+    {
+      "method": "POST",
+      "path": "/internal/model/status",
+      "prefix": "/internal",
+      "auth": "internal",
+      "tier": "read-only",
+      "request": {
+        "body": "{} (empty object allowed)",
+        "header": "x-knowu-internal"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "model": "ModelStatus/下载进度对象（state/warmup/model_ready/verified_files/total_files/bytes_verified/bytes_total/downloaded_bytes/reason_code/reason_message/retryable/auto_download/model_id/revision/precision/dim/updated_at）",
+          "auto_download": "boolean",
+          "network_notice": "{notice_id, first_time, text}（首次运行联网例外说明）"
+        }
+      },
+      "errors": [
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "non_loopback_peer",
+        "model_controls_unavailable",
+        "internal_error"
+      ],
+      "semantics": "Additive V5 route: user-discoverable model download progress / auto-download preference / network notice read view (token-guarded loopback only); no memory content, no token/path leak."
+    },
+    {
+      "method": "POST",
+      "path": "/internal/model/retry",
+      "prefix": "/internal",
+      "auth": "internal",
+      "tier": "controlled-write",
+      "request": {
+        "body": "{} (empty object allowed)",
+        "header": "x-knowu-internal"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "model": "ModelStatus/下载进度对象",
+          "auto_download": "boolean"
+        }
+      },
+      "errors": [
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "non_loopback_peer",
+        "model_controls_unavailable",
+        "bad_request",
+        "invalid_argument",
+        "internal_error"
+      ],
+      "semantics": "Additive V5 route: manual model download/retry (manual=True, allowed even when auto_download=false); only fetches manifest-listed model files from the configured whitelist; never carries memory/query data."
+    },
+    {
+      "method": "POST",
+      "path": "/internal/model/auto-download",
+      "prefix": "/internal",
+      "auth": "internal",
+      "tier": "controlled-write",
+      "request": {
+        "body": "{enabled: boolean}（true=开启自动下载，false=关闭；持久化到模型状态目录 preferences.json）",
+        "header": "x-knowu-internal"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "model": "ModelStatus/下载进度对象",
+          "auto_download": "boolean"
+        }
+      },
+      "errors": [
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "non_loopback_peer",
+        "model_controls_unavailable",
+        "bad_request",
+        "invalid_argument",
+        "internal_error"
+      ],
+      "semantics": "Additive V5 route: persist auto-download preference (ModelManager preferences.json); disabling stops future automatic download triggers only, does not affect already-ready inference and leaves manual retry available."
+    }
+  ],
+  "additive_delta": [
+    {
+      "id": "CT2-D-01",
+      "kind": "route-retained",
+      "paths": [
+        "/internal/retrieval/query",
+        "/internal/feedback/record"
+      ],
+      "change": "两条旧路由保留 POST 方法+路径不变，语义委托同一 MCP query/feedback 管线；成功信封 {ok:true,data:...}；错误走 H-05。"
+    },
+    {
+      "id": "CT2-D-02",
+      "kind": "route-added",
+      "path": "/internal/status",
+      "method": "POST",
+      "change": "additive 新增只读内部状态路由（health 字段 + checked_at）；不返回记忆内容/token/路径。"
+    },
+    {
+      "id": "CT2-D-03",
+      "kind": "auth-external-token",
+      "change": "x-knowu-internal 值由旧源码固定字面 1 改为外置随机 token 文件（{data_root}/internal_token）；401/403 语义按 H-02；token 不入日志/响应/URL query。"
+    },
+    {
+      "id": "CT2-D-04",
+      "kind": "health-additive",
+      "path": "/health",
+      "change": "保留 status/model_ready/warmup/embedder/port；additive engine_state/protocol_version；model_ready 仅当 warmup==ready 为 true；status 仅表示服务存活。"
+    },
+    {
+      "id": "CT2-D-05",
+      "kind": "scope",
+      "change": "CT-2 v1.1 33 条与旧源码 43 条中，V1 只带入 2 条旧路由；其余 41 条逐条在 changelog.not_brought_forward 记录去向，不静默丢失。"
+    },
+    {
+      "id": "CT2-D-06",
+      "kind": "route-added",
+      "paths": [
+        "/internal/model/status",
+        "/internal/model/retry",
+        "/internal/model/auto-download"
+      ],
+      "change": "additive 模型控制路由（均 POST、auth=internal、回环+外置内部 token，沿用 CT-2 internal 路由 POST 约定）：POST /internal/model/status 只读返回模型下载进度/自动下载开关/联网说明；POST /internal/model/retry 手动触发/重试下载（manual=True，关闭自动下载时仍可手动重试）；POST /internal/model/auto-download {enabled:boolean} 持久化自动下载偏好（ModelManager preferences.json；关闭仅影响后续自动触发，不影响已就绪推理，未就绪时关键词检索可用）。不返回记忆内容/token/路径；不新增 MCP 工具、不新增 M2 参数键。"
+    },
+    {
+      "id": "CT2-D-07",
+      "kind": "auth-hardening",
+      "path": "/mcp",
+      "change": "按开源安全评估 S-02：/mcp 的 initialize/tools/list/ping 保持匿名可发现，但 tools/call 必须携带有效的 x-knowu-internal 内部适配器 token（缺失 401 internal_auth_missing，错误 401 internal_auth_invalid）；settings_* 等非场景工具另需 x-knowu-caller-context 提供可信宿主调用上下文，否则工具结果为 E_SCENE_UNRESOLVED。插件工具桥、stdio 代理与自检均自动读取同一 token 文件；普通场景工具链路不变。"
+    },
+    {
+      "id": "CT2-D-08",
+      "kind": "health-additive+semantics",
+      "path": "/health",
+      "change": "按 U-12/U-06：engine_state 与模型 warmup 解耦——回环 HTTP 服务开始监听即 running（RuntimeServer.start 设置），模型 warming/ready/failed 仅由 warmup/model_ready 表达，set_warmup 不再改写 engine_state；停止服务时 engine_state=stopped。additive 增加 pid（引擎进程号，仅用于与 engine-runtime.json 做 stop/status 身份校验）；不返回 token/path/user config。"
+    }
+  ],
+  "changelog": {
+    "from": "CT-2 v1.1 (33 routes, EVOLVING; sha256 a330dbc...) / legacy source 43 routes",
+    "to": "v5.0.0-1",
+    "previous_snapshot_preserved_readonly": true,
+    "renamed": [],
+    "not_brought_forward": [
+      {
+        "method": "POST",
+        "path": "/internal/anchor_bind",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不开放：锚点绑定由引擎写入口/受控维护流程执行，不经内部 HTTP"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/anchor/status",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不开放：锚点状态经节点详情/存储查询读取，不经内部 HTTP"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/audit/read",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不开放：审计读取归 M3 存储日志/归档审计，后续版本再评估 additive 回归"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/backup",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "引擎整库备份由存储层维护入口执行，不经内部 HTTP"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/clear",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP clear_memory（危险工具默认拒绝，需用户确认 + preview/confirm token）"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/create",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP create_scene"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/current",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "场景绑定由宿主工作区绑定 + MCP list_scenes/memory_status 承担"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/delete",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP delete_scene（危险工具默认拒绝，需确认）"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/ensure",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "场景绑定由宿主工作区绑定 + MCP list_scenes/memory_status 承担"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/export",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP export_memory"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/import",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "改走 MCP import_memory"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/import_cancel",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "V1 不开放：导入取消待后续版本；导入本身走 MCP import_memory"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/import_preview",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "V1 不开放：导入预览待后续版本；导入本身走 MCP import_memory"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/list",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP list_scenes"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/bank/switch",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "场景切换由宿主工作区绑定承担；MCP 提供 list_scenes/memory_status"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/cards/batch_get",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP read_memory（按节点 id 钻取）；批量读取待后续版本"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/cards/source_refs",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP read_memory 的 source_refs/参考原文字段"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/conflict_guard",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "V1 不实现冲突工作流（非 V1 范围）"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/conflict/answer",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不实现冲突工作流（非 V1 范围）"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/conflict/detect",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不实现冲突工作流（非 V1 范围）"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/consolidate/trigger",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "改走 MCP consolidate"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/consolidation/config",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "运行期配置统一外置到 M2 参数源；不经内部 HTTP 改配置"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/detail/config",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "运行期配置统一外置到 M2 参数源；不经内部 HTTP 改配置"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/guide/summarize",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不提供引导摘要（非 V1 范围）"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/hierarchy/by_card",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不使用层级扩展；检索/钻取走 MCP query_memory/read_memory"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/hierarchy/expand",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不使用层级扩展；检索/钻取走 MCP query_memory/read_memory"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/hierarchy/list",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不使用层级扩展；场景/节点列表走 MCP list_scenes/list_memory"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/l1/remind",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "自动注入/提醒是 DSH 插件主通道；MCP 不承载循环注入，内部 HTTP 不带入"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/l1/report",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "自动注入回执是 DSH 插件主通道；V1 不经内部 HTTP 暴露"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/perception/resolve-origin",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "V1 不开放：来源解析归检索/原文链路，不经内部 HTTP"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/relation/confirm",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP add_relation / label_confirm 受控写；V1 不开放 HTTP 关系确认"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/relation/reject",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP reject_memory/label_confirm 等受控写；V1 不开放 HTTP 关系拒绝"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/retrieval/config",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "检索参数统一外置到 M2 参数源；不经内部 HTTP 改配置"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/retrieval/params",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "检索参数统一外置到 M2 参数源；不经内部 HTTP 改配置"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/scene_route",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "场景路由由宿主工作区绑定承担；V1 不经内部 HTTP 暴露"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/sensitivity/config",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "敏感级配置统一外置到 M2 参数源；不经内部 HTTP 改配置"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/source/record",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "参考原文/来源记录由节点字段与引擎写入口管理"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/source/stats",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "来源统计归节点字段/存储查询；V1 不经内部 HTTP 暴露"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/telemetry/stats",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "yes",
+        "destination": "改走 MCP memory_status；内部组件可读 /internal/status（additive）"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/used_nodes",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "反馈/证据归 MCP memory_feedback + 反馈证据账本；V1 不开放 HTTP used_nodes"
+      },
+      {
+        "method": "POST",
+        "path": "/internal/warmup/retry",
+        "disposition": "not_brought_forward_v5",
+        "in_ct2_v11_snapshot": "no",
+        "destination": "模型/预热手动重试经受控 additive 内部路由 POST /internal/model/retry（回环 + 外置内部 token）；原旧路由路径不恢复"
+      }
+    ],
+    "entries": [
+      {
+        "method": "GET",
+        "path": "/health",
+        "disposition": "added",
+        "note": "Public loopback health probe for port discovery/selfcheck/engine stop; existing status/model_ready/warmup/embedder/port kept, engine_state + protocol_version additive; engine_state=running once the loopback HTTP service is listening, independent of model warmup (model_ready/warmup report embedding readiness separately); pid is this engine process id used with engine-runtime.json for stop identity checks; never contains token/path/user config."
+      },
+      {
+        "method": "POST",
+        "path": "/mcp",
+        "disposition": "added",
+        "note": "MCP protocol transport on loopback. initialize/tools/list/ping remain anonymously discoverable, but every tools/call requires the valid x-knowu-internal adapter token (401 internal_auth_missing/internal_auth_invalid otherwise); non-scene tools such as settings_* additionally require a parsed trusted host caller context (x-knowu-caller-context) or return E_SCENE_UNRESOLVED. Tool results keep MCP isError envelopes; additive session header binds exposure/feedback attribution."
+      },
+      {
+        "method": "POST",
+        "path": "/internal/retrieval/query",
+        "disposition": "retained",
+        "note": "Old CT-2 route retained (POST path unchanged); delegates to the same query pipeline as MCP query_memory, exposure registration and piggyback feedback included."
+      },
+      {
+        "method": "POST",
+        "path": "/internal/feedback/record",
+        "disposition": "retained",
+        "note": "Old CT-2 route retained (POST path unchanged); same attribution/rate-limit/idempotency/ledger pipeline as MCP memory_feedback; token never bypasses confirmation or governance."
+      },
+      {
+        "method": "POST",
+        "path": "/internal/status",
+        "disposition": "added",
+        "note": "Additive V5 route: internal status view (liveness/engine_state/warmup/model_ready/port/protocol_version/checked_at); no memory content, no token/path leak."
+      },
+      {
+        "method": "POST",
+        "path": "/internal/model/status",
+        "disposition": "added",
+        "note": "Additive V5 route: user-discoverable model download progress / auto-download preference / network notice read view (token-guarded loopback only); no memory content, no token/path leak."
+      },
+      {
+        "method": "POST",
+        "path": "/internal/model/retry",
+        "disposition": "added",
+        "note": "Additive V5 route: manual model download/retry (manual=True, allowed even when auto_download=false); only fetches manifest-listed model files from the configured whitelist; never carries memory/query data."
+      },
+      {
+        "method": "POST",
+        "path": "/internal/model/auto-download",
+        "disposition": "added",
+        "note": "Additive V5 route: persist auto-download preference (ModelManager preferences.json); disabling stops future automatic download triggers only, does not affect already-ready inference and leaves manual retry available."
+      }
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+KnowU v5.0.0 (DSH plugin package: dsh-knowu)
+Copyright (c) 2026 KnowU contributors
+
+This project is licensed under the GNU Affero General Public License v3.0
+only (AGPL-3.0-only). The full license text is in LICENSE.
+
+The installable package bundles or accompanies third-party software whose
+licenses are reproduced in THIRD_PARTY_NOTICES.md and the licenses/ directory:
+
+- Python 3.11.9 (PSF-2.0) -- bundled in the portable runtime archive
+- PyTorch 2.14.0+cpu -- compound License-Expression recorded in THIRD_PARTY_NOTICES.md
+- sentence-transformers 6.1.0 (Apache-2.0)
+- transformers 5.19.0 (Apache-2.0)
+- other Python runtime distributions -- license metadata and license-file paths
+  are retained inside the portable runtime archive; a machine-readable inventory
+  is generated at build time and kept with the release assets
+- DeepSeek Harness host API compatibility target (MIT, not redistributed;
+  license text reproduced in licenses/dsh.LICENSE.txt for attribution)
+
+The BAAI/bge-m3 embedding model is NOT bundled in the plugin package or the
+portable runtime archive. It is downloaded separately by the plugin from the
+configured model sources using model_manifest.json. Its local model-card
+README declares "license: mit"; see THIRD_PARTY_NOTICES.md for the evidence and
+the remaining verification boundary.

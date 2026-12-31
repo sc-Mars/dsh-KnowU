@@ -1,0 +1,3035 @@
+{
+  "schema_version": 1,
+  "registry_id": "KU-M2-PARAM-REGISTRY",
+  "registry_version": "1.0.0",
+  "owner": "m2_memory_policy",
+  "status": "active",
+  "updated_at": "2026-12-30",
+  "description": "KnowU v5.0.0 M2 统一参数源（唯一权威定义）：全部业务策略参数的键、类型、默认值、约束、说明、重载性与 V1 激活状态。外置参数文件只承载覆盖值；任何默认值/校验范围不得在此处之外手工维护。",
+  "lineage": {
+    "identity_field": "key",
+    "imported_contracts": [
+      {
+        "scope": "memory-storage",
+        "contract_id": "KU-MEM-CONTRACT-v5.0.0-mem1",
+        "source": "contract appendix: memory-storage#/parameters",
+        "keys_defined": 18,
+        "keys_imported": 18,
+        "note": "18 个 M2 键的原始定义。"
+      },
+      {
+        "scope": "write-policy",
+        "contract_id": "KU-POL-CONTRACT-v5.0.0-pol1",
+        "source": "contract appendix: write-inject-edge-policy#/parameters",
+        "keys_defined": 42,
+        "keys_imported": 42,
+        "mirrored_keys_not_reimported": 18,
+        "note": "42 个新键 + 18 个 memory-storage 镜像键；镜像键只在注册表出现一次（按 memory-storage 定义去重）。"
+      },
+      {
+        "scope": "retrieval",
+        "contract_id": "KU-RETRIEVAL-CONTRACT-v5.0.0-ret1",
+        "source": "contract appendix: retrieval-reference#/params",
+        "keys_defined": 36,
+        "keys_imported": 36,
+        "note": "检索/模型参数初值；reloadable=true→hot，false→restart。"
+      },
+      {
+        "scope": "runtime-interface",
+        "contract_id": "KU-RT-CONTRACT-v5.0.0-rt1",
+        "source": "spec/runtime-interface.appendix.json#/params",
+        "keys_defined": 33,
+        "keys_imported": 33,
+        "note": "运行期接口参数；tunable=false→overridable=false；reloadable 统一登记为 restart（按需接入重载）。"
+      },
+      {
+        "scope": "plugin-access",
+        "contract_id": "KU-PLUGIN-CONTRACT-v5.0.0-1",
+        "source": "contract appendix: plugin-minimum-loop#/params",
+        "keys_defined": 5,
+        "keys_imported": 5,
+        "note": "插件最小闭环参数；reloadable 统一登记为 restart。"
+      },
+      {
+        "scope": "note-taking",
+        "contract_id": "KU-PRD-C-6000",
+        "source": "PRD v5.0.0 KU-PRD-C-6000",
+        "keys_defined": 12,
+        "keys_imported": 12,
+        "note": "主动记笔记 M2 可调参数：单一参数源，供规则渲染器、运行时门禁与 settings 工具读取。"
+      }
+    ],
+    "dedupe": {
+      "raw_rows": 167,
+      "unique_keys": 149,
+      "duplicate_rows_collapsed": 18,
+      "duplicate_key_set": [
+        "edge.w_cap",
+        "edge.w_cap_ratio",
+        "edge.channel_cap.u",
+        "edge.channel_cap.a",
+        "edge.channel_cap.p",
+        "edge.snapshot.replay_tolerance",
+        "storage.snapshot.rebuild_batch_events",
+        "storage.busy_timeout_ms",
+        "storage.write_queue_max",
+        "storage.tx_batch_max",
+        "storage.wal_autocheckpoint_pages",
+        "storage.log.segment_max_bytes",
+        "storage.migration.batch_rows",
+        "node.title.max_chars",
+        "node.body.max_chars",
+        "node.reference_text.max_chars",
+        "node.scope.max_chars",
+        "scene.cross_scene_weight_factor"
+      ],
+      "active_keys": 147,
+      "inactive_keys": [
+        "edge.silent_zero_threshold",
+        "scene.cross_scene_weight_factor"
+      ],
+      "calibration_pending_keys": [
+        "scene.cross_scene_weight_factor"
+      ],
+      "reserved_v2_keys": [
+        "edge.silent_zero_threshold"
+      ],
+      "forbidden_legacy_keys_present": false
+    }
+  },
+  "calibratable_keys": [
+    "search.semantic.min_similarity",
+    "search.fusion.keyword_weight",
+    "search.fusion.semantic_weight",
+    "search.snippet.head_chars",
+    "search.snippet.tail_chars",
+    "search.candidate.top_k",
+    "search.result.top_k",
+    "reference.slice.max_chars",
+    "prompt.stable_core.max_chars",
+    "prompt.feedback.retry_max",
+    "chat.list.preview_items",
+    "access.lock.timeout_ms",
+    "selfcheck.rw_scene_id",
+    "node.reference_text.max_chars"
+  ],
+  "cross_key_constraints": [
+    {
+      "id": "CKC-01",
+      "left": "search.candidate.top_k",
+      "op": ">=",
+      "right": "search.result.top_k",
+      "basis": "retrieval cross-key constraints"
+    },
+    {
+      "id": "CKC-02",
+      "left": "reference.slice.max_chars",
+      "op": "<=",
+      "right": "node.reference_text.max_chars",
+      "basis": "retrieval cross-key constraints"
+    },
+    {
+      "id": "CKC-03",
+      "left": "search.action.window_seconds",
+      "op": "<=",
+      "right": "feedback.exposure.window_seconds",
+      "basis": "retrieval cross-key constraints"
+    },
+    {
+      "id": "CKC-04",
+      "left": "search.feedback.pending_window_seconds",
+      "op": "<=",
+      "right": "feedback.exposure.window_seconds",
+      "basis": "retrieval cross-key constraints"
+    },
+    {
+      "id": "CKC-05",
+      "left": "model.embedding.retry_backoff_max_ms",
+      "op": ">=",
+      "right": "model.embedding.retry_backoff_base_ms",
+      "basis": "retrieval cross-key constraints"
+    },
+    {
+      "id": "CKC-06",
+      "left": "engine.port.end",
+      "op": ">=",
+      "right": "engine.port.start",
+      "basis": "runtime-interface engine.port range semantics"
+    },
+    {
+      "id": "CKC-07",
+      "left": "search.result.max_top_k",
+      "op": ">=",
+      "right": "search.result.top_k",
+      "basis": "retrieval result top_k safety cap"
+    }
+  ],
+  "runtime_only_constraints": [
+    {
+      "id": "ROC-01",
+      "expression": "model.embedding.dim == manifest/model embedding output dimension",
+      "basis": "retrieval cross-key constraints",
+      "enforced_by": "runtime model manifest validation"
+    },
+    {
+      "id": "ROC-02",
+      "expression": "reference.readback.verify_host=false disables only host re-read; local archive hash check remains mandatory",
+      "basis": "retrieval cross-key constraints",
+      "enforced_by": "runtime reference readback path"
+    }
+  ],
+  "keys": [
+    {
+      "key": "access.lock.timeout_ms",
+      "group": "access",
+      "type": "integer",
+      "default": 5000,
+      "constraints": {
+        "min": 1,
+        "max": 600000
+      },
+      "contract_constraints": "1..600000",
+      "description": "最小接入写配置文件锁的有界等待",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "plugin-access",
+      "calibratable": true
+    },
+    {
+      "key": "chat.list.preview_items",
+      "group": "chat",
+      "type": "integer",
+      "default": 8,
+      "constraints": {
+        "min": 1,
+        "max": 50
+      },
+      "contract_constraints": "1..50",
+      "description": "对话中长清单默认展开条数；其余折叠为总数+按 id 钻取",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "plugin-access",
+      "calibratable": true
+    },
+    {
+      "key": "dedupe.body_similarity_merge_threshold",
+      "group": "dedupe",
+      "type": "number",
+      "default": 0.5,
+      "constraints": {
+        "min": 0,
+        "max": 1
+      },
+      "contract_constraints": "0 <= x <= 1",
+      "description": "same_title 候选中推荐动作取 merge（正文相似度 >= 阈值）还是 supersede 的阈值（仅建议）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "dedupe.cross_scene_hint",
+      "group": "dedupe",
+      "type": "boolean",
+      "default": false,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "是否把跨场景的同标题/近标题作为 near_title 提示候选（默认仅同场景；跨场景同标题不作为 same_title 三选一）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "dedupe.max_candidates",
+      "group": "dedupe",
+      "type": "integer",
+      "default": 5,
+      "constraints": {
+        "min": 1,
+        "max": 50
+      },
+      "contract_constraints": "1..50",
+      "description": "duplicate_candidates 单次返回候选上限",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "dedupe.similarity_threshold",
+      "group": "dedupe",
+      "type": "number",
+      "default": 0.92,
+      "constraints": {
+        "min": 0,
+        "max": 1
+      },
+      "contract_constraints": "0 <= x <= 1",
+      "description": "near_title 候选的最小归一化标题相似度（Levenshtein 比值）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "dedupe.title_normalize.case_fold_latin",
+      "group": "dedupe",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "标题归一化步骤⑤：是否将 ASCII A-Z 折叠为 a-z（不做 locale/繁简/词干化）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "dedupe.title_normalize.collapse_whitespace",
+      "group": "dedupe",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "标题归一化步骤③：是否折叠内部连续空白为单个空格",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "dedupe.title_normalize.nfkc",
+      "group": "dedupe",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "标题归一化步骤①：是否做 Unicode NFKC",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "dedupe.title_normalize.strip_trailing_punctuation",
+      "group": "dedupe",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "标题归一化步骤④：是否去掉末尾连续标点（固定标点集合）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "dedupe.title_normalize.trim",
+      "group": "dedupe",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "标题归一化步骤②：是否去首尾空白",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "edge.channel_cap.a",
+      "group": "edge",
+      "type": "number",
+      "default": 0.7,
+      "constraints": {
+        "exclusive_min": 0
+      },
+      "contract_constraints": "> 0",
+      "description": "A 通道（中置信 Agent 语义判断，须证据）单边上限",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "edge.channel_cap.p",
+      "group": "edge",
+      "type": "number",
+      "default": 0.3,
+      "constraints": {
+        "exclusive_min": 0,
+        "max": 0.3
+      },
+      "contract_constraints": "0 < x <= 0.3",
+      "description": "P 通道（低置信程序统计信号）单边上限，单点约束 <= 0.3",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "edge.channel_cap.u",
+      "group": "edge",
+      "type": "number",
+      "default": 1,
+      "constraints": {
+        "exclusive_min": 0
+      },
+      "contract_constraints": "> 0",
+      "description": "U 通道（高置信用户显式行为）单边上限",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "edge.channel_step.a",
+      "group": "edge",
+      "type": "number",
+      "default": 0.2,
+      "constraints": {
+        "exclusive_min": 0,
+        "lte_param": "edge.channel_cap.a"
+      },
+      "contract_constraints": "0 < x <= edge.channel_cap.a",
+      "description": "A 通道单次信号默认饱和步长",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "edge.channel_step.p",
+      "group": "edge",
+      "type": "number",
+      "default": 0.05,
+      "constraints": {
+        "exclusive_min": 0,
+        "lte_param": "edge.channel_cap.p"
+      },
+      "contract_constraints": "0 < x <= edge.channel_cap.p",
+      "description": "P 通道单次统计信号默认饱和步长",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "edge.channel_step.u",
+      "group": "edge",
+      "type": "number",
+      "default": 0.25,
+      "constraints": {
+        "exclusive_min": 0,
+        "lte_param": "edge.channel_cap.u"
+      },
+      "contract_constraints": "0 < x <= edge.channel_cap.u",
+      "description": "U 通道单次信号默认饱和步长",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "edge.create_link.enabled",
+      "group": "edge",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "节点创建时是否同步执行创建请求携带的 U/A/P 通道赋值（默认 true）；false 仅跳过创建瞬间同步赋值，后续反馈/统计路径仍生效；不是建边总开关",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "edge.edge_floor",
+      "group": "edge",
+      "type": "number",
+      "default": 0,
+      "constraints": {
+        "min": 0,
+        "max": 0.2
+      },
+      "contract_constraints": "0 <= x <= 0.2",
+      "description": "检索侧可选边分下限（V1 启用，默认 0=关闭）：>0 时仅过滤检索/联想候选中 w < 该值的相关边，不改变存储通道/边生命周期/快照",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "edge.existence_threshold",
+      "group": "edge",
+      "type": "number",
+      "default": 0.05,
+      "constraints": {
+        "min": 0,
+        "exclusive_max_param": "edge.w_cap"
+      },
+      "contract_constraints": "0 <= x < edge.w_cap",
+      "description": "无边判定阈值（V1 启用）：active 相关边存在当且仅当 w >= 阈值；w < 阈值视为无边，不参与检索/传播/注入候选；严格小于边界",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "edge.silent_zero_threshold",
+      "group": "edge",
+      "type": "number",
+      "default": 0.05,
+      "constraints": {
+        "min": 0,
+        "lte_param": "edge.w_cap"
+      },
+      "contract_constraints": "0 <= x <= edge.w_cap",
+      "description": "静默置零阈值（生命周期，v5.1.0+ 才启用）：弱化到 w <= 阈值时置 0 权但保留行；V1 仅登记键名/初值/归属，不读取、不执行静默置零/弱化",
+      "reloadable": "hot",
+      "status": "reserved_v2",
+      "v1_active": false,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "edge.snapshot.replay_tolerance",
+      "group": "edge",
+      "type": "number",
+      "default": 1e-09,
+      "constraints": {
+        "min": 0
+      },
+      "contract_constraints": ">= 0",
+      "description": "快照/重放通道与权重浮点比较绝对容差；diff=0 指 max_abs_diff <= tolerance 且精确字段相等",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "edge.structural.down_weight",
+      "group": "edge",
+      "type": "number",
+      "default": 0.3,
+      "constraints": {
+        "min": 0,
+        "max": 1
+      },
+      "contract_constraints": "0 <= x <= 1",
+      "description": "结构边向下方向扩散系数（同上）（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false,
+      "wired": false
+    },
+    {
+      "key": "edge.structural.up_weight",
+      "group": "edge",
+      "type": "number",
+      "default": 0.8,
+      "constraints": {
+        "min": 0,
+        "max": 1
+      },
+      "contract_constraints": "0 <= x <= 1",
+      "description": "结构边向上方向扩散系数（由 memory-storage 与 write-policy 共同登记；供检索/传播层消费，写入路径不使用；不用于结构向上排序，排序取两端相关边 w）（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false,
+      "wired": false
+    },
+    {
+      "key": "edge.w_cap",
+      "group": "edge",
+      "type": "number",
+      "default": 0.8,
+      "constraints": {
+        "exclusive_min": 0
+      },
+      "contract_constraints": "> 0",
+      "description": "相关边合成强度上限（读时合成公式）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "edge.w_cap_ratio",
+      "group": "edge",
+      "type": "number",
+      "default": 0.9,
+      "constraints": {
+        "exclusive_min": 0
+      },
+      "contract_constraints": "> 0",
+      "description": "相关边合成比例",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "engine.bind_host",
+      "group": "engine",
+      "type": "string",
+      "default": "127.0.0.1",
+      "constraints": {
+        "fixed": "127.0.0.1"
+      },
+      "contract_constraints": "fixed 127.0.0.1 (loopback only)",
+      "description": "固定回环；禁止非回环值",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "engine.cache_ttl_ms",
+      "group": "engine",
+      "type": "integer",
+      "default": 1000,
+      "constraints": {
+        "min": 0,
+        "max": 60000
+      },
+      "contract_constraints": "0..60000",
+      "description": "引擎连接信息/端口解析缓存有效期（毫秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "engine.connect_timeout_ms",
+      "group": "engine",
+      "type": "integer",
+      "default": 1000,
+      "constraints": {
+        "min": 1,
+        "max": 60000
+      },
+      "contract_constraints": "1..60000",
+      "description": "引擎连接建立超时（毫秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "engine.discovery_timeout_ms",
+      "group": "engine",
+      "type": "integer",
+      "default": 10000,
+      "constraints": {
+        "min": 1,
+        "max": 600000
+      },
+      "contract_constraints": "1..600000",
+      "description": "引擎端口发现/连接整体超时（毫秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "engine.heartbeat.failure_threshold",
+      "group": "engine",
+      "type": "integer",
+      "default": 3,
+      "constraints": {
+        "min": 1,
+        "max": 100
+      },
+      "contract_constraints": "1..100",
+      "description": "心跳连续失败阈值（达到后判定引擎失联）（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false,
+      "wired": false
+    },
+    {
+      "key": "engine.heartbeat.interval_ms",
+      "group": "engine",
+      "type": "integer",
+      "default": 5000,
+      "constraints": {
+        "min": 100,
+        "max": 60000
+      },
+      "contract_constraints": "100..60000",
+      "description": "引擎心跳探测间隔（毫秒）（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false,
+      "wired": false
+    },
+    {
+      "key": "engine.model.warmup_timeout_ms",
+      "group": "engine",
+      "type": "integer",
+      "default": 300000,
+      "constraints": {
+        "min": 1000,
+        "max": 86400000
+      },
+      "contract_constraints": "1000..86400000",
+      "description": "模型预热等待上限（毫秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "engine.port.end",
+      "group": "engine",
+      "type": "integer",
+      "default": 8790,
+      "constraints": {
+        "min": 1,
+        "max": 65535
+      },
+      "contract_constraints": "start..65535",
+      "description": "引擎候选端口范围上界（含）；须 >= engine.port.start（CKC-06）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "engine.port.start",
+      "group": "engine",
+      "type": "integer",
+      "default": 8765,
+      "constraints": {
+        "min": 1,
+        "max": 65535
+      },
+      "contract_constraints": "1..65535",
+      "description": "引擎候选端口范围下界（含）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "engine.reconnect.backoff_ms",
+      "group": "engine",
+      "type": "array<integer>",
+      "default": [
+        100,
+        300,
+        900
+      ],
+      "constraints": {
+        "items": {
+          "type": "integer",
+          "min": 0
+        }
+      },
+      "contract_constraints": "array<integer>=0",
+      "description": "重连退避序列（毫秒数组）（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false,
+      "wired": false
+    },
+    {
+      "key": "engine.reconnect.max_attempts",
+      "group": "engine",
+      "type": "integer",
+      "default": 3,
+      "constraints": {
+        "min": 1,
+        "max": 20
+      },
+      "contract_constraints": "1..20",
+      "description": "单次重连最大尝试次数（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false,
+      "wired": false
+    },
+    {
+      "key": "engine.request_timeout_ms",
+      "group": "engine",
+      "type": "integer",
+      "default": 15000,
+      "constraints": {
+        "min": 1,
+        "max": 600000
+      },
+      "contract_constraints": "1..600000",
+      "description": "内部 HTTP 请求超时（毫秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "engine.restart.backoff_ms",
+      "group": "engine",
+      "type": "array<integer>",
+      "default": [
+        0,
+        1000,
+        3000
+      ],
+      "constraints": {
+        "items": {
+          "type": "integer",
+          "min": 0
+        }
+      },
+      "contract_constraints": "array<integer>=0",
+      "description": "引擎重启退避序列（毫秒数组）（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false,
+      "wired": false
+    },
+    {
+      "key": "engine.restart.max_in_window",
+      "group": "engine",
+      "type": "integer",
+      "default": 3,
+      "constraints": {
+        "min": 1,
+        "max": 100
+      },
+      "contract_constraints": "1..100",
+      "description": "重启窗口内最大重启次数（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false,
+      "wired": false
+    },
+    {
+      "key": "engine.restart.window_seconds",
+      "group": "engine",
+      "type": "integer",
+      "default": 60,
+      "constraints": {
+        "min": 1,
+        "max": 3600
+      },
+      "contract_constraints": "1..3600",
+      "description": "重启次数统计窗口（秒）（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false,
+      "wired": false
+    },
+    {
+      "key": "engine.retry_interval_ms",
+      "group": "engine",
+      "type": "integer",
+      "default": 200,
+      "constraints": {
+        "min": 1,
+        "max": 60000
+      },
+      "contract_constraints": "1..60000",
+      "description": "端口发现/连接重试间隔（毫秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "engine.wake_timeout_ms",
+      "group": "engine",
+      "type": "integer",
+      "default": 30000,
+      "constraints": {
+        "min": 1,
+        "max": 3600000
+      },
+      "contract_constraints": "1..3600000",
+      "description": "唤醒等待引擎就绪超时（毫秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "feedback.exposure.max_ids",
+      "group": "feedback",
+      "type": "integer",
+      "default": 500,
+      "constraints": {
+        "min": 1,
+        "max": 10000
+      },
+      "contract_constraints": "1..10000",
+      "description": "曝光记录保留的节点 id 上限",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "feedback.exposure.window_seconds",
+      "group": "feedback",
+      "type": "integer",
+      "default": 86400,
+      "constraints": {
+        "min": 1,
+        "max": 2592000
+      },
+      "contract_constraints": "1..2592000",
+      "description": "曝光记录有效窗口（秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "feedback.idempotency_window_seconds",
+      "group": "feedback",
+      "type": "integer",
+      "default": 3600,
+      "constraints": {
+        "min": 1,
+        "max": 604800
+      },
+      "contract_constraints": "1..604800",
+      "description": "反馈幂等窗口（秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "feedback.max_ids_per_request",
+      "group": "feedback",
+      "type": "integer",
+      "default": 20,
+      "constraints": {
+        "min": 1,
+        "max": 200
+      },
+      "contract_constraints": "1..200",
+      "description": "单次反馈请求的节点 id 上限",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "feedback.rate_limit.max_requests",
+      "group": "feedback",
+      "type": "integer",
+      "default": 60,
+      "constraints": {
+        "min": 1,
+        "max": 100000
+      },
+      "contract_constraints": "1..100000",
+      "description": "反馈限速窗口内最大请求数",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "feedback.rate_limit.window_seconds",
+      "group": "feedback",
+      "type": "integer",
+      "default": 3600,
+      "constraints": {
+        "min": 1,
+        "max": 86400
+      },
+      "contract_constraints": "1..86400",
+      "description": "反馈限速窗口长度（秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "gate.fail_open.enabled",
+      "group": "gate",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "门禁自身故障时是否 fail-open（默认 true）；false 即 fail-closed 返回 E_GATE_UNAVAILABLE",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "gate.pre_write.exact_duplicate.level",
+      "group": "gate",
+      "type": "enum",
+      "default": "block",
+      "constraints": {
+        "enum": [
+          "block",
+          "warn",
+          "off"
+        ]
+      },
+      "contract_constraints": "block|warn|off",
+      "description": "pre_write.exact_duplicate 规则级别（PRD 默认 block）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "gate.pre_write.near_title.level",
+      "group": "gate",
+      "type": "enum",
+      "default": "warn",
+      "constraints": {
+        "enum": [
+          "block",
+          "warn",
+          "off"
+        ]
+      },
+      "contract_constraints": "block|warn|off",
+      "description": "pre_write.near_title 规则级别",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "gate.pre_write.same_title.level",
+      "group": "gate",
+      "type": "enum",
+      "default": "block",
+      "constraints": {
+        "enum": [
+          "block",
+          "warn",
+          "off"
+        ]
+      },
+      "contract_constraints": "block|warn|off",
+      "description": "pre_write.same_title 规则级别；block=未显式选择前拒绝写入，warn=允许并存写入但既有节点零改动且仍返回候选/三动作，off=不报该类别",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "gate.quality.body_equals_title.level",
+      "group": "gate",
+      "type": "enum",
+      "default": "warn",
+      "constraints": {
+        "enum": [
+          "block",
+          "warn",
+          "off"
+        ]
+      },
+      "contract_constraints": "block|warn|off",
+      "description": "quality.body_equals_title 规则级别",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "gate.quality.body_placeholder.level",
+      "group": "gate",
+      "type": "enum",
+      "default": "warn",
+      "constraints": {
+        "enum": [
+          "block",
+          "warn",
+          "off"
+        ]
+      },
+      "contract_constraints": "block|warn|off",
+      "description": "quality.body_placeholder 规则级别",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "gate.quality.body_too_short.level",
+      "group": "gate",
+      "type": "enum",
+      "default": "warn",
+      "constraints": {
+        "enum": [
+          "block",
+          "warn",
+          "off"
+        ]
+      },
+      "contract_constraints": "block|warn|off",
+      "description": "quality.body_too_short 规则级别",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "gate.write.granularity.level",
+      "group": "gate",
+      "type": "enum",
+      "default": "warn",
+      "constraints": {
+        "enum": [
+          "block",
+          "warn",
+          "off"
+        ]
+      },
+      "contract_constraints": "block|warn|off",
+      "description": "write.granularity 规则级别",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "gate.write.title_specific.level",
+      "group": "gate",
+      "type": "enum",
+      "default": "warn",
+      "constraints": {
+        "enum": [
+          "block",
+          "warn",
+          "off"
+        ]
+      },
+      "contract_constraints": "block|warn|off",
+      "description": "write.title_specific 规则级别；off 表示关闭该规则（不是第三档分级）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "inject.anchor_exclusion_enabled",
+      "group": "inject",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "锚点内容排除开关（默认 true=知识召回/注入知识池排除锚点内容）；关闭后锚点内容可进入召回，但锚点仍参与图传播与边演化、仍不参与标题查重；身份行与统计不受此开关控制",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "inject.dedupe.max_seen_ids",
+      "group": "inject",
+      "type": "integer",
+      "default": 500,
+      "constraints": {
+        "min": 1,
+        "max": 10000
+      },
+      "contract_constraints": "1..10000",
+      "description": "已注入/已钻取集合容量上限，超出按最近使用淘汰（LRU）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "inject.dedupe.window_scope",
+      "group": "inject",
+      "type": "enum",
+      "default": "session",
+      "constraints": {
+        "enum": [
+          "session",
+          "turns"
+        ]
+      },
+      "contract_constraints": "session|turns",
+      "description": "注入去重集合（已注入/已钻取）窗口口径；默认 session",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "inject.dedupe.window_turns",
+      "group": "inject",
+      "type": "integer",
+      "default": 20,
+      "constraints": {
+        "min": 1,
+        "max": 200
+      },
+      "contract_constraints": "1..200",
+      "description": "window_scope=turns 时保留已注入/已钻取记录的最近轮数",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "inject.max_titles",
+      "group": "inject",
+      "type": "integer",
+      "default": 20,
+      "constraints": {
+        "min": 1,
+        "max": 200
+      },
+      "contract_constraints": "1..200",
+      "description": "自动/循环注入唯一数量预算：返回标题条数上限 n（只按条数，不按字数/token 截断）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "inject.session_summary.enabled",
+      "group": "inject",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "visible_enabled=false 时是否输出会话结束的 1 行计数摘要（默认 true）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "inject.source_allow",
+      "group": "inject",
+      "type": "array<enum>",
+      "default": [
+        "user_direct",
+        "user_confirmed"
+      ],
+      "constraints": {
+        "min_items": 1,
+        "unique": true,
+        "items": {
+          "type": "enum",
+          "enum": [
+            "user_direct",
+            "user_confirmed",
+            "agent_inferred",
+            "external_import"
+          ]
+        }
+      },
+      "contract_constraints": "唯一元素，取值∈{user_direct,user_confirmed,agent_inferred,external_import}",
+      "description": "自动注入允许的来源类别集合（默认仅前两类用户直接告知/用户确认过）；未允许类别标注类别但不自动注入、不阻断主动查询",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "inject.visible_enabled",
+      "group": "inject",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "注入可见开关（默认开启可关闭）：false 时不输出记忆标题块与身份行，仅按 session_summary.enabled 输出 1 行会话结束计数摘要",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "mcp.tools.memory_feedback.enabled",
+      "group": "mcp",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "默认开启；false 时快照 conditional 求值为不在线",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "mcp.tools.unwired.enabled",
+      "group": "mcp",
+      "type": "boolean",
+      "default": false,
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "默认 false：未接线占位工具（22 个）不在 tools/list 暴露给模型；仅调试/兼容时设为 true 可重新发现（调用仍返回未接入）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.circuit.cooldown_ms",
+      "group": "model",
+      "type": "integer",
+      "default": 30000,
+      "constraints": {
+        "min": 100,
+        "max": 3600000
+      },
+      "contract_constraints": "100..3600000",
+      "description": "熔断冷却期；冷却后探测成功即恢复语义",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.circuit.failure_threshold",
+      "group": "model",
+      "type": "integer",
+      "default": 3,
+      "constraints": {
+        "min": 1,
+        "max": 20
+      },
+      "contract_constraints": "1..20",
+      "description": "推理/加载连续失败熔断阈值",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.connect_timeout_ms",
+      "group": "model",
+      "type": "integer",
+      "default": 10000,
+      "constraints": {
+        "min": 100,
+        "max": 600000
+      },
+      "contract_constraints": "100..600000",
+      "description": "模型下载连接超时",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.dim",
+      "group": "model",
+      "type": "integer",
+      "default": 1024,
+      "constraints": {
+        "min": 1,
+        "max": 8192
+      },
+      "contract_constraints": "1..8192",
+      "description": "向量维度；须与清单/模型输出一致",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.disk_reserve_bytes",
+      "group": "model",
+      "type": "integer",
+      "default": 268435456,
+      "constraints": {
+        "min": 0,
+        "max": 107374182400
+      },
+      "contract_constraints": "0..107374182400",
+      "description": "下载前磁盘可用空间预留预检阈值",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.manifest_file",
+      "group": "model",
+      "type": "string",
+      "default": "model_manifest.json",
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "模型清单文件名（外置配置提供相对定位，不写死绝对路径）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.max_retries",
+      "group": "model",
+      "type": "integer",
+      "default": 3,
+      "constraints": {
+        "min": 0,
+        "max": 10
+      },
+      "contract_constraints": "0..10",
+      "description": "每文件每源有界重试次数",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.model_id",
+      "group": "model",
+      "type": "string",
+      "default": "BAAI/bge-m3",
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "默认嵌入模型标识（模型逻辑标识，不是本机路径；版本/精度可配）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.precision",
+      "group": "model",
+      "type": "string",
+      "default": "fp32",
+      "constraints": {
+        "enum": [
+          "fp32",
+          "fp16",
+          "int8"
+        ]
+      },
+      "contract_constraints": "fp32|fp16|int8",
+      "description": "默认精度；改精度/维度需重建向量索引",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.probe_interval_ms",
+      "group": "model",
+      "type": "integer",
+      "default": 5000,
+      "constraints": {
+        "min": 100,
+        "max": 3600000
+      },
+      "contract_constraints": "100..3600000",
+      "description": "模型状态/恢复探测间隔",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.read_timeout_ms",
+      "group": "model",
+      "type": "integer",
+      "default": 60000,
+      "constraints": {
+        "min": 100,
+        "max": 3600000
+      },
+      "contract_constraints": "100..3600000",
+      "description": "模型下载读超时",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.resume_enabled",
+      "group": "model",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "断点续传开关",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.retry_backoff_base_ms",
+      "group": "model",
+      "type": "integer",
+      "default": 1000,
+      "constraints": {
+        "min": 10,
+        "max": 600000
+      },
+      "contract_constraints": "10..600000",
+      "description": "重试退避基数",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.retry_backoff_max_ms",
+      "group": "model",
+      "type": "integer",
+      "default": 30000,
+      "constraints": {
+        "min": 100,
+        "max": 3600000
+      },
+      "contract_constraints": "100..3600000",
+      "description": "重试退避上限；须 >= base",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.revision",
+      "group": "model",
+      "type": "string",
+      "default": "",
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "模型版本/修订；空=采用清单声明版本",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "model.embedding.sources",
+      "group": "model",
+      "type": "array<string>",
+      "default": [
+        "https://hf-mirror.com",
+        "https://modelscope.cn",
+        "https://huggingface.co"
+      ],
+      "constraints": {
+        "items": {
+          "type": "string",
+          "format": "https_uri"
+        }
+      },
+      "contract_constraints": "array<https_uri>",
+      "description": "有序模型源/镜像白名单（默认 hf-mirror → 魔搭 → huggingface，多源回退）；仅取清单内模型文件；源特定路径模板/分支由 model_manifest.json 的 source_url_templates/source_revisions 提供",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "node.body.max_chars",
+      "group": "node",
+      "type": "integer",
+      "default": 500,
+      "constraints": {
+        "min": 1
+      },
+      "contract_constraints": ">= 1",
+      "description": "节点正文硬上限（Unicode code point，默认 500）；超过拒绝并提示拆分，不静默截断",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "node.reference_text.max_chars",
+      "group": "node",
+      "type": "integer",
+      "default": 2000,
+      "constraints": {
+        "min": 1
+      },
+      "contract_constraints": ">= 1",
+      "description": "节点参考原文留档片段最大 Unicode code point 数（初值，可校准）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": true
+    },
+    {
+      "key": "node.scope.max_chars",
+      "group": "node",
+      "type": "integer",
+      "default": 64,
+      "constraints": {
+        "min": 1
+      },
+      "contract_constraints": ">= 1",
+      "description": "sidecar scope 最大字数",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "node.title.max_chars",
+      "group": "node",
+      "type": "integer",
+      "default": 32,
+      "constraints": {
+        "min": 1
+      },
+      "contract_constraints": ">= 1",
+      "description": "节点标题硬上限（Unicode code point，默认 32）；「≤16 字」为写作建议软限、不校验",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.default_retention",
+      "group": "note_taking",
+      "type": "enum",
+      "default": "long_term",
+      "constraints": {
+        "enum": [
+          "long_term",
+          "session"
+        ]
+      },
+      "contract_constraints": "long_term|session",
+      "description": "默认保留口径（默认 long_term；task_context 可默认 session）；v5.0.0 作为规则段指引渲染，不实施自动过期删除。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.enabled",
+      "group": "note_taking",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "主动记笔记规则段/主动写入开关（默认 true，非协议层硬阻断）：false 时不注入规则段、模型声明的主动写入返回 E_NOTE_TAKING_DISABLED；source=user_direct/user_confirmed 是模型声明字段，不是宿主认证，模型仍可声明 user_direct 绕过此开关（凭据拒绝与来源格式闸门仍在）。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.max_writes_per_session",
+      "group": "note_taking",
+      "type": "integer",
+      "default": 20,
+      "constraints": {
+        "min": 1,
+        "max": 500
+      },
+      "contract_constraints": "1..500",
+      "description": "每个会话最多成功主动写入条数（默认 20）；按可信 caller 的 session_id 计数；用户明示保存不计入、不受限（设计意图；source 为模型声明字段，非宿主认证）；引擎重启后内存计数清零。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.max_writes_per_turn",
+      "group": "note_taking",
+      "type": "integer",
+      "default": 3,
+      "constraints": {
+        "min": 1,
+        "max": 100
+      },
+      "contract_constraints": "1..100",
+      "description": "每个会话每轮最多成功主动写入条数（默认 3）；按可信 caller 的 session_id+turn_id 计数（无 turn_id 时按会话内未分轮桶计数）；用户明示保存不计入、不受限（设计意图；source 为模型声明字段，非宿主认证）。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.min_confidence",
+      "group": "note_taking",
+      "type": "number",
+      "default": 0.6,
+      "constraints": {
+        "min": 0,
+        "max": 1
+      },
+      "contract_constraints": "0 <= x <= 1",
+      "description": "主动记笔记最低置信度（默认 0.6）；渲染到规则段，并在主动写入提供 confidence 时由运行时按 proactivity 调整后的有效阈值校验。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.proactivity",
+      "group": "note_taking",
+      "type": "enum",
+      "default": "balanced",
+      "constraints": {
+        "enum": [
+          "low",
+          "balanced",
+          "high"
+        ]
+      },
+      "contract_constraints": "low|balanced|high",
+      "description": "主动记笔记主动程度：low 收紧触发与有效置信门槛（>=0.8），balanced 按 min_confidence，high 放宽触发与有效门槛（<=0.4）；同时改变动态规则文案。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.prompt_template_version",
+      "group": "note_taking",
+      "type": "string",
+      "default": "note-rules-v1",
+      "constraints": {},
+      "contract_constraints": "非空字符串",
+      "description": "主动记笔记规则模板版本标识（默认 note-rules-v1，与模板正文同步变更）；仅渲染到动态规则段的版本标记，极长值受 prompt.stable_core.max_chars 总上限约束（超限截断并告警）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.require_source",
+      "group": "note_taking",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "主动记笔记是否要求可解析来源/证据（默认 true）；true 时无来源不入库（用户明示保存仍按既有写入闸门，source 为模型声明字段、非宿主认证）；false 时仅对 agent 主动写入放宽来源必填，仍优先记录来源指针。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.rule_version",
+      "group": "note_taking",
+      "type": "integer",
+      "default": 1,
+      "constraints": {
+        "min": 1,
+        "max": 1000000
+      },
+      "contract_constraints": "1..1000000",
+      "description": "主动记笔记规则版本（整数，默认 1）：每次规则/默认值变更递增；通过 settings_* 修改其他 note_taking.* 参数时自动递增并写入覆盖文件；渲染进规则版本行。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.scope",
+      "group": "note_taking",
+      "type": "array<enum>",
+      "default": [
+        "preferences",
+        "rules",
+        "facts",
+        "decisions",
+        "pitfalls",
+        "task_context",
+        "feedback"
+      ],
+      "constraints": {
+        "min_items": 1,
+        "max_items": 7,
+        "unique": true,
+        "items": {
+          "type": "enum",
+          "enum": [
+            "preferences",
+            "rules",
+            "facts",
+            "decisions",
+            "pitfalls",
+            "task_context",
+            "feedback"
+          ]
+        }
+      },
+      "contract_constraints": "非空唯一子集 ∈ {preferences,rules,facts,decisions,pitfalls,task_context,feedback}",
+      "description": "允许主动记笔记的内容范围（默认全集）；渲染到规则段，并在主动写入提供 note_scope 时由运行时校验。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.sensitive_capture",
+      "group": "note_taking",
+      "type": "enum",
+      "default": "deny",
+      "constraints": {
+        "enum": [
+          "deny"
+        ]
+      },
+      "contract_constraints": "deny",
+      "description": "敏感内容捕获策略（默认且 V1 仅支持 deny）：对常见密码/令牌/私钥/密钥/凭据模式尽力检测并拒绝落库（非完整 DLP，不保证识别所有高敏信息）；不得通过改参数放宽为存储凭据。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "note_taking.trigger_mode",
+      "group": "note_taking",
+      "type": "enum",
+      "default": "implicit_and_explicit",
+      "constraints": {
+        "enum": [
+          "explicit_only",
+          "implicit_and_explicit"
+        ]
+      },
+      "contract_constraints": "explicit_only|implicit_and_explicit",
+      "description": "触发模式：implicit_and_explicit（默认）不等用户说「记住」也主动识别；explicit_only 仅用户明示要求/采纳时写入，主动写入被运行时门禁拒绝。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "paths.internal_token_file",
+      "group": "paths",
+      "type": "string",
+      "default": "{data_root}/internal_token",
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "首启生成随机内部 token；仅属主可读",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "paths.port_file",
+      "group": "paths",
+      "type": "string",
+      "default": "{data_root}/engine_port",
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "纯 ASCII 十进制端口数字，允许一个可选结尾换行",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "paths.selfcheck_file",
+      "group": "paths",
+      "type": "string",
+      "default": "{data_root}/connect/selfcheck.json",
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "连接自检结果 JSON 文件相对 data_root 的路径模板",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "prompt.feedback.retry_max",
+      "group": "prompt",
+      "type": "integer",
+      "default": 1,
+      "constraints": {
+        "min": 0,
+        "max": 3
+      },
+      "contract_constraints": "0..3",
+      "description": "memory_feedback 回写失败的最多重试次数；不阻塞主回答（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "plugin-access",
+      "calibratable": true,
+      "wired": false
+    },
+    {
+      "key": "prompt.stable_core.max_chars",
+      "group": "prompt",
+      "type": "integer",
+      "default": 1600,
+      "constraints": {
+        "min": 1,
+        "max": 20000
+      },
+      "contract_constraints": "1..20000",
+      "description": "稳定核心渲染文本的字符上限（含标题与段落，不含托管标记与版本行）；按 Unicode 码点，超限时在 Python 引擎与插件 JS 两侧一致截断并告警（默认 1600，当前默认渲染 1599）；hot：下一次 MCP initialize / 托管块刷新即生效",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "plugin-access",
+      "calibratable": true
+    },
+    {
+      "key": "reference.index.rebuild_batch_size",
+      "group": "reference",
+      "type": "integer",
+      "default": 64,
+      "constraints": {
+        "min": 1,
+        "max": 1000
+      },
+      "contract_constraints": "1..1000",
+      "description": "节点级参考原文索引条目重建/回填批大小",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "reference.readback.host_timeout_ms",
+      "group": "reference",
+      "type": "integer",
+      "default": 3000,
+      "constraints": {
+        "min": 50,
+        "max": 60000
+      },
+      "contract_constraints": "50..60000",
+      "description": "宿主原文回读超时",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "reference.readback.verify_host",
+      "group": "reference",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "回读默认同时经 HostOriginalReader 校验宿主明文；false 仅关闭宿主回读，本地归档哈希校验仍强制",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "reference.slice.max_chars",
+      "group": "reference",
+      "type": "integer",
+      "default": 2000,
+      "constraints": {
+        "min": 1,
+        "max": 2000
+      },
+      "contract_constraints": "1..2000",
+      "description": "原文命中片段切片/留档最大长度；须 <= node.reference_text.max_chars；与 memory-storage 2000 初值对齐，可据实测校准",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": true
+    },
+    {
+      "key": "reference.slice.prefer_natural_boundary",
+      "group": "reference",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "切片优先按消息/turn 自然边界，再按最大长度切",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "scene.cross_scene_weight_factor",
+      "group": "scene",
+      "type": "number",
+      "default": null,
+      "constraints": {
+        "exclusive_min": 0,
+        "max": 1
+      },
+      "contract_constraints": "0 < x <= 1",
+      "description": "跨场景命中略降权系数，仅对 scene_id 非空且不同于当前场景的节点生效；PRD 明文初值待参数表/开发实测标定，本契约不预设数值，运行期不得硬编码兜底",
+      "reloadable": "restart",
+      "status": "pending_calibration",
+      "v1_active": false,
+      "overridable": false,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "search.action.window_seconds",
+      "group": "search",
+      "type": "integer",
+      "default": 86400,
+      "constraints": {
+        "min": 60,
+        "max": 86400
+      },
+      "contract_constraints": "60..86400",
+      "description": "query_id 有效期/动作关联窗口；须 <= feedback.exposure.window_seconds",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "search.candidate.top_k",
+      "group": "search",
+      "type": "integer",
+      "default": 30,
+      "constraints": {
+        "min": 1,
+        "max": 500
+      },
+      "contract_constraints": "1..500",
+      "description": "每路召回进入融合的候选上限；须 >= search.result.top_k",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": true
+    },
+    {
+      "key": "search.feedback.counter_query_enabled",
+      "group": "search",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "待反馈计数查询接口开关",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "search.feedback.hint_max_pending",
+      "group": "search",
+      "type": "integer",
+      "default": 20,
+      "constraints": {
+        "min": 1,
+        "max": 100
+      },
+      "contract_constraints": "1..100",
+      "description": "单次提示携带的待反馈节点 id 最大条数；count 始终为完整 n",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "search.feedback.pending_window_seconds",
+      "group": "search",
+      "type": "integer",
+      "default": 86400,
+      "constraints": {
+        "min": 60,
+        "max": 86400
+      },
+      "contract_constraints": "60..86400",
+      "description": "待反馈记录统计窗口；须 <= feedback.exposure.window_seconds",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "search.fusion.keyword_weight",
+      "group": "search",
+      "type": "number",
+      "default": 0.5,
+      "constraints": {
+        "min": 0,
+        "max": 10
+      },
+      "contract_constraints": "0..10",
+      "description": "关键词路融合权重（初值，可实测校准）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": true
+    },
+    {
+      "key": "search.fusion.semantic_weight",
+      "group": "search",
+      "type": "number",
+      "default": 0.5,
+      "constraints": {
+        "min": 0,
+        "max": 10
+      },
+      "contract_constraints": "0..10",
+      "description": "语义路融合权重（初值，可实测校准）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": true
+    },
+    {
+      "key": "search.result.max_top_k",
+      "group": "search",
+      "type": "integer",
+      "default": 500,
+      "constraints": {
+        "min": 1,
+        "max": 10000
+      },
+      "contract_constraints": "1..10000",
+      "description": "显式 top_k 的可配置安全上限（参数化可调，默认 500；不预设业务硬上限，不把默认 30 暗降为 10；显式 top_k 超过该上限时明确返回 invalid_argument 而不是静默截断）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "search.result.top_k",
+      "group": "search",
+      "type": "integer",
+      "default": 30,
+      "constraints": {
+        "min": 1,
+        "max": 500
+      },
+      "contract_constraints": "1..500",
+      "description": "最终返回条数默认值（result top_k，默认 30，不是 10）；显式正整数 top_k 覆盖默认且不暗降（受 search.result.max_top_k 安全上限约束，超过明确报错）；默认只回标题/简短预览（简单档；正文≤search.snippet.head_chars+tail_chars 时预览即全文，不保证不下发全文；不默认强制下发完整正文）；须 <= search.result.max_top_k 与 search.candidate.top_k",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": true
+    },
+    {
+      "key": "search.semantic.backfill_batch_size",
+      "group": "search",
+      "type": "integer",
+      "default": 32,
+      "constraints": {
+        "min": 1,
+        "max": 512
+      },
+      "contract_constraints": "1..512",
+      "description": "模型就绪后待回填节点向量每批条数",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "search.semantic.embed_batch_size",
+      "group": "search",
+      "type": "integer",
+      "default": 16,
+      "constraints": {
+        "min": 1,
+        "max": 256
+      },
+      "contract_constraints": "1..256",
+      "description": "查询/文档嵌入批大小",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "search.semantic.enabled",
+      "group": "search",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "V1 语义路开关；false 为配置关闭（degraded=false），不是故障降级",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "search.semantic.min_similarity",
+      "group": "search",
+      "type": "number",
+      "default": 0.35,
+      "constraints": {
+        "min": 0,
+        "max": 1
+      },
+      "contract_constraints": "0..1",
+      "description": "语义余弦相似度阈值（初值，可用 bge-m3 实测校准）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": true
+    },
+    {
+      "key": "search.semantic.query_timeout_ms",
+      "group": "search",
+      "type": "integer",
+      "default": 2000,
+      "constraints": {
+        "min": 50,
+        "max": 60000
+      },
+      "contract_constraints": "50..60000",
+      "description": "语义推理超时；超时按 embedding_timeout 降级关键词",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": false
+    },
+    {
+      "key": "search.snippet.head_chars",
+      "group": "search",
+      "type": "integer",
+      "default": 80,
+      "constraints": {
+        "min": 1,
+        "max": 1000
+      },
+      "contract_constraints": "1..1000",
+      "description": "简单档主片段首 N 字（初值，可校准）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": true
+    },
+    {
+      "key": "search.snippet.tail_chars",
+      "group": "search",
+      "type": "integer",
+      "default": 80,
+      "constraints": {
+        "min": 1,
+        "max": 1000
+      },
+      "contract_constraints": "1..1000",
+      "description": "简单档主片段尾 N 字（初值，可校准）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "retrieval",
+      "calibratable": true
+    },
+    {
+      "key": "selfcheck.handshake",
+      "group": "selfcheck",
+      "type": "enum",
+      "default": "http_health",
+      "constraints": {
+        "enum": [
+          "http_health",
+          "mcp"
+        ]
+      },
+      "contract_constraints": "http_health|mcp",
+      "description": "自检握手方式：http_health 或 mcp",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "selfcheck.hard_fail",
+      "group": "selfcheck",
+      "type": "boolean",
+      "default": false,
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "自检失败是否作为硬失败（默认 false）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "selfcheck.probe_query",
+      "group": "selfcheck",
+      "type": "string",
+      "default": "knowu-selfcheck",
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "L3 只读探针使用的查询文本",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "selfcheck.probe_scene_id",
+      "group": "selfcheck",
+      "type": "string",
+      "default": "main",
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "L3 只读探针使用的场景 id",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "selfcheck.probe_top_k",
+      "group": "selfcheck",
+      "type": "integer",
+      "default": 1,
+      "constraints": {
+        "min": 1,
+        "max": 5
+      },
+      "contract_constraints": "1..5",
+      "description": "L3 只读探针使用的 top_k（1..5）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "selfcheck.rw_scene_id",
+      "group": "selfcheck",
+      "type": "string",
+      "default": "knowu-selfcheck",
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "最小接入自检专用读写场景；不得等于用户工作区绑定场景",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "plugin-access",
+      "calibratable": true
+    },
+    {
+      "key": "selfcheck.step_timeout_ms",
+      "group": "selfcheck",
+      "type": "integer",
+      "default": 5000,
+      "constraints": {
+        "min": 100,
+        "max": 600000
+      },
+      "contract_constraints": "100..600000",
+      "description": "自检各步骤超时（毫秒）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "runtime-interface",
+      "calibratable": false
+    },
+    {
+      "key": "storage.busy_timeout_ms",
+      "group": "storage",
+      "type": "integer",
+      "default": 5000,
+      "constraints": {
+        "min": 1
+      },
+      "contract_constraints": ">= 1",
+      "description": "SQLite busy_timeout（写等锁超时）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "storage.log.segment_max_bytes",
+      "group": "storage",
+      "type": "integer",
+      "default": 4194304,
+      "constraints": {
+        "min": 1024
+      },
+      "contract_constraints": ">= 1024",
+      "description": "store_log JSONL 分段最大字节数",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "storage.migration.batch_rows",
+      "group": "storage",
+      "type": "integer",
+      "default": 1000,
+      "constraints": {
+        "min": 1
+      },
+      "contract_constraints": ">= 1",
+      "description": "一次性迁移/核对分批行数（M3 迁移工具使用）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "storage.snapshot.rebuild_batch_events",
+      "group": "storage",
+      "type": "integer",
+      "default": 1000,
+      "constraints": {
+        "min": 1
+      },
+      "contract_constraints": ">= 1",
+      "description": "快照全量/增量重放的每批事件条数（处理粒度，不改变最终一致结果）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "storage.tx_batch_max",
+      "group": "storage",
+      "type": "integer",
+      "default": 500,
+      "constraints": {
+        "min": 1
+      },
+      "contract_constraints": ">= 1",
+      "description": "单个写事务批量条数上限",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "storage.wal_autocheckpoint_pages",
+      "group": "storage",
+      "type": "integer",
+      "default": 1000,
+      "constraints": {
+        "min": 0
+      },
+      "contract_constraints": ">= 0",
+      "description": "SQLite WAL autocheckpoint 页数（0=关闭自动 checkpoint）",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "storage.write_queue_max",
+      "group": "storage",
+      "type": "integer",
+      "default": 1024,
+      "constraints": {
+        "min": 1
+      },
+      "contract_constraints": ">= 1",
+      "description": "单库写队列最大等待条目数；满返回 E_WRITE_QUEUE_FULL",
+      "reloadable": "restart",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "memory-storage",
+      "calibratable": false
+    },
+    {
+      "key": "update.keep_previous_body",
+      "group": "write",
+      "type": "boolean",
+      "default": false,
+      "constraints": {},
+      "contract_constraints": "",
+      "description": "update_memory 原地修订时是否把被替换的旧正文写入只追加审计日志（store_log，仅审计可读、不进入节点表/检索/注入）；默认 false=旧正文不保留（只记 before/after sha256 与 revision）；开启不改变零删除底线。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "write.granularity.max_units",
+      "group": "write",
+      "type": "integer",
+      "default": 1,
+      "constraints": {
+        "min": 1,
+        "max": 10
+      },
+      "contract_constraints": "1..10",
+      "description": "允许的独立语句单元最大个数；超过触发 write.granularity 拆分提示（默认 warn）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "write.granularity.min_unit_chars",
+      "group": "write",
+      "type": "integer",
+      "default": 4,
+      "constraints": {
+        "min": 1,
+        "max": 100
+      },
+      "contract_constraints": "1..100",
+      "description": "切分后计入单元数的最小长度（Unicode code point），过短的碎片不计入",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "write.granularity.sentence_delimiters",
+      "group": "write",
+      "type": "array<string>",
+      "default": [
+        "。",
+        "！",
+        "？",
+        "!",
+        "?",
+        ";",
+        "；",
+        "\n"
+      ],
+      "constraints": {
+        "min_items": 1,
+        "items": {
+          "type": "string",
+          "non_empty": true
+        }
+      },
+      "contract_constraints": "非空字符串数组（元素非空）",
+      "description": "颗粒度判定的语句分隔符集合",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "write.low_quality.min_body_chars",
+      "group": "write",
+      "type": "integer",
+      "default": 4,
+      "constraints": {
+        "min": 1,
+        "max": 100
+      },
+      "contract_constraints": "1..100",
+      "description": "非空正文的最小长度（Unicode code point）；低于触发 quality.body_too_short（默认 warn）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "write.low_quality.placeholder_bodies",
+      "group": "write",
+      "type": "array<string>",
+      "default": [
+        "待补充",
+        "待定",
+        "TODO",
+        "TBD",
+        "..."
+      ],
+      "constraints": {
+        "min_items": 1,
+        "items": {
+          "type": "string",
+          "non_empty": true
+        }
+      },
+      "contract_constraints": "非空字符串数组（元素非空）",
+      "description": "占位正文词表；归一化后相等触发 quality.body_placeholder（默认 warn）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "write.title.generic_titles",
+      "group": "write",
+      "type": "array<string>",
+      "default": [
+        "笔记",
+        "记录",
+        "备忘",
+        "其他",
+        "杂项",
+        "待补充",
+        "总结"
+      ],
+      "constraints": {
+        "min_items": 1,
+        "unique": true,
+        "items": {
+          "type": "string",
+          "non_empty": true
+        }
+      },
+      "contract_constraints": "非空字符串数组（元素去重）",
+      "description": "标题空泛词表；归一化后命中的标题触发 write.title_specific（默认 warn）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    },
+    {
+      "key": "write.title.min_chars",
+      "group": "write",
+      "type": "integer",
+      "default": 2,
+      "constraints": {
+        "min": 1,
+        "max": 64,
+        "lte_param": "node.title.max_chars"
+      },
+      "contract_constraints": "1..64 且 <= node.title.max_chars",
+      "description": "标题最小 Unicode code point 数；短于该值触发 write.title_specific（默认 warn）",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "write-policy",
+      "calibratable": false
+    }
+  ]
+}

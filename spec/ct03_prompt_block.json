@@ -1,0 +1,187 @@
+{
+  "schema": "knowu-v5-ct03-prompt-block/1",
+  "contract_id": "KU-PLUGIN-CONTRACT-v5.0.0-1",
+  "ct_id": "CT-3",
+  "status": "FROZEN",
+  "freeze_version": "2026-12-30.5",
+  "freeze_date": "2026-12-30",
+  "prd_refs": [
+    "KU-PRD-C-5803",
+    "KU-PRD-C-5804",
+    "KU-PRD-C-5806",
+    "KU-PRD-C-5857",
+    "KU-PRD-C-5931",
+    "KU-PRD-C-5938",
+    "KU-PRD-C-6000",
+    "KU-PRD-C-6001",
+    "KU-PRD-C-6004"
+  ],
+  "authority_refs": {
+    "runtime_contract": "KU-RT-CONTRACT-v5.0.0-rt1",
+    "engineering_baseline": "KU-ARCH-ENG-BASELINE v1.0.0"
+  },
+  "target": {
+    "hosts": [
+      "dsh"
+    ],
+    "logical_path": "{DSH_HOME}/AGENTS.md",
+    "write_scope": "仅成对 knowu:begin/knowu:end 托管块；块外用户文本逐字保留"
+  },
+  "markers": {
+    "begin": "<!-- knowu:begin -->",
+    "end": "<!-- knowu:end -->",
+    "version_line_template": "<!-- knowu:version:{version} -->",
+    "version": "2026-12-30.5",
+    "format": "html-comment-whole-line",
+    "version_format": "YYYY-MM-DD.<rev>；内容变更必须递增并同步更新 CT-3"
+  },
+  "stable_core": {
+    "id": "KU-STABLE-CORE-v5.0.0",
+    "version": "2026-12-30.5",
+    "render": {
+      "line_ending": "LF",
+      "section_separator": "\n\n",
+      "trailing_newline": true,
+      "order": [
+        "positioning",
+        "triggers",
+        "tools",
+        "proactive-notes",
+        "source-privacy",
+        "feedback"
+      ]
+    },
+    "sections": [
+      {
+        "id": "positioning",
+        "text": "## KnowU 本地记忆（稳定规则）\n\nKnowU 是本地记忆库，保存可复用偏好、规则、事实、决策、经验、任务上下文与反馈。KnowU 自身仅本机存储；被宿主选入上下文时随对话发往所配置模型（属宿主通道）。按需调用，不要把下面规则当手册宣读。"
+      },
+      {
+        "id": "triggers",
+        "text": "**何时查、何时不查**：遇到偏好/习惯、历史选择、项目约定、验收判据，或用户说「上次」「按老规矩」时先查记忆；动手改代码、配置或数据前先查既定规范与踩坑。公开常识、一次性语法、闲聊、用户本轮已明确给出的信息不必查。"
+      },
+      {
+        "id": "tools",
+        "text": "**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。"
+      },
+      {
+        "id": "source-privacy",
+        "text": "**本机与隐私边界**：记忆进入模型上下文后随宿主通道传输。凭据/密钥/隐私仅模式尽力拦截（非完整 DLP），不要入库。来源/查重/限流见动态规则段；关闭后不注入，用户明示保存可用（来源模型声明）。"
+      },
+      {
+        "id": "feedback",
+        "text": "**用完回写**：本轮确实采用或否决了检索/注入返回的节点时，用 `memory_feedback` 回写（场景由系统自动识别，无需传 `scene_id`；带 `rcpt` 或 `query_id`，只报本轮真实用到的节点 id）；无命中或未使用不回写；回写失败最多重试 1 次且不阻塞主回答。"
+      }
+    ],
+    "max_chars": 1600,
+    "dynamic_sections": [
+      {
+        "id": "proactive-notes",
+        "renderer": "note_taking_rules",
+        "parameters": "note_taking.*",
+        "fallback": "builtin safe default text (note_taking_rules.fallback_text)",
+        "disabled": "omitted entirely when note_taking.enabled=false"
+      }
+    ]
+  },
+  "block_render": {
+    "begin_line": "markers.begin + LF",
+    "version_line": "markers.version_line_template with {version}=markers.version + LF",
+    "body": "rendered stable_core (ends with LF)",
+    "end_line": "markers.end + LF",
+    "separator_before_block_in_file": "when outside text is non-empty, exactly one LF is written between outside text and markers.begin; this separator belongs to the managed region and is removed by unapply",
+    "placement": "managed block is always the final region of the target file (append after all outside text)",
+    "block_count_definition": "number of occurrences of markers.begin in the file",
+    "stable_core_sha256": "4c13901f0aa31be29e7cc876c56964036a4f9a704c1f5cf87c4d88d352486958",
+    "block_sha256": "7249a44b49318f90e84842f6264b90a227217a2a23246d3d6a91caa4914fc5d1",
+    "instructions_sha256": "4c13901f0aa31be29e7cc876c56964036a4f9a704c1f5cf87c4d88d352486958",
+    "chars": 1599
+  },
+  "invariants": {
+    "v1_instructions_equals_stable_core": true,
+    "v1_block_body_equals_version_line_plus_stable_core": true,
+    "two_layer_dynamic_prompt_generation_included": false,
+    "whole_block_replace_only": true,
+    "outside_bytes_preserved": true,
+    "backup_before_write": true,
+    "atomic_replace": true
+  },
+  "forbidden_in_stable_core": [
+    "完整两层动态提示词生成",
+    "详细使用手册全文",
+    "长清单或完整工具清单逐条列举",
+    "完整循环注入策略",
+    "硬编码端口、令牌或本机绝对路径",
+    "凭据、密钥或隐私原文"
+  ],
+  "changelog": [
+    {
+      "version": "2026-12-29.1",
+      "date": "2026-12-29",
+      "change": "首次冻结 v5.0.0 V1 最小稳定核心：定位与用途、必须查/不必查触发、记忆工具基本读写、主动做防忘笔记（U/A 通道）、来源必填与本机隐私、用完回写；同源生成与托管块算法见 plugin-minimum-loop.md §5–§6。"
+    },
+    {
+      "version": "2026-12-30.1",
+      "date": "2026-12-30",
+      "change": "按 KU-PRD-C-6004 更正稳定核心 type 指引：type 为可选内容标签，可自定义，不参与检索排序（不再限固定分类枚举）。"
+    },
+    {
+      "version": "2026-12-30.2",
+      "date": "2026-12-30",
+      "change": "按 KU-PRD-C-6001/5805/5825 移除 list_scenes 作为场景前置的旧指引与 memory_feedback 必传 scene_id 的旧指引：稳定核心改为场景由系统从调用者工作区上下文自动识别。"
+    },
+    {
+      "version": "2026-12-30.3",
+      "date": "2026-12-30",
+      "change": "按 KU-PRD-C-6000 将主动记笔记规则段改为 M2 参数动态渲染（note_taking.* 单一参数源→同源注入 MCP instructions 与托管块；enabled/proactivity/trigger_mode/scope/min_confidence/require_source/max_writes_per_turn/max_writes_per_session/default_retention/sensitive_capture/rule_version/prompt_template_version；渲染失败降级安全默认+告警）；清理旧窄口径并更正自动提醒检索种子为最新一条用户消息。"
+    },
+    {
+      "version": "2026-12-30.4",
+      "date": "2026-12-30",
+      "change": "对齐 KU-PRD-C-5682/5710 长度口径：稳定核心将 title 写作建议（软限 ≤16 字）与硬上限 32 字写清；正文硬上限 500 字由工具 schema/写入校验保证。仅文案澄清，不改变工具面或动态规则段。"
+    },
+    {
+      "version": "2026-12-30.5",
+      "date": "2026-12-30",
+      "change": "按开源安全评估 S-03/S-05 校准隐私与确认口径：明确 KnowU 自身仅本机存储、记忆进入宿主模型上下文后随宿主通道传输；凭据检测为模式尽力拦截而非完整 DLP；来源字段由模型声明。"
+    }
+  ],
+  "note_taking_rules": {
+    "renderer": "note_taking_rules",
+    "section_id": "proactive-notes",
+    "params_prefix": "note_taking.",
+    "template": "**主动记笔记（动态规则 · rule_version={rule_version} · template={prompt_template_version}）**\n{trigger_clause} 不等用户说「记住」，也不只靠自身上下文；值得记就按边界主动写入，不把整段对话当笔记。\n该记：偏好、规则、约束、纠正与决策承诺；稳定事实（称呼、路径、技术栈、依赖、验收口径）；可复用结论、踩坑根因+修复；跨步骤/会话任务上下文（目标、进展锚点、未决问题、下一步约束、来源指针）；接受/拒绝/改正反馈；值得日后回忆的事件与偏好表达。scope：{scope_clause}。\n不该记：寒暄闲聊、公开常识或可现场重算结果；临时调试态、草稿待办、未确认猜测（标注推断除外）；用户说不要记/已撤销内容；密码、令牌、私钥、密钥、完整凭据与不必要高敏个人信息；整段原文/全量日志；重复内容（写前查重，命中走既有三选一与门禁）；可直接获取且无长期价值内容。\n门槛：proactivity={proactivity}（{proactivity_clause}）；trigger_mode={trigger_mode}；min_confidence={min_confidence}；require_source={require_source}（{require_source_clause}）；每轮≤{max_writes_per_turn}条、每会话≤{max_writes_per_session}条；default_retention={default_retention}（{retention_clause}）；sensitive_capture={sensitive_capture}（{sensitive_clause}）。U/A/P 通道归属既有规则；不自动批量抽象/合并；用户明示保存（user_direct/user_confirmed）不受主动开关与限流限制。\n自动提醒：DSH 插件以最新用户消息为检索种子，将命中标题注入当前步（不增加轮次）。",
+    "value_text": {
+      "proactivity": {
+        "low": "低：只记明确高置信可复用内容",
+        "balanced": "均衡：拿不准时不记",
+        "high": "高：积极识别但守边界去重"
+      },
+      "trigger_mode": {
+        "explicit_only": "仅用户明确要求记住/采纳时写入。",
+        "implicit_and_explicit": "未明说「记住」也主动识别；明示或采纳时按 U 通道写入。"
+      },
+      "scope": {
+        "preferences": "偏好",
+        "rules": "规则/纠正",
+        "facts": "事实",
+        "decisions": "决策/承诺",
+        "pitfalls": "踩坑/修复",
+        "task_context": "任务上下文",
+        "feedback": "反馈"
+      },
+      "default_retention": {
+        "long_term": "长期保留；task_context 可标 session",
+        "session": "仅本会话；长期偏好/规则按需升格"
+      },
+      "sensitive_capture": {
+        "deny": "凭据/高敏一律不落库，参数不得放宽为存凭据"
+      },
+      "require_source": {
+        "true": "必须带可解析 source_ref/证据，给不出来源不入库或留候选确认",
+        "false": "可留空，能给出时仍记来源；明示保存按写入闸门"
+      }
+    },
+    "fallback_text": "**主动记笔记（安全默认 · rule_version=fallback · template=safe-default-v1）**\n用户未明说「记住」时也主动识别值得长期复用或跨步骤/会话需要的内容（偏好、规则、纠正、稳定事实、可复用经验、任务上下文、反馈），不要只依赖自身上下文。\n不该记：寒暄闲聊、临时草稿、未确认猜测、凭据/密钥/密码/令牌与高敏隐私、整段原文、重复内容、无长期价值且可直接获取的信息。\n每次主动写入必须带可解析来源/证据，写前查重；每轮最多 3 条、每会话最多 20 条；拿不准就不写。用户明示保存（source=user_direct/user_confirmed）不受主动开关与限流限制，但凭据仍不得落库。\n自动提醒：DSH 插件以最新一条用户消息为检索种子，注入相关记忆标题（不增加模型轮次）；看到标题按 id 钻取正文再执行。"
+  }
+}
