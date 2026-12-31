@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "title": {
+    "en": "dsh-KnowU",
+    "zh": "KnowU"
+  },
+  "plugins": [
+    {
+      "name": "dsh-knowu",
+      "title": {
+        "en": "dsh-KnowU",
+        "zh": "KnowU"
+      },
+      "description": {
+        "en": "Local-first memory engine and DSH plugin for personal knowledge.",
+        "zh": "本地优先的个人记忆引擎与 DSH 插件。"
+      },
+      "author": "sc-Mars",
+      "homepage": "https://github.com/sc-Mars/dsh-KnowU",
+      "repository": {
+        "url": "https://github.com/sc-Mars/dsh-KnowU"
+      },
+      "metadata": {
+        "keywords": [
+          "dsh",
+          "dsh-plugin",
+          "memory"
+        ]
+      },
+      "versions": [
+        {
+          "version": "5.0.0",
+          "publishTimestamp": 1798690086,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/sc-Mars/dsh-KnowU",
+            "commit": "a7da5587286d9daee92591fea2503242267ccf97"
+          },
+          "engines": {
+            "dsh": "^0.4.0-rc.1"
+          }
+        }
+      ]
+    }
+  ]
+}
