@@ -148,7 +148,10 @@ test("stopEngine timeout keeps runtime record/port, reports timeout, and a later
     const retried = await stopEngine({ paths, timeoutMs: 200, killTimeoutMs: 4000 });
     assert.equal(retried.ok, true, JSON.stringify(retried));
     assert.equal(retried.status, "stopped_forced");
-    assert.ok(await waitFor(() => child.exitCode !== null, 3000));
+    // POSIX: a child terminated by SIGTERM reports signalCode with exitCode
+    // staying null (Windows emulates the kill through TerminateProcess).
+    assert.ok(await waitFor(() => child.exitCode !== null || child.signalCode !== null, 3000));
+    if (process.platform !== "win32") assert.equal(child.signalCode, "SIGTERM");
     assert.equal(fs.existsSync(recordPath), false);
     assert.equal(fs.existsSync(paths.portFile), false);
     const after = await engineStatus({ paths });
