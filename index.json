@@ -29,6 +29,18 @@
       },
       "versions": [
         {
+          "version": "5.0.1",
+          "publishTimestamp": 1798697579,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/sc-Mars/dsh-KnowU",
+            "commit": "f1f1b905fc69af9685b47ba478c3ed06a0cbd6b9"
+          },
+          "engines": {
+            "dsh": "^0.4.0-rc.1"
+          }
+        },
+        {
           "version": "5.0.0",
           "publishTimestamp": 1798690086,
           "source": {
