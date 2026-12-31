@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import threading
 from enum import Enum
@@ -23,12 +24,6 @@ class HttpProtocolLimits(Enum):
     """Transport framing limits (protocol constants, not tunable business parameters)."""
 
     MAX_BODY_BYTES = 1048576
-
-
-class _SocketBinding(Enum):
-    """Socket bind flags (enum value; never a runtime policy switch)."""
-
-    ALLOW_REUSE_ADDRESS = False
 
 
 _MAX_BODY_BYTES = HttpProtocolLimits.MAX_BODY_BYTES.value
@@ -139,7 +134,11 @@ def _server_class_for(host: str) -> type[ThreadingHTTPServer]:
 
     class _LoopbackHttpServer(ThreadingHTTPServer):
         address_family = family
-        allow_reuse_address = _SocketBinding.ALLOW_REUSE_ADDRESS.value
+        # POSIX: allow rebinding over TIME_WAIT sockets (standard HTTPServer
+        # behavior; an active listener on the port still wins the bind). On
+        # Windows SO_REUSEADDR also permits sharing a port with a live listener,
+        # so keep it disabled there.
+        allow_reuse_address = os.name != "nt"
         daemon_threads = True
 
         def __init__(

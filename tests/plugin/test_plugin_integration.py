@@ -429,6 +429,9 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
             self.addCleanup(shutil.rmtree, workspace_path, True)
             created = facade.ensure_scene(str(workspace_path))
             scene = created["scene_id"]
+            # ``workspace_path`` is the normalized scene key (case-folded); the
+            # plugin receives the host's real workspace path, which on a
+            # case-sensitive filesystem keeps its original case.
             workspace = created["workspace_path"]
 
             def save(title, body, kind="user", evidence=None, duplicate_decision=None):
@@ -500,7 +503,7 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
                     "portFile": str(self.data_root / "engine_port"),
                     "tokenFile": str(self.data_root / "internal_token"),
                     "session": "dsh-python-inj",
-                    "workspace": workspace,
+                    "workspace": str(workspace_path).replace("\\", "/"),
                     "tmp": str(temp).replace("\\", "/"),
                 },
             )

@@ -318,14 +318,16 @@ class ModelManagerTimeoutTests(unittest.TestCase):
                 state_dir=root / "state",
             )
             runtime = BlockingRuntime()
-            manager = ModelManager(settings, runtime=runtime, warmup_timeout_ms=80)
+            # Leave enough room for the worker thread to reach the blocked
+            # runtime call before the warmup timeout fires on a slow CI runner.
+            manager = ModelManager(settings, runtime=runtime, warmup_timeout_ms=2000)
             events = []
             manager.add_status_listener(
                 lambda status: events.append((status.state, status.warmup, status.reason_code))
             )
             future = manager.ensure_ready_async()
-            self.assertTrue(runtime.started.wait(timeout=3))
-            result = future.result(timeout=3)
+            self.assertTrue(runtime.started.wait(timeout=5))
+            result = future.result(timeout=10)
             self.assertEqual(result.state, "failed")
             self.assertEqual(result.warmup, "failed")
             self.assertEqual(result.reason_code, "warmup_timeout")
@@ -371,10 +373,10 @@ class ModelManagerTimeoutTests(unittest.TestCase):
                 state_dir=root / "state",
             )
             runtime = BlockingProbeRuntime()
-            manager = ModelManager(settings, runtime=runtime, warmup_timeout_ms=80)
+            manager = ModelManager(settings, runtime=runtime, warmup_timeout_ms=2000)
             future = manager.ensure_ready_async()
-            self.assertTrue(runtime.probe_started.wait(timeout=3))
-            result = future.result(timeout=3)
+            self.assertTrue(runtime.probe_started.wait(timeout=5))
+            result = future.result(timeout=10)
             self.assertEqual(result.state, "failed")
             self.assertEqual(result.reason_code, "warmup_timeout")
             self.assertFalse(result.model_ready)

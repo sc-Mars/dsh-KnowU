@@ -447,10 +447,19 @@ function processAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return error?.code === "EPERM";
   }
+  // A child that exited but has not been reaped by its parent stays visible to
+  // kill(pid, 0) as a zombie on Linux. It is no longer running, and treating it
+  // as alive makes a successful graceful stop report engine_stop_timeout.
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const closeParen = stat.lastIndexOf(")");
+    const state = closeParen >= 0 ? stat[closeParen + 2] : "";
+    if (state === "Z" || state === "X") return false;
+  } catch { /* /proc is Linux-only; fall back to the signal probe */ }
+  return true;
 }
 
 function sameProcessHealth(payload, record) {

@@ -38,7 +38,11 @@ if (!ct3.note_taking_rules || typeof ct3.note_taking_rules.template !== "string"
 
 // ---------------------------------------------------------------- M2 parameter defaults
 const registryPath = path.join(root, "m2_memory_policy", "parameters", "registry.json");
-const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
+const registryBytes = fs.readFileSync(registryPath);
+// Hash the LF-normalized text so the generated hash is identical on Windows
+// (core.autocrlf=true checks out CRLF) and on Linux/macOS checkouts (LF).
+const registryText = registryBytes.toString("utf8").replace(/\r\n/g, "\n");
+const registry = JSON.parse(registryText);
 const specByKey = new Map(registry.keys.map((spec) => [spec.key, spec]));
 const JS_KEYS = [
   "paths.port_file",
@@ -284,7 +288,7 @@ try {
 const parametersModule = [
   "// AUTO-GENERATED from m2_memory_policy/parameters/registry.json — DO NOT EDIT.",
   "// Regenerate with: node scripts/generate_plugin_generated.mjs",
-  `export const PARAMETER_REGISTRY_SHA256 = ${JSON.stringify(sha256(fs.readFileSync(registryPath)))};`,
+  `export const PARAMETER_REGISTRY_SHA256 = ${JSON.stringify(sha256(registryText))};`,
   `export const PARAMETER_DEFAULTS = Object.freeze(${JSON.stringify(defaults, null, 2)});`,
   `export const PARAMETER_SPECS = Object.freeze(${JSON.stringify(specs, null, 2)});`,
   "",
@@ -299,7 +303,9 @@ const outputs = [
 if (check) {
   let stale = false;
   for (const [file, content] of outputs) {
-    const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    // Compare with LF-normalized text so a Windows checkout (CRLF) does not
+    // report a fresh generated module as stale.
+    const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n") : "";
     if (current !== content) {
       stale = true;
       console.error(`stale: ${path.relative(root, file)}`);
