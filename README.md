@@ -19,7 +19,7 @@ KnowU 的 v5 版本：面向 DeepSeek Harness（DSH）的**本地优先长期记
 | 磁盘 | 首次运行约需 1.35GB 运行时（归档约 258MiB / 270MB + 解压约 906MB + 256MiB 预留）与约 2.3GB 模型，建议预留约 3.5GB 以上空闲 |
 | 网络 | 首次安装/启动需要联网下载便携运行时与嵌入模型；之后仅按需访问白名单源 |
 
-> **v5.0.0 发布状态**：本仓库已包含 v5.0.0 源码与插件索引；**npm 包尚未发布，GitHub Release 资产与 ModelScope 运行时归档尚未上传**，真实公网安装与干净机首次启动尚未验证（未预置运行时的机器在首次启动时无法完成运行时下载）。完成上述发布后公网安装与首次启动才完整可用；当前验证请用下方「本地 / 开发安装」。
+> **v5.0.0 发布状态**：`dsh-knowu@5.0.0` 已发布到 npm（latest）；GitHub Release v5.0.0 已上线（含运行时 zip 等资产）。ModelScope 运行时数据集（`sc-Mars/knowu-runtime`）尚未上传，runtime manifest 主源待就绪，当前首次运行时会回退 GitHub Release 保底源。真实公网安装与干净机首次启动尚未验证。
 
 ## 安装
 
@@ -41,7 +41,7 @@ github:sc-Mars/dsh-KnowU
 ```
 
 - 仓库根目录即插件本身，**不要**追加 `#path:` 子目录写法；
-- 插件尚未发布到 npm；npm 发布后才可直接填包名 `dsh-knowu`（当前请使用上面的仓库地址）。
+- npm 包 `dsh-knowu@5.0.0`（latest）已发布，可直接填包名 `dsh-knowu`；也可使用上面的仓库地址。
 
 ### 方式三：通过自定义插件索引发现
 
@@ -114,12 +114,12 @@ Agent 应执行：
    `*.modelscope.cn`、`*.modelscope.ai`），请求统一带 `User-Agent: dsh-knowu/5.0.0`；
 4. 模型不随插件包或运行时归档分发，只下载清单内文件，逐文件校验大小与 SHA-256。
 
-> **验证状态**：默认三源、CDN 重定向与 ModelScope 直链的真实外网下载尚未实测（待实际公开发布并完成公网/干净机首启验证后更新）；目前只完成本地回环下载管线与各源文件元数据（size/sha256）核验。
+> **验证状态**：默认三源、CDN 重定向与 ModelScope 直链的真实外网下载尚未实测（待完成真实公网下载验证后更新）；目前只完成本地回环下载管线与各源文件元数据（size/sha256）核验。
 
 磁盘预检：运行时下载前要求可用空间 ≥ 归档大小 + 解压后文件总大小（约 906MB）+ 256MiB 预留（合计约 1.35GB）；
 加上模型约 2.3GB，建议整体预留约 3.5GB 以上空闲。插件包本身（含 JS 插件与 Python 引擎源码）约 2MB 量级。
 
-> **验证状态**：公开分发（ModelScope 主源 + GitHub 保底）与真实外网的首次运行时下载尚未实测（待运行时归档实际公开发布并完成公网/干净机首启验证后更新）；
+> **验证状态**：公开分发（ModelScope 主源 + GitHub 保底）与真实外网的首次运行时下载尚未实测（待完成真实公网/干净机首次运行时下载验证后更新）；
 > 当前已完成本地回环下载 → 校验 → 解压 → 引擎导入冒烟与清单一致性验证。
 
 **默认落位**：
@@ -286,4 +286,4 @@ python -m scripts.generate_parameter_reference  # registry.json -> docs/referenc
 
 [AGPL-3.0-only](LICENSE)（KnowU 自有 JS 插件与随插件包分发的 Python 引擎源码均为 AGPL-3.0-only）。第三方组件与随运行时归档分发的第三方软件许可见 [NOTICE](NOTICE)、
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 `licenses/`；完整机器可读第三方清单随 Release 资产分发
-（当前发布前仍需确认 bge-m3 许可再分发口径并上传该资产）。
+（bge-m3 许可再分发口径仍待用户确认）。

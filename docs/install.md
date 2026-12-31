@@ -2,7 +2,7 @@
 
 本文适用于 `dsh-knowu` `5.0.0`（显示名 `dsh-KnowU`），DSH 插件安装、首次引导、最小接入与卸载回滚。
 
-> **v5.0.0 发布状态**：npm 包尚未发布，GitHub Release 资产与 ModelScope 运行时归档尚未上传；真实公网安装与干净机首次启动尚未验证。完成上述发布前，首次启动所需的运行时下载不可用。
+> **v5.0.0 发布状态**：`dsh-knowu@5.0.0` 已发布到 npm（latest）；GitHub Release v5.0.0 已上线（含运行时 zip 等资产）。ModelScope 运行时数据集尚未上传，runtime manifest 主源待就绪，当前首次运行时会回退 GitHub Release 保底源；真实公网/干净机首启尚未验证。
 
 ## 1. 前置条件与平台
 
@@ -23,7 +23,7 @@
 - **Agent 代装**：让 Agent 按 [Agent 代装指引](agent-install.md) 用官方 `plugin_manager install_bundle` 安装
   `github:sc-Mars/dsh-KnowU`，再执行 `apply`/`selfcheck`。
 - **手动添加**：DSH GUI「插件 → 添加插件」填写 `github:sc-Mars/dsh-KnowU`。仓库根目录即插件，不要写 `#path:`；
-  npm 尚未发布；npm 发布后才可直接填包名 `dsh-knowu`（当前请使用仓库地址）。
+  npm 包 `dsh-knowu@5.0.0`（latest）已发布，也可直接填包名 `dsh-knowu`。
 - **自定义插件索引**（实验性）：开启内置实验性「自定义插件索引」，发现页添加索引源
   `git+https://github.com/sc-Mars/dsh-KnowU.git`（读取默认分支根目录 `index.json`；也支持直接 JSON 地址
   `https://raw.githubusercontent.com/sc-Mars/dsh-KnowU/main/index.json`）。仓库首页 URL 不是有效索引源。
@@ -64,7 +64,7 @@ dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.0.0.tgz
   启动（或重启 DSH）时自动覆盖更新（旧引擎仍在运行时插件先复用现有进程），无需重新下载运行时。
   运行时 zip 内不含 KnowU 源码，第三方文件仍逐项校验哈希。
 
-> **验证状态**：公开分发（ModelScope 主源 + GitHub 保底）与真实外网首次运行时下载尚未实测（待运行时归档实际公开发布并完成公网/干净机首启验证后更新）；
+> **验证状态**：公开分发（ModelScope 主源 + GitHub 保底）与真实外网首次运行时下载尚未实测（待完成真实公网/干净机首次运行时下载验证后更新）；
 > 当前已完成本地回环下载 → 校验 → 解压 → 引擎导入冒烟与清单一致性验证。
 
 ### 落位核对
@@ -171,7 +171,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
   `/models/.../resolve/master/...` 直链；下载请求统一带 `User-Agent: dsh-knowu/5.0.0`，重定向只允许
   https（或本机回环 http 测试源）、最多 5 跳、目标主机限配置源主机或同厂商许可 CDN。不请求清单外文件，
   不携带记忆内容/用户原文/查询，不带 Cookie/鉴权；v5.0.0 不含版本检查/自动升级，本版不发起相关外联（已规划于 v5.4.0 受控出网白名单 KU-PRD-C-6005）。
-- **验证状态**：默认三源、CDN 重定向与 ModelScope 直链的真实外网下载尚未实测（待实际公开发布并完成公网/干净机首启验证后更新）；目前只完成本地回环下载管线与各源文件元数据核验。
+- **验证状态**：默认三源、CDN 重定向与 ModelScope 直链的真实外网下载尚未实测（待完成真实公网下载验证后更新）；目前只完成本地回环下载管线与各源文件元数据核验。
 - 模型未就绪不阻塞引擎启动、写入与关键词检索；语义检索按状态降级并在 `memory_status` / `/health` 如实反馈
   `warming → ready | failed`。
 - `/health` 的 `engine_state` 与模型预热解耦：回环 HTTP 服务开始监听即为 `running`（停止服务后为 `stopped`），

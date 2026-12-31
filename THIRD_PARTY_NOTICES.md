@@ -58,7 +58,7 @@ itself is distributed separately by its publisher.
 
 | Component | Evidence | Boundary |
 |---|---|---|
-| BAAI/bge-m3 (12 files, 2,295,419,991 bytes, fp32, `model_manifest.json`) | Local model copy's `README.md` YAML front matter declares `license: mit`; Hugging Face model metadata references MIT (from the model card's declared metadata) | The 12-file model payload used for the local copy contains no standalone `LICENSE` file. The model is not shipped in the npm package or runtime archive; the plugin downloads it from configured model sources (`model.embedding.sources`: hf-mirror / ModelScope / huggingface HTTPS) and verifies size/SHA-256 per file. Confirm license redistribution posture before any public distribution. |
+| BAAI/bge-m3 (12 files, 2,295,419,991 bytes, fp32, `model_manifest.json`) | Local model copy's `README.md` YAML front matter declares `license: mit`; Hugging Face model metadata references MIT (from the model card's declared metadata) | The 12-file model payload used for the local copy contains no standalone `LICENSE` file. The model is not shipped in the npm package or runtime archive; the plugin downloads it from configured model sources (`model.embedding.sources`: hf-mirror / ModelScope / huggingface HTTPS) and verifies size/SHA-256 per file. License redistribution posture for the model payload still requires confirmation. |
 
 ## 5. Scope notes
 

@@ -161,21 +161,32 @@ class V5DocsAlignmentTests(unittest.TestCase):
             self.assertNotIn("始终拒绝", text, path.name)
             self.assertNotIn("一律拒绝", text, path.name)
 
-    def test_release_status_matches_final_commit_not_public_distribution(self) -> None:
+    def test_release_status_matches_public_release_and_flags_pending_validation(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("npm 包尚未发布，GitHub Release 资产与 ModelScope 运行时归档尚未上传", readme)
-        self.assertIn("插件尚未发布到 npm", readme)
-        self.assertIn("npm 发布后才可直接填包名 `dsh-knowu`", readme)
+        self.assertIn("`dsh-knowu@5.0.0` 已发布到 npm（latest）", readme)
+        self.assertIn("GitHub Release v5.0.0 已上线", readme)
+        self.assertIn("ModelScope 运行时数据集（`sc-Mars/knowu-runtime`）尚未上传", readme)
+        self.assertIn("GitHub Release 保底源", readme)
+        self.assertIn("真实公网安装与干净机首次启动尚未验证", readme)
+        self.assertIn("`dsh-knowu@5.0.0`（latest）已发布，可直接填包名 `dsh-knowu`", readme)
+        self.assertIn("bge-m3 许可再分发口径仍待用户确认", readme)
+        self.assertNotIn("插件尚未发布到 npm", readme)
+        self.assertNotIn("当前请使用上面的仓库地址", readme)
         self.assertNotIn("本次未更新", readme)
         self.assertNotIn("本次未更新其中的 source.commit/tag", readme)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, re.compile(r"^## 5\.0\.0 – 2026-12-31$", re.M))
         for rel in ("docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("npm 包尚未发布", text, rel)
-            self.assertIn("GitHub Release 资产与 ModelScope 运行时归档尚未上传", text, rel)
-            self.assertNotIn("npm 发布后也可填", text, rel)
-            self.assertNotIn("npm 发布后可填", text, rel)
+            for needle in (
+                "`dsh-knowu@5.0.0` 已发布到 npm（latest）",
+                "GitHub Release v5.0.0 已上线",
+                "ModelScope 运行时数据集尚未上传",
+                "真实公网/干净机首启尚未验证",
+            ):
+                self.assertIn(needle, text, f"{rel}: {needle}")
+            for stale in ("npm 尚未发布", "npm 包尚未发布", "当前请使用仓库地址", "当前请使用上面的仓库地址"):
+                self.assertNotIn(stale, text, f"{rel}: {stale}")
         for rel in (
             "README.md",
             "docs/install.md",
@@ -185,8 +196,13 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "plugin/user-guide.md",
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            for stale in ("待发布后验证", "待发布上传后验证"):
+            for stale in ("待发布后验证", "待发布上传后验证", "npm 尚未发布", "npm 包尚未发布", "插件尚未发布到 npm"):
                 self.assertNotIn(stale, text, f"{rel}: {stale}")
+        for rel in ("README.md", "docs/install.md", "docs/configuration.md", "docs/user-guide.md", "plugin/user-guide.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("尚未实测", text, rel)
+        notice = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.assertNotIn("before any public distribution", notice)
 
     def test_clarifications_and_limits_are_documented(self) -> None:
         user_guide = (ROOT / "docs" / "user-guide.md").read_text(encoding="utf-8")

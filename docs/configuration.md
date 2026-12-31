@@ -72,11 +72,11 @@ KnowU 的配置分为三层：外置应用配置、唯一参数源（M2 注册�
 
 运行时门禁错误均以 MCP `invalid_argument` 返回并在 `details.engine_code` 携带 `E_NOTE_TAKING_*`（含 `reason_code` 与限流 scope/used/limit/hint）；用户明示保存（`source=user_direct` 或 `user_confirmed`）不计入限流、不受 `enabled`/`trigger_mode` 拒绝（这是设计意图；`source` 为模型声明字段，不是宿主认证，模型可声明 `user_direct` 绕过主动开关/限流，不是协议层强制），但凭据/高敏检测与既有写入闸门仍生效。自动提醒检索种子为**最新一条用户消息**（DSH 插件 `agent/pre-step` 的 `latestUserText`），不再使用时间线任务计划/任务名/下一步描述。
 
-> 模型源默认顺序为 `hf-mirror.com` → `modelscope.cn`（魔搭）→ `huggingface.co`，按序自动回退；真实外网下载（含 CDN 重定向与魔搭直链）尚未实测，待实际公开发布并完成公网/干净机首启验证后更新。
+> 模型源默认顺序为 `hf-mirror.com` → `modelscope.cn`（魔搭）→ `huggingface.co`，按序自动回退；真实外网下载（含 CDN 重定向与魔搭直链）尚未实测，待完成真实公网下载验证后更新。
 >
 > 运行时下载源由 `config/runtime_manifest.json` 的 `targets.win-x64.archive.urls`（主源：ModelScope 公开数据集）与
 > `archive.mirrors`（保底：GitHub Releases 资产）声明，下载请求带 `User-Agent: dsh-knowu/5.0.0`，并校验归档 SHA-256 与逐文件清单；
-> 公开分发与真实外网首次运行时下载尚未实测（待运行时归档实际上传并完成公网/干净机首启验证后更新）。
+> 公开分发与真实外网首次运行时下载尚未实测（ModelScope 运行时数据集尚未上传，当前首次运行会回退 GitHub Release 保底源；待完成真实公网/干净机首次运行时下载验证后更新）。
 >
 > 运行时归档（`knowu-runtime-5.0.0-win-x64.zip`）**只包含第三方运行环境**（嵌入式 Python 3.11.9 与第三方依赖，
 > 26,824 个文件，版本目录名后缀 `-2`），不含 KnowU 源码。KnowU 的 Python 引擎源码随 `dsh-knowu` 插件包分发，

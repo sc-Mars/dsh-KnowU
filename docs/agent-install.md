@@ -2,7 +2,7 @@
 
 本文给 DSH Agent 使用：按步骤为用户安装 `dsh-KnowU` 插件并完成接入与自检。任何一步失败都如实报告，不伪造成功。
 
-> **v5.0.0 发布状态**：npm 包尚未发布，GitHub Release 资产与 ModelScope 运行时归档尚未上传；真实公网安装与干净机首次启动尚未验证。完成上述发布前，首次启动所需的运行时下载不可用。
+> **v5.0.0 发布状态**：`dsh-knowu@5.0.0` 已发布到 npm（latest）；GitHub Release v5.0.0 已上线（含运行时 zip 等资产）。ModelScope 运行时数据集尚未上传，runtime manifest 主源待就绪，当前首次运行时会回退 GitHub Release 保底源；真实公网/干净机首启尚未验证。
 
 ## 1. 前置检查
 
@@ -21,7 +21,7 @@ github:sc-Mars/dsh-KnowU
 
 - 仓库根目录即插件本身，**不要**追加 `#path:` 子目录；
 - 安装过程需要用户授权时按宿主正常审批流程处理；被拒则停止并报告；
-- 若用户改用 GUI：让用户在「插件 → 添加插件」中填 `github:sc-Mars/dsh-KnowU`；npm 尚未发布，npm 发布后才可填 `dsh-knowu`（当前请使用仓库地址）；
+- 若用户改用 GUI：让用户在「插件 → 添加插件」中填 `github:sc-Mars/dsh-KnowU`，或已发布的 npm 包名 `dsh-knowu`（`dsh-knowu@5.0.0`，latest）；
 - 也可由用户开启内置实验性「自定义插件索引」并添加索引源 `git+https://github.com/sc-Mars/dsh-KnowU.git`（或直接 JSON 地址 `https://raw.githubusercontent.com/sc-Mars/dsh-KnowU/main/index.json`；仓库首页 URL 不是有效索引源）。
 
 安装完成后确认目标 profile 已加载 `dsh-knowu` 插件（宿主插件管理器生效；必要时由用户重载/重启目标 profile）。
