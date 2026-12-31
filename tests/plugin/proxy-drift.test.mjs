@@ -82,11 +82,11 @@ test("stdio proxy forwards MCP initialize/tools/list with stable-core instructio
       proxy.send({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} });
       const listed = await proxy.waitFor((message) => message.id === 3);
       const names = listed.result.tools.map((tool) => tool.name);
-      for (const required of ["query_memory", "read_memory", "save_memory", "update_memory", "memory_status", "list_scenes", "memory_feedback", "settings_list", "settings_get", "settings_set", "settings_confirm", "archive_memory", "restore_memory", "delete_memory", "restore_card"]) {
+      for (const required of ["query_memory", "read_memory", "save_memory", "update_memory", "memory_status", "list_scenes", "memory_feedback", "settings_list", "settings_get", "settings_set", "settings_confirm", "archive_memory", "restore_memory", "delete_memory", "restore_card", "log_search", "label_pending", "label_submit", "label_confirm", "consolidate", "maintenance_preview", "maintenance_apply", "maintenance_rollback", "memory_merge", "memory_split", "memory_duplicate_check"]) {
         assert.ok(names.includes(required), `missing tool ${required}`);
       }
-      assert.equal(names.length, 21, "default tool surface hides the 22 unwired placeholders");
-      for (const hidden of ["add_relation", "clear_memory", "consolidate", "delete_scene", "export_memory", "import_memory", "label_confirm", "label_pending", "label_submit", "promote_memory", "reject_memory", "rename_scene", "set_scene_archived", "rename_project", "delete_project", "set_project_archived", "maintenance_preview", "maintenance_apply", "maintenance_rollback", "memory_merge", "memory_split", "memory_duplicate_check"]) {
+      assert.equal(names.length, 32, "default tool surface hides the 12 unwired placeholders");
+      for (const hidden of ["add_relation", "clear_memory", "delete_scene", "export_memory", "import_memory", "promote_memory", "reject_memory", "rename_scene", "set_scene_archived", "rename_project", "delete_project", "set_project_archived"]) {
         assert.ok(!names.includes(hidden), `unwired placeholder must be hidden by default: ${hidden}`);
       }
       // tool call errors surface as MCP isError envelopes (never fake success)

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from ..storage import canonical_json, sha256_hex
@@ -119,8 +122,18 @@ def sync_fts_index(
 
 
 def keyword_candidates(
-    conn: sqlite3.Connection, query: str, settings: RetrievalSettings
+    conn: sqlite3.Connection,
+    query: str,
+    settings: RetrievalSettings,
+    *,
+    limit: int | None = None,
 ) -> list[KeywordHit]:
+    if limit is None:
+        resolved_limit = settings.candidate_top_k
+    elif isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be a positive integer")
+    else:
+        resolved_limit = limit
     expr = build_match_expr(query)
     if not expr:
         return []
@@ -132,7 +145,7 @@ def keyword_candidates(
             rows = conn.execute(
                 "SELECT node_id, bm25(doc_fts) AS rank FROM doc_fts "
                 "WHERE doc_fts MATCH ? ORDER BY rank LIMIT ?",
-                (match, settings.candidate_top_k),
+                (match, resolved_limit),
             ).fetchall()
         except sqlite3.Error as exc:
             raise RetrievalError(
@@ -149,9 +162,52 @@ def keyword_candidates(
             sources.setdefault(node_id, set()).add(field)
     ordered = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
     hits: list[KeywordHit] = []
-    for node_id, raw_score in ordered[: settings.candidate_top_k]:
+    for node_id, raw_score in ordered[:resolved_limit]:
         hit_sources = tuple(field for field in _FIELDS if field in sources[node_id])
         hits.append(KeywordHit(node_id=node_id, raw_score=raw_score, hit_sources=hit_sources))
+    return hits
+
+
+def normalize_alias_text(text: str) -> str:
+    """NFKC + case-fold + strip punctuation/space for the title-alias route."""
+
+    if not isinstance(text, str):
+        return ""
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(
+        ch
+        for ch in normalized
+        if not ch.isspace() and not unicodedata.category(ch).startswith(("P", "S"))
+    )
+
+
+def alias_keyword_hits(
+    nodes: Iterable[Any], query: str
+) -> list[KeywordHit]:
+    """Title alias route: normalized title equality with a query clause/phrase.
+
+    This complements FTS token matching (e.g. punctuation/full-width/case
+    differences) without any external dictionary.  ``raw_score`` is left at
+    0.0; callers fold alias-only hits into the keyword channel with the best
+    available FTS score.
+    """
+
+    if not isinstance(query, str) or not query.strip():
+        return []
+    full = normalize_alias_text(query)
+    # Full normalized query equality only: splitting on whitespace here would
+    # make every word of a multi-word query an exact title alias and bypass the
+    # FTS AND semantics of the keyword route.
+    candidates: set[str] = {full} if full else set()
+    if not candidates:
+        return []
+    hits: list[KeywordHit] = []
+    for node in nodes:
+        if getattr(node, "status", None) != "active":
+            continue
+        if normalize_alias_text(getattr(node, "title", "")) in candidates:
+            hits.append(KeywordHit(node_id=node.id, raw_score=0.0, hit_sources=("title",)))
+    hits.sort(key=lambda hit: hit.node_id)
     return hits
 
 
@@ -294,3 +350,164 @@ def store_reference_vectors(
                 ref_id,
             ),
         )
+
+
+# ---------------------------------------------------------------------------
+# v5.1 time-mode helpers: read-only temporal metadata + recency scoring
+# ---------------------------------------------------------------------------
+_TEMPORAL_COLUMN_SQL = "SELECT id, valid_from, valid_until FROM nodes WHERE id IN ({})"
+
+
+def parse_iso_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z") or text.endswith("z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _read_sidecar_temporal(sidecar_path: Any) -> dict[str, tuple[str | None, str | None]]:
+    result: dict[str, tuple[str | None, str | None]] = {}
+    if sidecar_path is None:
+        return result
+    path = Path(sidecar_path)
+    try:
+        if not path.is_file():
+            return result
+        data = path.read_bytes()
+    except OSError:
+        return result
+    versions: dict[str, int] = {}
+    for raw_line in data.splitlines(keepends=True):
+        if not raw_line.endswith(b"\n"):
+            continue
+        try:
+            payload = json.loads(raw_line.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        object_id = payload.get("object_id")
+        if not isinstance(object_id, str) or not object_id:
+            continue
+        try:
+            version = int(payload.get("meta_version", 0))
+        except (TypeError, ValueError):
+            version = 0
+        if object_id in versions and version < versions[object_id]:
+            continue
+        versions[object_id] = version
+        valid_from = payload.get("valid_from")
+        valid_until = payload.get("valid_until")
+        result[object_id] = (
+            valid_from if isinstance(valid_from, str) else None,
+            valid_until if isinstance(valid_until, str) else None,
+        )
+    return result
+
+
+def load_node_temporal_fields(
+    db_path: Any,
+    sidecar_path: Any,
+    node_ids: Sequence[str],
+) -> dict[str, tuple[str | None, str | None]]:
+    """Batch-read ``nodes.valid_from/valid_until`` (DB first, sidecar fallback).
+
+    ``NodeRecord`` does not expose the 0003 additive columns yet; this helper
+    reads them read-only in one query and falls back to the append-only
+    ``node_meta.jsonl`` sidecar for nodes whose columns are NULL.  No storage
+    writes happen here.
+    """
+
+    ids = [identifier for identifier in dict.fromkeys(node_ids) if isinstance(identifier, str)]
+    result: dict[str, tuple[str | None, str | None]] = {}
+    db_values: dict[str, tuple[str | None, str | None]] = {}
+    if ids and db_path is not None:
+        try:
+            uri_path = Path(db_path).resolve().as_posix()
+            conn = sqlite3.connect(f"file:{uri_path}?mode=ro", uri=True, timeout=5.0)
+            try:
+                for start in range(0, len(ids), 900):
+                    chunk = ids[start : start + 900]
+                    placeholders = ",".join("?" for _ in chunk)
+                    rows = conn.execute(
+                        _TEMPORAL_COLUMN_SQL.format(placeholders), chunk
+                    ).fetchall()
+                    for row in rows:
+                        db_values[str(row[0])] = (
+                            row[1] if isinstance(row[1], str) else None,
+                            row[2] if isinstance(row[2], str) else None,
+                        )
+            finally:
+                conn.close()
+        except (sqlite3.Error, OSError):
+            db_values = {}
+    missing: list[str] = []
+    for identifier in ids:
+        valid_from, valid_until = db_values.get(identifier, (None, None))
+        if valid_from is not None or valid_until is not None:
+            result[identifier] = (valid_from, valid_until)
+        else:
+            missing.append(identifier)
+    if missing:
+        sidecar = _read_sidecar_temporal(sidecar_path)
+        for identifier in missing:
+            values = sidecar.get(identifier)
+            if values is not None and (values[0] is not None or values[1] is not None):
+                result[identifier] = values
+    return result
+
+
+def node_time_recency(
+    node: Any,
+    temporal: dict[str, tuple[str | None, str | None]],
+    now: datetime,
+    *,
+    window_days: int,
+    decay_per_day: float,
+) -> tuple[float, bool]:
+    """Return ``(recency, has_explicit_temporal_fields)`` for one node.
+
+    ``valid_from`` (or ``created_at`` when absent/unparseable) anchors the age;
+    ``valid_until`` in the past marks the node expired.  Nodes outside
+    ``window_days`` or not yet valid have recency 0.  Recency is 1.0 for a
+    fresh node and decays linearly by ``decay_per_day`` per day.  Time only
+    affects ranking; it never mutates U/A/P or forgetting state.
+    """
+
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    else:
+        now = now.astimezone(timezone.utc)
+    valid_from_raw, valid_until_raw = temporal.get(
+        getattr(node, "id", ""), (None, None)
+    )
+    explicit = valid_from_raw is not None or valid_until_raw is not None
+    anchor = parse_iso_timestamp(valid_from_raw)
+    if anchor is None:
+        anchor = parse_iso_timestamp(getattr(node, "created_at", None))
+    if anchor is None:
+        return 1.0, explicit
+    valid_until = parse_iso_timestamp(valid_until_raw)
+    if valid_until is not None and valid_until < now:
+        return 0.0, explicit
+    if anchor > now:
+        return 0.0, explicit
+    age_days = (now - anchor).total_seconds() / 86400.0
+    if age_days > float(window_days):
+        return 0.0, explicit
+    # Whole elapsed days: sub-day jitter never reorders otherwise equal hits.
+    whole_days = int(age_days)
+    recency = 1.0 - float(decay_per_day) * float(whole_days)
+    if recency < 0.0:
+        recency = 0.0
+    if recency > 1.0:
+        recency = 1.0
+    return recency, explicit

@@ -47,7 +47,10 @@ class _RetrievalDefaultsBase(EngineWiringTestBase):
 
 
 class DefaultTopKThirtyTests(_RetrievalDefaultsBase):
-    overrides = {"search.candidate.top_k": 60}
+    overrides = {
+        "search.candidate.top_k": 60,
+        "retrieval.writeback_terms_enabled": False,
+    }
 
     def test_default_returns_at_most_30_and_explicit_top_k_overrides_without_content(self):
         ids = self._insert_nodes(40)
@@ -153,7 +156,11 @@ class DefaultTopKThirtyTests(_RetrievalDefaultsBase):
 
 
 class CandidateResultSeparationTests(_RetrievalDefaultsBase):
-    overrides = {"search.candidate.top_k": 8, "search.result.top_k": 5}
+    overrides = {
+        "search.candidate.top_k": 8,
+        "search.result.top_k": 5,
+        "retrieval.writeback_terms_enabled": False,
+    }
 
     def test_candidate_pool_is_distinct_from_result_top_k_and_does_not_pad(self):
         ids = self._insert_nodes(10)
@@ -185,6 +192,7 @@ class CandidateResultSeparationTests(_RetrievalDefaultsBase):
 
 class ConfigurableTopKParametersTests(_RetrievalDefaultsBase):
     overrides = {
+        "retrieval.writeback_terms_enabled": False,
         "search.result.top_k": 5,
         "search.result.max_top_k": 6,
         "search.candidate.top_k": 60,

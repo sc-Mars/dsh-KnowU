@@ -19,7 +19,8 @@ KnowU 的配置分为三层：外置应用配置、唯一参数源（M2 注册�
 
 ## 2. 参数源与覆盖
 
-- 唯一权威定义：`m2_memory_policy/parameters/registry.json`（149 个键，V1 生效 147；含类型、默认值、约束、说明、重载性）。其中 `wired=false` 的键是仅登记默认值的 V1 未接线预留（见参数参考与下表），`overridable=false`，`settings_list` 会带 `wired:false`，`settings_set` 返回 `SETTINGS_READ_ONLY`；接入后另行开放。
+- 唯一权威定义：`m2_memory_policy/parameters/registry.json`（237 个键，V1 生效 237，V1 不启用 0；含类型、默认值、约束、说明、重载性）。
+- v5.1 口径：`wired=false` 仅剩 7 个 `engine.*` 预留键（`overridable=false`，`settings_list` 带 `wired:false`，`settings_set` 返回 `SETTINGS_READ_ONLY`）；其余键均已接线可读。`edge.channel_step.*` 仅用于创建时 `edge_signals` 与检索 P 增量的步长（不再作为 feedback tier 步长，T1–T4 用 `feedback.tier.*`）；`prompt.feedback.retry_max` 已接线可覆盖（`restart` 生效）；`mcp.tools.unwired.enabled=false` 控制剩余 12 个未接线占位工具默认不可见。
 - 外置覆盖：默认 `{DSH_HOME}\knowu\config\parameters.json`，只写覆盖值，格式：
   ```json
   { "schema_version": 1, "overrides": { "inject.max_titles": 20 } }
@@ -40,7 +41,7 @@ KnowU 的配置分为三层：外置应用配置、唯一参数源（M2 注册�
 | `inject.source_allow` | `["user_direct", "user_confirmed"]` | 允许自动注入的来源类别 |
 | `chat.list.preview_items` | `8` | 长清单默认展开条数（其余折叠，按 id 钻取） |
 | `prompt.stable_core.max_chars` | `1600` | 稳定核心字符上限（按 Unicode 码点；Python MCP instructions 与 JS 托管块一致执行，超限截断并告警；默认渲染 1599 不触发） |
-| `prompt.feedback.retry_max` | `1` | 预留：`memory_feedback` 失败重试次数（v5.0.0 未接线，仅登记默认值，不可覆盖；当前实际按“最多重试 1 次且不阻塞主回答”执行） |
+| `prompt.feedback.retry_max` | `1` | `memory_feedback` 失败重试次数（v5.1 已接线，可覆盖；`restart` 生效；0..3，默认 1 次重试且不阻塞主回答） |
 | `selfcheck.rw_scene_id` | `knowu-selfcheck` | 自检读写探针专用场景（不得等于用户场景） |
 | `access.lock.timeout_ms` | `5000` | 接入/运行时锁等待上限 |
 | `engine.port.start` / `engine.port.end` | `8765` / `8790` | 引擎回环监听端口范围（以 M2 注册表为准；端口文件发现实际端口） |
@@ -65,18 +66,18 @@ KnowU 的配置分为三层：外置应用配置、唯一参数源（M2 注册�
 | `note_taking.require_source` | `true` | 主动写入必须带可解析 source_ref/证据；false 仅对 agent 主动写入放宽（落库为显式 `knowu:unsourced` 标记），用户明示保存仍按写入闸门（source 为模型声明字段，非宿主认证） |
 | `note_taking.max_writes_per_turn` | `3` | 每个会话每轮成功主动写入上限（1..100）；按可信 caller 的 `session_id`+`turn_id` 计数，缺 `turn_id` 时落在会话内未分轮桶；用户明示保存不计入（设计意图；source 为模型声明字段，非宿主认证） |
 | `note_taking.max_writes_per_session` | `20` | 每个会话成功主动写入上限（1..500）；引擎重启后内存计数清零 |
-| `note_taking.default_retention` | `long_term` | `long_term`/`session` 保留口径指引（`task_context` 可标 `session`）；v5.0.0 不实施自动过期删除 |
+| `note_taking.default_retention` | `long_term` | `long_term`/`session` 保留口径指引（`task_context` 可标 `session`）；本版（v5.1.0）不实施自动过期删除 |
 | `note_taking.sensitive_capture` | `deny` | 仅支持 `deny`：常见密码/令牌/私钥/密钥/凭据模式尽力检测并拒绝落库（非完整 DLP，用户明示保存命中模式也拒绝）；请勿写入高敏信息 |
 | `note_taking.rule_version` | `1` | 规则版本整数；经 `settings_*` 修改其他 `note_taking.*` 时自动递增；`settings_reset` 回退默认/上一值也会递增 |
 | `note_taking.prompt_template_version` | `note-rules-v1` | 模板版本字符串，随 CT-03 模板变更更新；渲染进规则版本行 |
 
 运行时门禁错误均以 MCP `invalid_argument` 返回并在 `details.engine_code` 携带 `E_NOTE_TAKING_*`（含 `reason_code` 与限流 scope/used/limit/hint）；用户明示保存（`source=user_direct` 或 `user_confirmed`）不计入限流、不受 `enabled`/`trigger_mode` 拒绝（这是设计意图；`source` 为模型声明字段，不是宿主认证，模型可声明 `user_direct` 绕过主动开关/限流，不是协议层强制），但凭据/高敏检测与既有写入闸门仍生效。自动提醒检索种子为**最新一条用户消息**（DSH 插件 `agent/pre-step` 的 `latestUserText`），不再使用时间线任务计划/任务名/下一步描述。
 
-> 模型源默认顺序为 `hf-mirror.com` → `modelscope.cn`（魔搭）→ `huggingface.co`，按序自动回退；v5.0.1 候选包无缓存公网首启中默认 hf-mirror 实际下载约 21 分钟、12/12 校验并自动 `ready`；其余模型源、CDN 重定向与魔搭直链未逐一实测。
+> 模型源默认顺序为 `hf-mirror.com` → `modelscope.cn`（魔搭）→ `huggingface.co`，按序自动回退；v5.1.0 工作树候选包无缓存公网首启中默认 hf-mirror 实际下载约 21 分钟、12/12 校验并自动 `ready`；其余模型源、CDN 重定向与魔搭直链未逐一实测。
 >
 > 运行时下载源由 `config/runtime_manifest.json` 的 `targets.win-x64.archive.urls`（主源：ModelScope 公开数据集）与
-> `archive.mirrors`（保底：GitHub Releases 资产）声明，下载请求带 `User-Agent: dsh-knowu/5.0.1`，并校验归档 SHA-256 与逐文件清单；
-> ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载）；v5.0.1 的 runtime manifest 主源已修正为 `scMars`（v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源）。v5.0.1 候选包（rc2）已在隔离环境完成无缓存公网首启：主源 runtime 约 10 秒完成（270,011,845B、SHA-256 一致），模型约 21 分钟、下载超过 5 分钟预热阈值仍保持 `warming` 并完成后自动 `ready`；网页界面“下载中发送+停止按钮”未直接实测（由 headless 真实会话与自动化 abort 覆盖），候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
+> `archive.mirrors`（保底：GitHub Releases 资产）声明，下载请求带 `User-Agent: dsh-knowu/5.1.0`，并校验归档 SHA-256 与逐文件清单；
+> ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载）；v5.0.1 的 runtime manifest 主源已修正为 `scMars`（v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源）。v5.1.0 工作树候选包已在隔离环境完成无缓存公网首启：主源 runtime 约 10 秒完成（270,011,845B、SHA-256 一致），模型约 21 分钟、下载超过 5 分钟预热阈值仍保持 `warming` 并完成后自动 `ready`；网页界面“下载中发送+停止按钮”未直接实测（下载中首条消息由 headless 真实会话覆盖；干净首启 Web 已直接点击停止 3 次，并由自动化覆盖 abort），候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
 >
 > 运行时归档（`knowu-runtime-5.0.0-win-x64.zip`）**只包含第三方运行环境**（嵌入式 Python 3.11.9 与第三方依赖，
 > 26,824 个文件，版本目录名后缀 `-2`），不含 KnowU 源码。KnowU 的 Python 引擎源码随 `dsh-knowu` 插件包分发，

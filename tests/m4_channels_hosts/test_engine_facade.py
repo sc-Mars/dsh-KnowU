@@ -81,8 +81,6 @@ class SettingsChannelTests(unittest.TestCase):
     def test_wired_false_reserved_keys_are_read_only_and_marked_in_settings_list(self):
         listed = {item["key"]: item for item in self.service.list({})["items"]}
         unwired = (
-            "edge.structural.down_weight",
-            "edge.structural.up_weight",
             "engine.heartbeat.failure_threshold",
             "engine.heartbeat.interval_ms",
             "engine.reconnect.backoff_ms",
@@ -90,7 +88,6 @@ class SettingsChannelTests(unittest.TestCase):
             "engine.restart.backoff_ms",
             "engine.restart.max_in_window",
             "engine.restart.window_seconds",
-            "prompt.feedback.retry_max",
         )
         for key in unwired:
             self.assertIn(key, listed)
@@ -99,6 +96,14 @@ class SettingsChannelTests(unittest.TestCase):
             with self.assertRaises(ToolError, msg=key) as read_only:
                 self.service.set({"key": key, "value": listed[key]["current"]})
             self.assertEqual(read_only.exception.code, "SETTINGS_READ_ONLY", key)
+        for key in (
+            "edge.structural.up_weight",
+            "edge.structural.down_weight",
+            "prompt.feedback.retry_max",
+        ):
+            self.assertIn(key, listed)
+            self.assertTrue(listed[key]["wired"], key)
+            self.assertTrue(listed[key]["overridable"], key)
         self.assertTrue(listed["prompt.stable_core.max_chars"]["wired"])
         self.assertTrue(listed["prompt.stable_core.max_chars"]["overridable"])
 
@@ -161,6 +166,17 @@ class EngineFacadeComponentTests(unittest.TestCase):
                 "update_memory",
                 "restore_memory",
                 "archive_memory",
+                "memory_merge",
+                "memory_split",
+                "memory_duplicate_check",
+                "maintenance_preview",
+                "maintenance_apply",
+                "maintenance_rollback",
+                "label_pending",
+                "label_submit",
+                "label_confirm",
+                "consolidate",
+                "log_search",
             },
         )
 

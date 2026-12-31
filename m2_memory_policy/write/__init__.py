@@ -5,7 +5,12 @@ change_reason: 承载写入闸门、查重三选一、U/A/P 边通道与合成�
 """
 
 from .audit import GateAuditLog, append_jsonl, utc_now_rfc3339
-from .duplicates import apply_duplicate_decision, classify_candidates, compute_duplicate_candidates
+from .duplicates import (
+    apply_duplicate_decision,
+    classify_candidates,
+    compute_duplicate_candidates,
+    duplicate_check_report,
+)
 from .edges import (
     channel_evidence_ok,
     channel_step,
@@ -62,6 +67,12 @@ from .text import (
     string_similarity,
     title_similarity,
 )
+from ..feedback.tiers import (
+    EFFECT_VALUES as FEEDBACK_TIER_EFFECT_VALUES,
+    FeedbackTierError,
+    TIER_VALUES as FEEDBACK_TIER_VALUES,
+    resolve_feedback_tier,
+)
 from .validation import (
     has_event_source,
     is_non_empty_str,
@@ -74,6 +85,9 @@ __all__ = [
     "CHANNEL_EVIDENCE_REQUIRED_CODE",
     "EDGE_VALIDATION_CODE",
     "FEEDBACK_EVENT_INVALID_CODE",
+    "FEEDBACK_TIER_EFFECT_VALUES",
+    "FEEDBACK_TIER_VALUES",
+    "FeedbackTierError",
     "GATE_BLOCKED_CODE",
     "GATE_UNAVAILABLE_CODE",
     "NODE_NOT_FOUND_CODE",
@@ -106,6 +120,7 @@ __all__ = [
     "compute_duplicate_candidates",
     "confidence_label",
     "contains_sensitive_content",
+    "duplicate_check_report",
     "edge_exists",
     "edge_floor_pass",
     "ensure_channel_evidence",
@@ -126,6 +141,7 @@ __all__ = [
     "params_from_mapping",
     "plan_feedback_edges",
     "resolve_policy_params",
+    "resolve_feedback_tier",
     "retrieval_p_evidence",
     "short_id",
     "string_similarity",

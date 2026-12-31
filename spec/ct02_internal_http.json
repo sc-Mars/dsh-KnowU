@@ -1,11 +1,11 @@
 {
   "schema": "knowu-v5-ct02-internal-http/1",
   "contract_id": "CT-2",
-  "contract_version": "KU-RT-CONTRACT-v5.0.0-rt1",
-  "freeze_version": "v5.0.0-1",
+  "contract_version": "KU-RT-CONTRACT-v5.1.0-rt1",
+  "freeze_version": "v5.1.0-1",
   "status": "FROZEN",
-  "freeze_date": "2026-12-30",
-  "release": "v5.0.0",
+  "freeze_date": "2027-01-01",
+  "release": "v5.1.0",
   "source": {
     "kind": "runtime_route_table",
     "route_table": "m4_channels_hosts.http.HttpApplication.route_table",
@@ -326,11 +326,20 @@
       "kind": "health-additive+semantics",
       "path": "/health",
       "change": "按 U-12/U-06：engine_state 与模型 warmup 解耦——回环 HTTP 服务开始监听即 running（RuntimeServer.start 设置），模型 warming/ready/failed 仅由 warmup/model_ready 表达，set_warmup 不再改写 engine_state；停止服务时 engine_state=stopped。additive 增加 pid（引擎进程号，仅用于与 engine-runtime.json 做 stop/status 身份校验）；不返回 token/path/user config。"
+    },
+    {
+      "id": "CT2-D-09",
+      "kind": "v5.1-additive-response-fields",
+      "paths": [
+        "/internal/retrieval/query",
+        "/internal/feedback/record"
+      ],
+      "change": "v5.1 不新增 HTTP 路由（仍 8 条）：/internal/retrieval/query 响应透传 query_memory 的 additive 字段（modes_used/degraded_level/assoc/scene_routing/seed_routing/term_writeback/strongest_path_links 等与 matches 新字段）；/internal/feedback/record 透传 memory_feedback 的 tier/ledger_event_id/applied_edges/correction_required 等 additive 字段；旧字段保持。"
     }
   ],
   "changelog": {
     "from": "CT-2 v1.1 (33 routes, EVOLVING; sha256 a330dbc...) / legacy source 43 routes",
-    "to": "v5.0.0-1",
+    "to": "v5.1.0-1",
     "previous_snapshot_preserved_readonly": true,
     "renamed": [],
     "not_brought_forward": [

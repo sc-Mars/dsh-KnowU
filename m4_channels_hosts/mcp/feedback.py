@@ -1,4 +1,10 @@
-"""Controlled feedback pipeline: exposure attribution, rate limit, idempotency, ledger."""
+"""Controlled feedback pipeline: exposure attribution, rate limit, idempotency, ledger.
+
+v5.1 (T-1829): T1–T7 tiers via the M2 FeedbackPolicyService (persistent ledger-first
+idempotency), durable exposure registry (append-only JSONL + startup replay), bounded
+engine retries, structured receipts, and a post-commit JSONL ledger mirror (never the
+idempotency/replay truth source; mirror failures are observable warnings only).
+"""
 
 from __future__ import annotations
 
@@ -8,18 +14,17 @@ import math
 import os
 import threading
 import time
-import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from m2_memory_policy.write import FeedbackTierError, resolve_feedback_tier
 from m4_channels_hosts.runtime import ParameterReader
 
 from .errors import ToolError
 from .facade import MemoryEnginePort
 
-_EFFECT_VALUES = ("helped", "referenced", "irrelevant", "wrong")
 _ID_LIST_FIELDS = ("used", "unused", "rejected")
 
 
@@ -47,20 +52,126 @@ class ExposureRecord:
 
 
 class ExposureRegistry:
-    """In-memory exposure sets bound by scene + query_id/rcpt + server session."""
+    """In-memory exposure sets bound by scene + query_id/rcpt + server session.
 
-    def __init__(self, params: ParameterReader, *, clock: Callable[[], float] = time.monotonic) -> None:
+    Persisted as an append-only JSONL (``data_root/feedback/exposures.jsonl``) with fsync:
+    lines record register/read/received events; startup replays them and prunes expired
+    entries by ``feedback.exposure.window_seconds``. The JSONL is the durable exposure
+    log used for attribution across restarts (feedback_events remains the feedback truth).
+    """
+
+    def __init__(
+        self,
+        params: ParameterReader,
+        *,
+        clock: Callable[[], float] = time.time,
+        storage_path: str | Path | None = None,
+    ) -> None:
         self._params = params
         self._clock = clock
         self._records: dict[str, ExposureRecord] = {}
         self._aliases: dict[str, str] = {}
         self._lock = threading.RLock()
+        self._storage_path: Path | None = Path(storage_path) if storage_path is not None else None
+        self._persist_lock = threading.Lock()
+        if self._storage_path is not None:
+            self._load_persisted()
 
     def _window_seconds(self) -> int:
         return self._params.get_int("feedback.exposure.window_seconds")
 
     def _max_ids(self) -> int:
         return self._params.get_int("feedback.exposure.max_ids")
+
+    @property
+    def storage_path(self) -> Path | None:
+        return self._storage_path
+
+    def bind_storage(self, path: str | Path) -> None:
+        """Bind durable storage (called by FeedbackService from the ledger path)."""
+
+        candidate = Path(path)
+        with self._lock:
+            if self._storage_path == candidate:
+                return
+            self._storage_path = candidate
+            self._load_persisted()
+
+    def _load_persisted(self) -> None:
+        path = self._storage_path
+        if path is None or not path.is_file():
+            return
+        now = self._clock()
+        with self._lock:
+            self._records.clear()
+            self._aliases.clear()
+            with open(path, "r", encoding="utf-8") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    kind = entry.get("type")
+                    if kind == "register":
+                        query_id = entry.get("query_id")
+                        if not isinstance(query_id, str) or not query_id:
+                            continue
+                        expires_at = float(entry.get("expires_at") or 0.0)
+                        if expires_at <= now:
+                            continue
+                        record = ExposureRecord(
+                            query_id=query_id,
+                            scene_id=str(entry.get("scene_id") or ""),
+                            session_id=str(entry.get("session_id") or ""),
+                            created_at=float(entry.get("created_at") or now),
+                            expires_at=expires_at,
+                            exposed_ids=list(entry.get("exposed_ids") or [])[: self._max_ids()],
+                        )
+                        existing = self._records.get(query_id)
+                        if (
+                            existing is not None
+                            and existing.scene_id == record.scene_id
+                            and existing.session_id == record.session_id
+                        ):
+                            merged = list(existing.exposed_ids)
+                            for node_id in record.exposed_ids:
+                                if node_id not in merged:
+                                    merged.append(node_id)
+                            existing.exposed_ids = merged[: self._max_ids()]
+                            existing.expires_at = expires_at
+                        else:
+                            self._records[query_id] = record
+                        receipt = entry.get("receipt")
+                        if isinstance(receipt, str) and receipt:
+                            self._aliases[receipt] = query_id
+                    elif kind == "read":
+                        record = self._records.get(str(entry.get("query_id") or ""))
+                        node_id = entry.get("node_id")
+                        if record is not None and isinstance(node_id, str) and node_id in record.exposed_ids:
+                            if node_id not in record.pending_ids:
+                                record.pending_ids.append(node_id)
+                    elif kind == "received":
+                        record = self._records.get(str(entry.get("query_id") or ""))
+                        if record is not None:
+                            for node_id in entry.get("node_ids") or []:
+                                if isinstance(node_id, str):
+                                    record.received_ids.add(node_id)
+            self._prune(now)
+
+    def _append_persisted(self, entry: Mapping[str, Any]) -> None:
+        path = self._storage_path
+        if path is None:
+            return
+        line = json.dumps(dict(entry), ensure_ascii=False, sort_keys=True) + "\n"
+        with self._persist_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8", newline="\n") as handle:
+                handle.write(line)
+                handle.flush()
+                os.fsync(handle.fileno())
 
     def _prune(self, now: float) -> None:
         expired = [key for key, record in self._records.items() if record.expires_at <= now]
@@ -110,11 +221,37 @@ class ExposureRegistry:
                 self._records[query_id] = record
             if receipt:
                 self._aliases[str(receipt)] = query_id
+            self._append_persisted(
+                {
+                    "type": "register",
+                    "query_id": record.query_id,
+                    "scene_id": record.scene_id,
+                    "session_id": record.session_id,
+                    "created_at": record.created_at,
+                    "expires_at": record.expires_at,
+                    "exposed_ids": list(record.exposed_ids),
+                    "receipt": str(receipt) if receipt else None,
+                    "at": utc_now_iso(),
+                }
+            )
             return record
 
     def add_alias(self, receipt: str, query_id: str) -> None:
         with self._lock:
             self._aliases[str(receipt)] = query_id
+            self._append_persisted(
+                {
+                    "type": "register",
+                    "query_id": query_id,
+                    "scene_id": (self._records.get(query_id).scene_id if query_id in self._records else ""),
+                    "session_id": (self._records.get(query_id).session_id if query_id in self._records else ""),
+                    "created_at": (self._records.get(query_id).created_at if query_id in self._records else self._clock()),
+                    "expires_at": (self._records.get(query_id).expires_at if query_id in self._records else self._clock()),
+                    "exposed_ids": (list(self._records.get(query_id).exposed_ids) if query_id in self._records else []),
+                    "receipt": str(receipt),
+                    "at": utc_now_iso(),
+                }
+            )
 
     def resolve(self, receipt: str) -> ExposureRecord | None:
         with self._lock:
@@ -140,6 +277,9 @@ class ExposureRegistry:
                 return None
             if node_id not in record.pending_ids:
                 record.pending_ids.append(node_id)
+                self._append_persisted(
+                    {"type": "read", "query_id": query_id, "node_id": node_id, "at": utc_now_iso()}
+                )
             return record
 
     def mark_received(self, query_id: str, node_ids: list[str]) -> None:
@@ -147,7 +287,12 @@ class ExposureRegistry:
             record = self._records.get(query_id)
             if record is None:
                 return
+            new_ids = [node_id for node_id in node_ids if node_id not in record.received_ids]
             record.received_ids.update(node_ids)
+            if new_ids:
+                self._append_persisted(
+                    {"type": "received", "query_id": query_id, "node_ids": new_ids, "at": utc_now_iso()}
+                )
 
     def pending_feedback_payload(self, record: ExposureRecord) -> dict[str, Any]:
         pending = record.pending()
@@ -171,7 +316,7 @@ class ExposureRegistry:
 
 
 class FeedbackLedger:
-    """Append-only feedback evidence ledger (JSONL, fsync per record, thread serialized)."""
+    """Append-only feedback evidence mirror (JSONL, fsync per record, thread serialized)."""
 
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
@@ -225,7 +370,7 @@ class FeedbackService:
         facade: MemoryEnginePort,
         exposures: ExposureRegistry,
         ledger: FeedbackLedger,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self._params = params
         self._facade = facade
@@ -235,8 +380,41 @@ class FeedbackService:
         self._rate: dict[tuple[str, str], list[float]] = {}
         self._idempotency: dict[str, tuple[dict[str, Any], float]] = {}
         self._lock = threading.RLock()
+        self._mirror_failures = 0
+        self._requests = 0
+        self._replays = 0
+        try:
+            self._exposures.bind_storage(Path(self._ledger.path).parent / "exposures.jsonl")
+        except AttributeError:  # pragma: no cover - alternate exposure double
+            pass
+
+    # ------------------------------------------------------------------ observability
+    def stats(self) -> dict[str, Any]:
+        return {
+            "requests": self._requests,
+            "idempotent_replays": self._replays,
+            "ledger_mirror_failures": self._mirror_failures,
+        }
 
     # ------------------------------------------------------------------ prechecks
+    @staticmethod
+    def _has_a_evidence(arguments: Mapping[str, Any]) -> bool:
+        raw = arguments.get("evidence")
+        if isinstance(raw, str) and raw.strip():
+            return True
+        if isinstance(raw, (list, tuple)):
+            for item in raw:
+                if not isinstance(item, Mapping):
+                    continue
+                kind = item.get("kind")
+                if kind == "observation" and isinstance(item.get("note"), str) and item["note"].strip():
+                    return True
+                if kind == "event" and isinstance(item.get("event_id"), str) and item["event_id"].strip():
+                    return True
+                if kind == "citation" and isinstance(item.get("source_ref"), Mapping) and item["source_ref"]:
+                    return True
+        return False
+
     def precheck(self, arguments: Mapping[str, Any]) -> None:
         """Structured pre-schema checks so feedback-specific error codes stay stable."""
 
@@ -258,9 +436,24 @@ class FeedbackService:
             union.extend(values)
         if not union:
             raise ToolError("feedback_ids_required", "used/unused/rejected 至少提供一个节点 id")
-        effect = arguments.get("effect", "helped")
-        if effect not in _EFFECT_VALUES:
-            raise ToolError("invalid_argument", f"effect 必须是 {list(_EFFECT_VALUES)} 之一")
+        try:
+            resolved = resolve_feedback_tier(
+                effect=arguments.get("effect"),
+                tier=arguments.get("tier"),
+                tier_direction=arguments.get("tier_direction"),
+            )
+        except FeedbackTierError as exc:
+            raise ToolError("invalid_argument", exc.message, details=dict(exc.details)) from exc
+        if resolved["tier"] in ("T3", "T4") and not self._has_a_evidence(arguments):
+            raise ToolError(
+                "invalid_argument",
+                "A 通道反馈必须携带有效 evidence（reason 不能替代证据）",
+                details={
+                    "channel": "A",
+                    "tier": resolved["tier"],
+                    "engine_code": "E_CHANNEL_EVIDENCE_REQUIRED",
+                },
+            )
 
     # ------------------------------------------------------------------ process
     def process(self, arguments: Mapping[str, Any], *, session_id: str) -> dict[str, Any]:
@@ -312,7 +505,13 @@ class FeedbackService:
                 "所有节点 id 都不在本会话近期曝光集合内，未记录任何反馈",
                 details={"skipped": skipped},
             )
-        effect = str(arguments.get("effect") or "helped")
+        resolved = resolve_feedback_tier(
+            effect=arguments.get("effect"),
+            tier=arguments.get("tier"),
+            tier_direction=arguments.get("tier_direction"),
+        )
+        effect_effective = resolved["effect"]
+        tier = resolved["tier"]
         evidence = str(arguments.get("evidence") or "")
         confidence = arguments.get("confidence")
         reason = str(arguments.get("reason") or "")
@@ -324,27 +523,22 @@ class FeedbackService:
             used=used,
             unused=unused,
             rejected=rejected,
-            effect=effect,
+            effect=effect_effective,
+            tier=tier,
+            tier_direction=resolved["tier_direction"],
             evidence=evidence,
             explicit_key=str(idempotency_key) if idempotency_key else None,
         )
-        with self._lock:
-            now = self._clock()
-            self._prune_idempotency(now)
-            existing = self._idempotency.get(key)
-            if existing is not None:
-                replay = dict(existing[0])
-                replay["idempotent_replay"] = True
-                return replay
-            retry_after_s = self._rate_limit_retry_after(session_id, scene, now)
-            if retry_after_s is not None:
-                raise ToolError(
-                    "feedback_rate_limited",
-                    f"反馈请求超过限速窗口，请在 {retry_after_s} 秒后重试",
-                    details={"retry_after_s": retry_after_s},
-                )
+        now = self._clock()
+        window = self._params.get_int("feedback.idempotency_window_seconds")
+        write_service = getattr(self._facade, "write_service", None)
+        actor = getattr(self._facade, "actor", None)
+        using_real = (
+            callable(getattr(write_service, "apply_feedback", None))
+            and callable(getattr(write_service, "peek_feedback_duplicate", None))
+            and actor is not None
+        )
         event: dict[str, Any] = {
-            "feedback_event_id": uuid.uuid4().hex,
             "scene_id": scene,
             "query_id": record.query_id,
             "rcpt": str(rcpt) if rcpt else None,
@@ -352,29 +546,47 @@ class FeedbackService:
             "used": used_eff,
             "unused": unused_eff,
             "rejected": rejected_eff,
-            "effect": effect,
+            "effect": arguments.get("effect"),
+            "tier": arguments.get("tier"),
+            "tier_direction": arguments.get("tier_direction"),
             "evidence": evidence,
             "confidence": confidence,
             "reason": reason,
-            "recorded_at": utc_now_iso(),
+            "idempotency_key": str(idempotency_key) if idempotency_key else None,
+            "exposed_ids": list(record.exposed_ids),
         }
-        try:
-            raw = self._facade.record_feedback(event)
-        except ToolError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - engine failures become structured tool errors
-            engine_code = getattr(exc, "code", None)
-            if isinstance(engine_code, str) and engine_code:
-                raise ToolError(
-                    "feedback_failed",
-                    f"引擎记录反馈失败（{engine_code}）",
-                    details={"stage": "record_feedback", "engine_code": engine_code},
-                ) from exc
-            raise ToolError(
-                "feedback_failed",
-                f"引擎记录反馈失败：{type(exc).__name__}",
-                details={"stage": "record_feedback"},
-            ) from exc
+        if not using_real:
+            event["feedback_event_id"] = "fb_" + hashlib.sha256(f"{key}:{int(now // max(1, window))}".encode()).hexdigest()[:32]
+            if event.get("effect") in (None, ""):
+                event["effect"] = effect_effective
+        with self._lock:
+            if not using_real:
+                self._prune_idempotency(now)
+                existing = self._idempotency.get(key)
+                if existing is not None:
+                    replay = dict(existing[0])
+                    replay["idempotent_replay"] = True
+                    replay["duplicate"] = 1
+                    self._replays += 1
+                    return replay
+                retry_after_s = self._rate_limit_retry_after(session_id, scene, now)
+                if retry_after_s is not None:
+                    raise ToolError(
+                        "feedback_rate_limited",
+                        f"反馈请求超过限速窗口，请在 {retry_after_s} 秒后重试",
+                        details={"retry_after_s": retry_after_s},
+                    )
+            else:
+                peek = write_service.peek_feedback_duplicate(event)
+                if peek is None:
+                    retry_after_s = self._rate_limit_retry_after(session_id, scene, now)
+                    if retry_after_s is not None:
+                        raise ToolError(
+                            "feedback_rate_limited",
+                            f"反馈请求超过限速窗口，请在 {retry_after_s} 秒后重试",
+                            details={"retry_after_s": retry_after_s},
+                        )
+        raw = self._record_with_retry(event, using_real=using_real, write_service=write_service, actor=actor)
         if not isinstance(raw, Mapping):
             raise ToolError("feedback_failed", "引擎反馈结果不是对象", details={"stage": "record_feedback"})
         if "ok" in raw and not raw.get("ok"):
@@ -395,6 +607,30 @@ class FeedbackService:
             for item in engine_skipped:
                 if isinstance(item, Mapping) and (item.get("card_id"), item.get("reason")) not in known:
                     skipped_out.append(dict(item))
+        is_replay = bool(raw.get("idempotent_replay"))
+        raw_applied = raw.get("applied_edges")
+        if not isinstance(raw_applied, list):
+            actions = raw.get("actions")
+            raw_applied = list(actions) if isinstance(actions, list) else []
+        applied_edges = [dict(item) for item in raw_applied if isinstance(item, Mapping)]
+        candidate_ids = raw.get("supersede_candidate_node_ids")
+        if not isinstance(candidate_ids, list):
+            candidate_ids = [*used_eff, *rejected_eff] if tier == "T1" else []
+        correction_required = raw.get("correction_required")
+        if not isinstance(correction_required, bool):
+            correction_required = tier == "T1" and bool(candidate_ids)
+        ledger_event_id = raw.get("ledger_event_id") or raw.get("feedback_event_id") or event.get("feedback_event_id")
+        if not ledger_event_id:
+            ledger_event_id = "fb_" + hashlib.sha256(f"{key}:{int(now // max(1, window))}".encode()).hexdigest()[:32]
+        warnings: list[str] = []
+        raw_warnings = raw.get("warnings")
+        if isinstance(raw_warnings, list):
+            warnings.extend(str(item) for item in raw_warnings)
+        coverage = {
+            "exposed_count": len(record.exposed_ids),
+            "attributed_count": len(attributed),
+            "ratio": (len(attributed) / len(record.exposed_ids)) if record.exposed_ids else 0.0,
+        }
         result: dict[str, Any] = {
             "ok": True,
             "recorded": dict(recorded),
@@ -402,46 +638,122 @@ class FeedbackService:
             "nodes_touched": _as_int(raw.get("nodes_touched"), len(attributed)),
             "edges_strengthened": _as_int(raw.get("edges_strengthened"), 0),
             "edges_weakened": _as_int(raw.get("edges_weakened"), 0),
-            "observe_only": bool(raw.get("observe_only")),
+            "strengthened": _as_int(raw.get("edges_strengthened"), 0),
+            "weakened": _as_int(raw.get("edges_weakened"), 0),
+            "written": not (is_replay or bool(raw.get("duplicate"))),
+            "reason": reason or None,
+            "observe_only": False,
             "error_code": raw.get("error_code"),
-            "duplicate": _as_int(raw.get("duplicate"), 0),
-            "idempotent_replay": False,
+            "duplicate": 1 if (is_replay or raw.get("duplicate")) else 0,
+            "idempotent_replay": is_replay,
+            "tier": str(raw.get("tier") or tier),
+            "effect": effect_effective,
+            "direction": raw.get("direction") if raw.get("direction") is not None else resolved["direction"],
+            "tier_direction": resolved["tier_direction"],
+            "ledger_event_id": ledger_event_id,
+            "applied_edges": applied_edges,
+            "correction_required": correction_required,
+            "supersede_candidate_node_ids": [str(item) for item in candidate_ids],
+            "warnings": warnings,
+            "coverage": coverage,
         }
-        ledger_entry: dict[str, Any] = {
-            "feedback_event_id": event["feedback_event_id"],
-            "recorded_at": event["recorded_at"],
-            "session_id": record.session_id,
-            "scene_id": scene,
-            "query_id": record.query_id,
-            "rcpt": event["rcpt"],
-            "used": used_eff,
-            "unused": unused_eff,
-            "rejected": rejected_eff,
-            "skipped": skipped_out,
-            "effect": effect,
-            "evidence": evidence,
-            "confidence": confidence,
-            "reason": reason,
-            "idempotency_key": key,
-        }
+        if isinstance(raw.get("attribution"), Mapping):
+            result["attribution"] = dict(raw["attribution"])
+        if isinstance(raw.get("forgetting"), Mapping):
+            result["forgetting"] = dict(raw["forgetting"])
+        if not result["idempotent_replay"] and not raw.get("duplicate"):
+            ledger_entry: dict[str, Any] = {
+                "feedback_event_id": ledger_event_id,
+                "ledger_event_id": ledger_event_id,
+                "recorded_at": utc_now_iso(),
+                "session_id": record.session_id,
+                "scene_id": scene,
+                "query_id": record.query_id,
+                "rcpt": event["rcpt"],
+                "used": used_eff,
+                "unused": unused_eff,
+                "rejected": rejected_eff,
+                "exposed_ids": list(record.exposed_ids),
+                "skipped": skipped_out,
+                "effect": effect_effective,
+                "tier": tier,
+                "tier_direction": resolved["tier_direction"],
+                "applied_edges": applied_edges,
+                "correction_required": correction_required,
+                "supersede_candidate_node_ids": [str(item) for item in candidate_ids],
+                "evidence": evidence,
+                "confidence": confidence,
+                "reason": reason,
+                "idempotency_key": key,
+            }
+            try:
+                self._ledger.append(ledger_entry)
+            except OSError:
+                self._mirror_failures += 1
+                warnings.append("ledger_mirror_failed")
+                result["warnings"] = warnings
+        with self._lock:
+            now2 = self._clock()
+            if not using_real:
+                self._idempotency[key] = (dict(result), now2 + window)
+            if not result["idempotent_replay"]:
+                rate_key = (session_id, scene)
+                timestamps = self._rate.get(rate_key, [])
+                timestamps.append(now2)
+                self._rate[rate_key] = timestamps
+            self._requests += 1
+            if result["idempotent_replay"]:
+                self._replays += 1
+        if not result["idempotent_replay"]:
+            self._exposures.mark_received(record.query_id, attributed)
+        return result
+
+    def _record_with_retry(
+        self,
+        event: Mapping[str, Any],
+        *,
+        using_real: bool,
+        write_service: Any,
+        actor: Any,
+    ) -> Mapping[str, Any]:
         try:
-            self._ledger.append(ledger_entry)
-        except OSError as exc:
+            retry_max = int(self._params.get_int("prompt.feedback.retry_max"))
+        except Exception:  # noqa: BLE001 - a broken parameter source must not loop
+            retry_max = 0
+        attempts = 1 + max(0, retry_max)
+        last_exc: Exception | None = None
+        for _attempt in range(attempts):
+            try:
+                if using_real:
+                    raw = write_service.apply_feedback(event, actor=actor)
+                else:
+                    raw = self._facade.record_feedback(event)
+                return raw
+            except Exception as exc:  # noqa: BLE001 - engine failures become structured tool errors
+                last_exc = exc
+                if getattr(exc, "code", None) in ("E_CHANNEL_EVIDENCE_REQUIRED", "E_FEEDBACK_EVENT_INVALID"):
+                    break
+                continue
+        if isinstance(last_exc, ToolError):
+            raise last_exc
+        engine_code = getattr(last_exc, "code", None)
+        if engine_code in ("E_CHANNEL_EVIDENCE_REQUIRED", "E_FEEDBACK_EVENT_INVALID"):
+            raise ToolError(
+                "invalid_argument",
+                str(last_exc),
+                details={"stage": "record_feedback", "engine_code": engine_code, "attempts": attempts},
+            ) from last_exc
+        if isinstance(engine_code, str) and engine_code:
             raise ToolError(
                 "feedback_failed",
-                "反馈已提交引擎，但追加证据账本失败；请检查数据目录写权限",
-                details={"stage": "ledger_append", "reason": type(exc).__name__},
-            ) from exc
-        with self._lock:
-            now = self._clock()
-            window = self._params.get_int("feedback.idempotency_window_seconds")
-            self._idempotency[key] = (dict(result), now + window)
-            rate_key = (session_id, scene)
-            timestamps = self._rate.get(rate_key, [])
-            timestamps.append(now)
-            self._rate[rate_key] = timestamps
-        self._exposures.mark_received(record.query_id, attributed)
-        return result
+                f"引擎记录反馈失败（{engine_code}）",
+                details={"stage": "record_feedback", "engine_code": engine_code, "attempts": attempts},
+            ) from last_exc
+        raise ToolError(
+            "feedback_failed",
+            f"引擎记录反馈失败：{type(last_exc).__name__}",
+            details={"stage": "record_feedback", "attempts": attempts},
+        ) from last_exc
 
     # ------------------------------------------------------------------ helpers
     def _resolve_record(self, query_id: Any, rcpt: Any) -> ExposureRecord | None:
@@ -463,6 +775,8 @@ class FeedbackService:
         unused: list[str],
         rejected: list[str],
         effect: str,
+        tier: str | None = None,
+        tier_direction: str | None = None,
         evidence: str,
         explicit_key: str | None,
     ) -> str:
@@ -477,7 +791,9 @@ class FeedbackService:
                 sorted(used),
                 sorted(unused),
                 sorted(rejected),
+                tier,
                 effect,
+                tier_direction,
                 evidence,
             ]
         canonical = json.dumps(material, ensure_ascii=False, separators=(",", ":"), sort_keys=True)

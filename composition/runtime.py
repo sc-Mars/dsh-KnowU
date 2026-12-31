@@ -39,6 +39,7 @@ class RuntimeBundle:
     server: RuntimeServer
     ledger_path: Path
     on_start: Callable[[], None] | None = None
+    on_stop: Callable[[], None] | None = None
 
     def start(self) -> int:
         port = self.server.start()
@@ -51,6 +52,12 @@ class RuntimeBundle:
         return port
 
     def stop(self) -> None:
+        hook = self.on_stop
+        if hook is not None:
+            try:
+                hook()
+            except Exception:  # noqa: BLE001 - shutdown hooks must not block stopping
+                pass
         self.server.stop()
 
 
@@ -61,6 +68,7 @@ def build_runtime(
     authorized_sessions: Iterable[str] = (),
     status: RuntimeStatus | None = None,
     on_start: Callable[[], None] | None = None,
+    on_stop: Callable[[], None] | None = None,
     model_controls: Any | None = None,
 ) -> RuntimeBundle:
     """Wire the MCP tool dispatcher and loopback HTTP server from app config + M2 parameters.
@@ -106,6 +114,7 @@ def build_runtime(
         server=server,
         ledger_path=ledger_path,
         on_start=on_start,
+        on_stop=on_stop,
     )
 
 
@@ -183,6 +192,7 @@ def build_engine_runtime(
         authorized_sessions=authorized_sessions,
         status=status,
         on_start=on_start,
+        on_stop=facade.on_exit,
         model_controls=model_controls,
     )
     return bundle, facade

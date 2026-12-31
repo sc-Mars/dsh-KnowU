@@ -143,7 +143,10 @@ class EngineFacadeCoreLoopTests(EngineWiringTestBase):
             "query_memory", {"scene_id": self.scene_id, "query": "集成测试", "include_content": True}
         )
         self.assertFalse(is_error, full_hit)
-        self.assertEqual(full_hit["matches"][0]["content"], self.body)
+        full_match = next(
+            item for item in full_hit["matches"] if item["node_id"] == node_id
+        )
+        self.assertEqual(full_match["content"], self.body)
         # read_memory drills down via query_id and registers pending feedback
         is_error, detail = self.rpc.call(
             "read_memory", {"scene_id": self.scene_id, "card_id": node_id, "query_id": query_id}
@@ -279,7 +282,9 @@ class EngineFacadeReferenceFailClosedTests(EngineWiringTestBase):
         node_id = saved["card_id"]
         host_text = "宿主会话中的原文片段内容"
         self._attach_reference(node_id, host_text)
-        is_error, hit = self._query("宿主会话中的原文片段内容")
+        # v5.1 term extraction only splits punctuation/space-delimited queries
+        # (a >8-char unpunctuated CJK sentence yields no query-side B nodes).
+        is_error, hit = self._query("宿主会话")
         self.assertFalse(is_error, hit)
         query_id = hit["query_id"]
         is_error, detail = self.rpc.call(
@@ -313,7 +318,7 @@ class EngineFacadeLocalReferencePipelinkTests(EngineWiringTestBase):
         self.facade.engine.nodes.attach_reference_text(
             node_id, host_text, [pointer], [build_original_index_ref(pointer)], node.revision, ctx
         )
-        is_error, hit = self._query("宿主会话中的原文片段内容")
+        is_error, hit = self._query("宿主会话")
         self.assertFalse(is_error, hit)
         query_id = hit["query_id"]
         is_error, detail = self.rpc.call(

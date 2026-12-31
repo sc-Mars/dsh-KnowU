@@ -6,6 +6,7 @@ from tests.m4.test_engine_wiring import EngineWiringTestBase
 
 
 class ListMemoryArchiveFilterTests(EngineWiringTestBase):
+    overrides = {"retrieval.writeback_terms_enabled": False}
     def _save_node(self, title, content):
         is_error, saved = self._save(title=title, content=content)
         self.assertFalse(is_error, saved)

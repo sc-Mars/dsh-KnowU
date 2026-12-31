@@ -25,6 +25,15 @@ _KNOWN_TABLES_ORDER = {
     "edge_events": "seq",
     "edge_snapshot": "edge_id",
     "edge_event_segments": "record_seq",
+    "node_relation_ops": "op_id",
+    "edge_revocations": "edge_id",
+    "feedback_events": "seq",
+    "edge_exposure_state": "edge_id",
+    "candidate_nodes": "candidate_id",
+    "candidate_events": "seq",
+    "term_keys": "term_key",
+    "anchor_bindings": "anchor_id",
+    "consolidation_jobs": "job_id",
 }
 _REQUIRED_TABLES = tuple(_KNOWN_TABLES_ORDER)
 _EXPECTED_TRIGGERS = {
@@ -51,6 +60,21 @@ _EXPECTED_TRIGGERS = {
     "trg_edge_event_segments_guard_archive_range",
     "trg_edge_event_segments_guard_archive_overlap",
     "trg_edge_event_segments_guard_restore",
+    "trg_edge_revocations_no_update",
+    "trg_edge_revocations_no_delete",
+    "trg_edge_revocations_guard",
+    "trg_node_relation_ops_no_update",
+    "trg_node_relation_ops_no_delete",
+    "trg_node_relation_ops_guard_review",
+    "trg_node_relation_ops_guard_merge_split",
+    "trg_node_relation_ops_guard_keep_batch",
+    "trg_node_relation_ops_guard_promote",
+    "trg_node_relation_ops_guard_history_backfill",
+    "trg_feedback_events_no_update",
+    "trg_feedback_events_no_delete",
+    "trg_candidate_nodes_no_delete",
+    "trg_candidate_events_no_update",
+    "trg_candidate_events_no_delete",
 }
 
 
@@ -193,9 +217,17 @@ class SchemaMigrator:
             report_rel = report_path.relative_to(bank_dir).as_posix()
             applied: list[str] = []
             per_version: list[dict[str, Any]] = []
+            migration_warnings = self._migration_warnings(conn, user_version, target)
             try:
                 for migration in pending:
                     version_started = time.perf_counter()
+                    if migration.requires_fk_off:
+                        # PRAGMA foreign_keys cannot be changed inside a transaction.
+                        # legacy_alter_table keeps ALTER TABLE ... RENAME from reparsing
+                        # still-existing triggers/views that point at the rebuilt table
+                        # while it is temporarily absent (standard SQLite rebuild recipe).
+                        conn.execute("PRAGMA foreign_keys = OFF")
+                        conn.execute("PRAGMA legacy_alter_table = ON")
                     conn.execute("BEGIN IMMEDIATE")
                     try:
                         for statement in split_sql_statements(migration.sql):
@@ -218,6 +250,21 @@ class SchemaMigrator:
                     except Exception:
                         conn.execute("ROLLBACK")
                         raise
+                    finally:
+                        if migration.requires_fk_off:
+                            conn.execute("PRAGMA legacy_alter_table = OFF")
+                            conn.execute("PRAGMA foreign_keys = ON")
+                    if migration.requires_fk_off:
+                        violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+                        if violations:
+                            raise StorageError(
+                                "E_MIGRATION_FOREIGN_KEY_CHECK_FAILED",
+                                "迁移后 foreign_key_check 存在违规",
+                                details={
+                                    "count": len(violations),
+                                    "tables": sorted({str(row[0]) for row in violations}),
+                                },
+                            )
                     applied.append(migration.name)
                     per_version.append({"version": migration.version, "duration_ms": duration_ms})
                 status = "success"
@@ -253,7 +300,7 @@ class SchemaMigrator:
                     "samples": self._compare_samples(samples_before, samples_after),
                     "mapping": {"applied_versions": applied, "per_version": per_version},
                     "unmapped": [],
-                    "warnings": [
+                    "warnings": migration_warnings + [
                         {
                             "code": "migration_failed",
                             "message": type(exc).__name__,
@@ -281,7 +328,7 @@ class SchemaMigrator:
                 "samples": self._compare_samples(samples_before, samples_after),
                 "mapping": {"applied_versions": applied, "per_version": per_version},
                 "unmapped": [],
-                "warnings": [],
+                "warnings": migration_warnings,
                 "rollback": rollback_info,
             }
             _write_json_atomic(report_path, report)
@@ -411,6 +458,34 @@ class SchemaMigrator:
             conn.close()
 
     # --------------------------------------------------------------- internals
+    def _migration_warnings(
+        self, conn: sqlite3.Connection, user_version: int, target: int
+    ) -> list[dict[str, Any]]:
+        """Read-only pre-flight checks that surface data reconciliations in the report."""
+
+        warnings: list[dict[str, Any]] = []
+        if user_version < 3 <= target:
+            tables = set(self._existing_user_tables(conn))
+            if {"edges", "edge_events"} <= tables:
+                columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(edges)").fetchall()}
+                if "status" in columns:
+                    rows = conn.execute(
+                        "SELECT e.id FROM edges e WHERE e.type = 'related' AND e.status = 'active'"
+                        " AND COALESCE((SELECT ev.kind FROM edge_events ev WHERE ev.edge_id = e.id"
+                        " AND ev.kind IN ('edge_archive','edge_restore') ORDER BY ev.seq DESC LIMIT 1), '')"
+                        " = 'edge_archive' ORDER BY e.id"
+                    ).fetchall()
+                    if rows:
+                        warnings.append(
+                            {
+                                "code": "edge_snapshot_reconcile_required",
+                                "message": "v2 edges.status=active 与归档事件矛盾；迁移已追加 edge_restore，"
+                                "相关边快照需 verify_snapshots/rebuild_snapshots 对账重算",
+                                "edge_ids": [str(row["id"]) for row in rows],
+                            }
+                        )
+        return warnings
+
     def _validate_target(self, target: Any) -> int:
         if isinstance(target, bool) or not isinstance(target, int) or not (1 <= target <= LATEST_SCHEMA_VERSION):
             raise StorageError(
@@ -507,11 +582,50 @@ class SchemaMigrator:
     def _sample(self, conn: sqlite3.Connection) -> dict[tuple[str, str], str]:
         existing = set(self._existing_user_tables(conn))
         samples: dict[tuple[str, str], str] = {}
-        for table, id_column in (("nodes", "id"), ("edges", "id")):
+        projections = {
+            "nodes": (
+                "id",
+                "scene_id",
+                "title",
+                "body",
+                "source_kind",
+                "source_refs",
+                "evidence",
+                "reference_text",
+                "reference_pointers",
+                "original_index_refs",
+                "type",
+                "status",
+                "created_at",
+                "updated_at",
+                "revision",
+            ),
+            # v5.1 drops edges.status; compare the retained-column projection so
+            # the report reflects preserved data rather than the intentional
+            # schema projection change.
+            "edges": (
+                "id",
+                "type",
+                "src_id",
+                "dst_id",
+                "evidence",
+                "created_by",
+                "created_at",
+                "updated_at",
+            ),
+        }
+        for table, columns in projections.items():
             if table not in existing:
                 continue
-            for row in conn.execute(f"SELECT * FROM {table} ORDER BY {id_column} LIMIT 3").fetchall():
-                samples[(table, str(row[id_column]))] = sha256_hex(canonical_json(dict(row)))
+            available = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            selected = [column for column in columns if column in available]
+            if not selected:
+                continue
+            rows = conn.execute(
+                f"SELECT {', '.join(selected)} FROM {table} ORDER BY id LIMIT 3"
+            ).fetchall()
+            for row in rows:
+                samples[(table, str(row["id"]))] = sha256_hex(canonical_json(dict(row)))
         return samples
 
     def _compare_samples(

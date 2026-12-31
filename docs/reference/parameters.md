@@ -2,8 +2,8 @@
 
 > 由 `scripts/generate_parameter_reference.py` 从 `m2_memory_policy/parameters/registry.json` 生成；修改参数请改唯一注册表后重跑生成器（`python -m scripts.generate_parameter_reference`）。
 
-- 注册表：`KU-M2-PARAM-REGISTRY` v1.0.0（owner: `m2_memory_policy`）
-- 键总数：149；V1 生效：147；V1 不启用：2（`edge.silent_zero_threshold`, `scene.cross_scene_weight_factor`）
+- 注册表：`KU-M2-PARAM-REGISTRY` v1.1.0（owner: `m2_memory_policy`）
+- 键总数：237；V1 生效：237；V1 不启用：0（无）
 - 来源去重：5 份冻结契约附录原始行 167，按 key 折叠镜像行 18，唯一键 149。
 - 重载语义：`hot` 可经 `ParameterStore.reload()` 生效；`restart` 在下次启动生效（reload 时保留启动值并告警 `PARAM_RESTART_REQUIRED`）。
 
@@ -25,16 +25,16 @@
 | `edge.channel_cap.a` | edge | number | 0.7 | > 0 | restart | 是 | initial | 否 | memory-storage | A 通道（中置信 Agent 语义判断，须证据）单边上限 |
 | `edge.channel_cap.p` | edge | number | 0.3 | 0 < x <= 0.3 | restart | 是 | initial | 否 | memory-storage | P 通道（低置信程序统计信号）单边上限，单点约束 <= 0.3 |
 | `edge.channel_cap.u` | edge | number | 1 | > 0 | restart | 是 | initial | 否 | memory-storage | U 通道（高置信用户显式行为）单边上限 |
-| `edge.channel_step.a` | edge | number | 0.2 | 0 < x <= edge.channel_cap.a | hot | 是 | initial | 否 | write-policy | A 通道单次信号默认饱和步长 |
-| `edge.channel_step.p` | edge | number | 0.05 | 0 < x <= edge.channel_cap.p | hot | 是 | initial | 否 | write-policy | P 通道单次统计信号默认饱和步长 |
-| `edge.channel_step.u` | edge | number | 0.25 | 0 < x <= edge.channel_cap.u | hot | 是 | initial | 否 | write-policy | U 通道单次信号默认饱和步长 |
+| `edge.channel_step.a` | edge | number | 0.2 | 0 < x <= edge.channel_cap.a | hot | 是 | initial | 否 | write-policy | A 通道创建时 edge_signals 的单次默认信号步长（不是 feedback tier 步长；T1–T4 用 feedback.tier.*） |
+| `edge.channel_step.p` | edge | number | 0.05 | 0 < x <= edge.channel_cap.p | hot | 是 | initial | 否 | write-policy | P 通道单次统计信号默认饱和步长（用于创建时 edge_signals 与检索 P 连边增量；不是 feedback tier 步长） |
+| `edge.channel_step.u` | edge | number | 0.25 | 0 < x <= edge.channel_cap.u | hot | 是 | initial | 否 | write-policy | U 通道创建时 edge_signals 的单次默认信号步长（不是 feedback tier 步长；T1–T4 用 feedback.tier.*） |
 | `edge.create_link.enabled` | edge | boolean | true | true\|false | hot | 是 | initial | 否 | write-policy | 节点创建时是否同步执行创建请求携带的 U/A/P 通道赋值（默认 true）；false 仅跳过创建瞬间同步赋值，后续反馈/统计路径仍生效；不是建边总开关 |
 | `edge.edge_floor` | edge | number | 0 | 0 <= x <= 0.2 | hot | 是 | initial | 否 | write-policy | 检索侧可选边分下限（V1 启用，默认 0=关闭）：>0 时仅过滤检索/联想候选中 w < 该值的相关边，不改变存储通道/边生命周期/快照 |
 | `edge.existence_threshold` | edge | number | 0.05 | 0 <= x < edge.w_cap | hot | 是 | initial | 否 | write-policy | 无边判定阈值（V1 启用）：active 相关边存在当且仅当 w >= 阈值；w < 阈值视为无边，不参与检索/传播/注入候选；严格小于边界 |
-| `edge.silent_zero_threshold` | edge | number | 0.05 | 0 <= x <= edge.w_cap | hot | 否 | reserved_v2 | 否 | write-policy | 静默置零阈值（生命周期，v5.1.0+ 才启用）：弱化到 w <= 阈值时置 0 权但保留行；V1 仅登记键名/初值/归属，不读取、不执行静默置零/弱化 |
+| `edge.silent_zero_threshold` | edge | number | 0.05 | 0 <= x <= edge.w_cap | hot | 是 | initial | 否 | write-policy | 静默置零阈值（生命周期）：弱化到 w <= 阈值时置 0 权但保留行；v5.1 启用并接线，可由 settings_set 覆盖（hot）。 |
 | `edge.snapshot.replay_tolerance` | edge | number | 1e-09 | >= 0 | restart | 是 | initial | 否 | memory-storage | 快照/重放通道与权重浮点比较绝对容差；diff=0 指 max_abs_diff <= tolerance 且精确字段相等 |
-| `edge.structural.down_weight` | edge | number | 0.3 | 0 <= x <= 1 | hot | 是 | initial | 否 | write-policy | 结构边向下方向扩散系数（同上）（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖） |
-| `edge.structural.up_weight` | edge | number | 0.8 | 0 <= x <= 1 | hot | 是 | initial | 否 | write-policy | 结构边向上方向扩散系数（由 memory-storage 与 write-policy 共同登记；供检索/传播层消费，写入路径不使用；不用于结构向上排序，排序取两端相关边 w）（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖） |
+| `edge.structural.down_weight` | edge | number | 0.3 | 0 <= x <= 1 | hot | 是 | initial | 否 | write-policy | 结构边向下方向扩散系数，用于扩散与结构查询排序（不改边 w/U/A/P）；v5.1 接线并开放覆盖（hot）。 |
+| `edge.structural.up_weight` | edge | number | 0.8 | 0 <= x <= 1 | hot | 是 | initial | 否 | write-policy | 结构边向上方向扩散系数，用于扩散与结构查询排序（不改边 w/U/A/P）；v5.1 接线并开放覆盖（hot）。 |
 | `edge.w_cap` | edge | number | 0.8 | > 0 | restart | 是 | initial | 否 | memory-storage | 相关边合成强度上限（读时合成公式） |
 | `edge.w_cap_ratio` | edge | number | 0.9 | > 0 | restart | 是 | initial | 否 | memory-storage | 相关边合成比例 |
 | `engine.bind_host` | engine | string | "127.0.0.1" | fixed 127.0.0.1 (loopback only) | restart | 是 | initial | 否 | runtime-interface | 固定回环；禁止非回环值 |
@@ -56,7 +56,7 @@
 | `engine.wake_timeout_ms` | engine | integer | 30000 | 1..3600000 | restart | 是 | initial | 否 | runtime-interface | 唤醒等待引擎就绪超时（毫秒） |
 | `feedback.exposure.max_ids` | feedback | integer | 500 | 1..10000 | restart | 是 | initial | 否 | runtime-interface | 曝光记录保留的节点 id 上限 |
 | `feedback.exposure.window_seconds` | feedback | integer | 86400 | 1..2592000 | restart | 是 | initial | 否 | runtime-interface | 曝光记录有效窗口（秒） |
-| `feedback.idempotency_window_seconds` | feedback | integer | 3600 | 1..604800 | restart | 是 | initial | 否 | runtime-interface | 反馈幂等窗口（秒） |
+| `feedback.idempotency_window_seconds` | feedback | integer | 86400 | 1..604800 | restart | 是 | initial | 否 | runtime-interface | 反馈幂等窗口（秒）；v5.1 默认 86400（24h，restart 生效）。 |
 | `feedback.max_ids_per_request` | feedback | integer | 20 | 1..200 | restart | 是 | initial | 否 | runtime-interface | 单次反馈请求的节点 id 上限 |
 | `feedback.rate_limit.max_requests` | feedback | integer | 60 | 1..100000 | restart | 是 | initial | 否 | runtime-interface | 反馈限速窗口内最大请求数 |
 | `feedback.rate_limit.window_seconds` | feedback | integer | 3600 | 1..86400 | restart | 是 | initial | 否 | runtime-interface | 反馈限速窗口长度（秒） |
@@ -78,7 +78,7 @@
 | `inject.source_allow` | inject | array<enum> | ["user_direct","user_confirmed"] | 唯一元素，取值∈{user_direct,user_confirmed,agent_inferred,external_import} | hot | 是 | initial | 否 | write-policy | 自动注入允许的来源类别集合（默认仅前两类用户直接告知/用户确认过）；未允许类别标注类别但不自动注入、不阻断主动查询 |
 | `inject.visible_enabled` | inject | boolean | true | true\|false | hot | 是 | initial | 否 | write-policy | 注入可见开关（默认开启可关闭）：false 时不输出记忆标题块与身份行，仅按 session_summary.enabled 输出 1 行会话结束计数摘要 |
 | `mcp.tools.memory_feedback.enabled` | mcp | boolean | true |  | restart | 是 | initial | 否 | runtime-interface | 默认开启；false 时快照 conditional 求值为不在线 |
-| `mcp.tools.unwired.enabled` | mcp | boolean | false |  | restart | 是 | initial | 否 | runtime-interface | 默认 false：未接线占位工具（22 个）不在 tools/list 暴露给模型；仅调试/兼容时设为 true 可重新发现（调用仍返回未接入） |
+| `mcp.tools.unwired.enabled` | mcp | boolean | false |  | restart | 是 | initial | 否 | runtime-interface | 默认 false：仍未接线的 12 个占位工具不在 tools/list 暴露给模型；仅调试/兼容时设为 true 可重新发现（调用仍返回未接入） |
 | `model.embedding.circuit.cooldown_ms` | model | integer | 30000 | 100..3600000 | hot | 是 | initial | 否 | retrieval | 熔断冷却期；冷却后探测成功即恢复语义 |
 | `model.embedding.circuit.failure_threshold` | model | integer | 3 | 1..20 | hot | 是 | initial | 否 | retrieval | 推理/加载连续失败熔断阈值 |
 | `model.embedding.connect_timeout_ms` | model | integer | 10000 | 100..600000 | hot | 是 | initial | 否 | retrieval | 模型下载连接超时 |
@@ -114,14 +114,14 @@
 | `paths.internal_token_file` | paths | string | "{data_root}/internal_token" |  | restart | 是 | initial | 否 | runtime-interface | 首启生成随机内部 token；仅属主可读 |
 | `paths.port_file` | paths | string | "{data_root}/engine_port" |  | restart | 是 | initial | 否 | runtime-interface | 纯 ASCII 十进制端口数字，允许一个可选结尾换行 |
 | `paths.selfcheck_file` | paths | string | "{data_root}/connect/selfcheck.json" |  | restart | 是 | initial | 否 | runtime-interface | 连接自检结果 JSON 文件相对 data_root 的路径模板 |
-| `prompt.feedback.retry_max` | prompt | integer | 1 | 0..3 | restart | 是 | initial | 是 | plugin-access | memory_feedback 回写失败的最多重试次数；不阻塞主回答（v5.0.0 未接线：仅登记默认值，不可通过 settings_set 修改，修改不生效；后续版本接线后再开放覆盖） |
+| `prompt.feedback.retry_max` | prompt | integer | 1 | 0..3 | restart | 是 | initial | 是 | plugin-access | memory_feedback 回写失败的最多重试次数；不阻塞主回答。v5.1 接线并开放覆盖（restart 生效）。 |
 | `prompt.stable_core.max_chars` | prompt | integer | 1600 | 1..20000 | hot | 是 | initial | 是 | plugin-access | 稳定核心渲染文本的字符上限（含标题与段落，不含托管标记与版本行）；按 Unicode 码点，超限时在 Python 引擎与插件 JS 两侧一致截断并告警（默认 1600，当前默认渲染 1599）；hot：下一次 MCP initialize / 托管块刷新即生效 |
 | `reference.index.rebuild_batch_size` | reference | integer | 64 | 1..1000 | hot | 是 | initial | 否 | retrieval | 节点级参考原文索引条目重建/回填批大小 |
 | `reference.readback.host_timeout_ms` | reference | integer | 3000 | 50..60000 | hot | 是 | initial | 否 | retrieval | 宿主原文回读超时 |
 | `reference.readback.verify_host` | reference | boolean | true |  | hot | 是 | initial | 否 | retrieval | 回读默认同时经 HostOriginalReader 校验宿主明文；false 仅关闭宿主回读，本地归档哈希校验仍强制 |
 | `reference.slice.max_chars` | reference | integer | 2000 | 1..2000 | hot | 是 | initial | 是 | retrieval | 原文命中片段切片/留档最大长度；须 <= node.reference_text.max_chars；与 memory-storage 2000 初值对齐，可据实测校准 |
 | `reference.slice.prefer_natural_boundary` | reference | boolean | true |  | hot | 是 | initial | 否 | retrieval | 切片优先按消息/turn 自然边界，再按最大长度切 |
-| `scene.cross_scene_weight_factor` | scene | number | null | 0 < x <= 1 | restart | 否 | pending_calibration | 否 | memory-storage | 跨场景命中略降权系数，仅对 scene_id 非空且不同于当前场景的节点生效；PRD 明文初值待参数表/开发实测标定，本契约不预设数值，运行期不得硬编码兜底 |
+| `scene.cross_scene_weight_factor` | scene | number | 0.8 | 0 < x <= 1 | restart | 是 | initial | 是 | memory-storage | 跨场景命中略降权系数，仅对 scene_id 非空且不同于当前场景的节点生效；v5.1 启用，初值 0.8（可校准占位，待用户确认），运行期不再硬编码兜底。 |
 | `search.action.window_seconds` | search | integer | 86400 | 60..86400 | hot | 是 | initial | 否 | retrieval | query_id 有效期/动作关联窗口；须 <= feedback.exposure.window_seconds |
 | `search.candidate.top_k` | search | integer | 30 | 1..500 | hot | 是 | initial | 是 | retrieval | 每路召回进入融合的候选上限；须 >= search.result.top_k |
 | `search.feedback.counter_query_enabled` | search | boolean | true |  | hot | 是 | initial | 否 | retrieval | 待反馈计数查询接口开关 |
@@ -160,6 +160,94 @@
 | `write.low_quality.placeholder_bodies` | write | array<string> | ["待补充","待定","TODO","TBD","..."] | 非空字符串数组（元素非空） | hot | 是 | initial | 否 | write-policy | 占位正文词表；归一化后相等触发 quality.body_placeholder（默认 warn） |
 | `write.title.generic_titles` | write | array<string> | ["笔记","记录","备忘","其他","杂项","待补充","总结"] | 非空字符串数组（元素去重） | hot | 是 | initial | 否 | write-policy | 标题空泛词表；归一化后命中的标题触发 write.title_specific（默认 warn） |
 | `write.title.min_chars` | write | integer | 2 | 1..64 且 <= node.title.max_chars | hot | 是 | initial | 否 | write-policy | 标题最小 Unicode code point 数；短于该值触发 write.title_specific（默认 warn） |
+| `feedback.tier.t1.magnitude` | feedback | number | 0.1 | 0.08..0.12 | hot | 是 | initial | 否 | v5.1-spec | T1 纠正强负，逐通道饱和扣减 |
+| `feedback.tier.t2.magnitude` | feedback | number | 0.06 | 0.05..0.08 | hot | 是 | initial | 否 | v5.1-spec | T2 显式采纳 U+ |
+| `feedback.tier.t3.magnitude` | feedback | number | 0.04 | 0.03..0.05 | hot | 是 | initial | 否 | v5.1-spec | T3 A± |
+| `feedback.tier.t4.magnitude` | feedback | number | 0.02 | 0.01..0.05 | hot | 是 | initial | 否 | v5.1-spec | T4 弱正 A+ |
+| `feedback.max_edges_per_update` | feedback | integer | 20 | 1..200 | hot | 是 | initial | 否 | v5.1-spec | 单次通道更新边数上限 |
+| `feedback.attribution.path_decay` | feedback | number | 0.5 | 0 < x <= 1 | hot | 是 | initial | 否 | v5.1-spec | 路径归因每跳衰减 |
+| `feedback.attribution.max_hops` | feedback | integer | 4 | 1..20 | hot | 是 | initial | 否 | v5.1-spec | 路径归因最大跳数 |
+| `evo_enabled` | edge | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 遗忘总开关默认开 |
+| `edge.evo_consecutive_n` | edge | integer | 3 | 2..20 | hot | 是 | initial | 否 | v5.1-spec | 连续 n 次曝光未采纳后弱化 |
+| `edge.evo_weaken_step` | edge | number | 0.02 | 0 < x <= 0.2 | hot | 是 | initial | 否 | v5.1-spec | 弱化扣减步长 |
+| `edge.history_u_cap` | edge | number | 0.5 | 0..1 | hot | 是 | initial | 否 | v5.1-spec | history_backfill 弱 U 上限 |
+| `edge.structural.auto_maintain_enabled` | edge | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 锚点间结构边自动维护 |
+| `search.keyword.enabled` | search | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 关键词路开关 |
+| `search.keyword.timeout_ms` | search | integer | 1000 | 50..60000 | hot | 是 | initial | 否 | v5.1-spec | 关键词/别名种子路超时 |
+| `search.fusion.time_weight` | search | number | 0.3 | 0..10 | hot | 是 | initial | 是 | v5.1-spec | 时间路融合权重初值 |
+| `search.fusion.structural_weight` | search | number | 0.3 | 0..10 | hot | 是 | initial | 是 | v5.1-spec | 结构路融合权重初值 |
+| `search.time.enabled` | search | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 时间检索开关 |
+| `search.time.window_days` | search | integer | 30 | 1..3650 | hot | 是 | initial | 是 | v5.1-spec | 时间窗天数初值 |
+| `search.time.decay_per_day` | search | number | 0.02 | 0..1 | hot | 是 | initial | 是 | v5.1-spec | 时间排序衰减初值，不改 U/A/P |
+| `search.structural.enabled` | search | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 结构检索开关 |
+| `search.structural.max_depth` | search | integer | 3 | 1..10 | hot | 是 | initial | 否 | v5.1-spec | 结构查询最大深度 |
+| `search.structural.max_display_paths` | search | integer | 3 | 1..10 | hot | 是 | initial | 否 | v5.1-spec | 结构路径最多展示条数 |
+| `search.related.enabled` | search | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 相关检索开关 |
+| `search.related.restart_alpha` | search | number | 0.15 | 0.05..0.35 | hot | 是 | initial | 是 | v5.1-spec | 阻尼 alpha 初值 |
+| `search.related.max_iters` | search | integer | 20 | 1..200 | hot | 是 | initial | 否 | v5.1-spec | 阻尼迭代上限 |
+| `search.related.epsilon` | search | number | 0.0001 | 0 < x <= 0.1 | hot | 是 | initial | 否 | v5.1-spec | 阻尼收敛阈值 |
+| `search.related.fanout` | search | integer | 50 | 10..100 | hot | 是 | initial | 是 | v5.1-spec | 阻尼扇出上限 |
+| `search.related.lambda` | search | number | 0.35 | 0..1 | hot | 是 | initial | 否 | v5.1-spec | assoc_lambda 映射 |
+| `search.related.mu` | search | number | 0.05 | 0..1 | hot | 是 | initial | 否 | v5.1-spec | assoc_mu 映射 |
+| `search.related.diversity_weight` | search | number | 0.2 | 0..1 | hot | 是 | initial | 否 | v5.1-spec | 多样性权重 |
+| `search.related.validity_weight` | search | number | 0.2 | 0..1 | hot | 是 | initial | 否 | v5.1-spec | 有效性权重 |
+| `search.related.max_nodes` | search | integer | 20000 | 100..1000000 | hot | 是 | initial | 否 | v5.1-spec | 阻尼最大节点护栏 |
+| `search.assoc.budget_ms` | search | integer | 300 | 10..100000 | hot | 是 | initial | 否 | v5.1-spec | 相关检索总预算 |
+| `search.assoc.damping_budget_ms` | search | integer | 200 | 1..100000 | hot | 是 | initial | 否 | v5.1-spec | L0 B 时间片 |
+| `search.assoc.a_budget_ms` | search | integer | 100 | 1..100000 | hot | 是 | initial | 否 | v5.1-spec | L1 A 独立时间片 |
+| `search.candidate.threshold` | search | number | 0.05 | 0..1 | hot | 是 | initial | 是 | v5.1-spec | 候选阈值初值 |
+| `search.candidate.cap` | search | integer | 100 | 20..500 | hot | 是 | initial | 是 | v5.1-spec | 候选上限初值 |
+| `search.explore.enabled` | search | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 探索配额开关 |
+| `search.explore.quota_ratio` | search | number | 0.15 | 0.1..0.2 | hot | 是 | initial | 是 | v5.1-spec | 探索配额比例初值 |
+| `search.explore.budget_ms` | search | integer | 30 | 2..1000 | hot | 是 | initial | 否 | v5.1-spec | 探索预算毫秒 |
+| `search.query_opt.enabled` | search | boolean | false | true\|false | hot | 是 | initial | 否 | v5.1-spec | 查询优化/RRF 正式启用，默认 false |
+| `search.query_opt.observe` | search | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 关闭正式启用时影子观测 |
+| `search.query_opt.extract_enabled` | search | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 六要素/查询改写抽取开关 |
+| `search.query_opt.max_rewrites` | search | integer | 3 | 1..20 | hot | 是 | initial | 否 | v5.1-spec | 最大改写数 |
+| `search.query_opt.max_terms` | search | integer | 8 | 1..50 | hot | 是 | initial | 否 | v5.1-spec | 多词最大词数 |
+| `search.query_opt.per_term_top_k` | search | integer | 10 | 1..100 | hot | 是 | initial | 否 | v5.1-spec | 单路 top-k |
+| `search.query_opt.task_fields` | search | array<enum> | ["意图","动作","对象","约束","角色","风险"] | array<enum>(意图\|动作\|对象\|约束\|角色\|风险)，1..6 个，unique | hot | 是 | initial | 否 | v5.1-spec | 任务六要素字段开关 |
+| `search.rrf.k` | search | integer | 60 | 1..1000 | hot | 是 | initial | 否 | v5.1-spec | RRF k |
+| `supersede_search.enabled` | supersede_search | boolean | false | true\|false | hot | 是 | initial | 否 | v5.1-spec | 替代链检索开关，默认关 |
+| `supersede_search.max_hops` | supersede_search | integer | 20 | 1..100 | hot | 是 | initial | 否 | v5.1-spec | 替代链最大追溯层数 |
+| `scene.route.enabled` | scene | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 场景软路由开关 |
+| `scene.route.max_fused_scenes` | scene | integer | 5 | 1..50 | hot | 是 | initial | 否 | v5.1-spec | 融合场景数上限 |
+| `scene.route.current_session_weight` | scene | number | 1.5 | 0..10 | hot | 是 | initial | 否 | v5.1-spec | 当前 session 场景权重 |
+| `scene.route.cross_scene_enabled` | scene | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 跨场景 fan-out 开关 |
+| `retrieval.writeback_terms_enabled` | retrieval | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | T10 抽词回写独立开关，默认开无影子 |
+| `retrieval.writeback_terms_first_round_enabled` | retrieval | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | M-160 暂定：T10 首轮也运行 |
+| `term_extract.max_terms_per_query` | term_extract | integer | 8 | 1..50 | hot | 是 | initial | 否 | v5.1-spec | 单查询最大抽词数 |
+| `term_extract.normalize.traditional_simplified` | term_extract | boolean | false | true\|false | hot | 是 | initial | 否 | v5.1-spec | 繁简转换，默认 false；内置固定小表 |
+| `concept.promote_enabled` | concept | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 概念升格动作开关 |
+| `concept.promote_min_refs` | concept | integer | 2 | 2..20 | hot | 是 | initial | 否 | v5.1-spec | 同一名词引用节点数阈值，不要求跨会话 |
+| `concept.promote_edge_type` | concept | enum | "none" | enum(none) | hot | 是 | initial | 否 | v5.1-spec | M-158 钩子；v5.1 仅允许 none，不自动写边 |
+| `capture.log_layer` | capture | boolean | false | true\|false | hot | 是 | initial | 否 | v5.1-spec | 原始日志层捕获，默认 false；开启需用户书面确认 |
+| `candidate.queue_max` | candidate | integer | 500 | 1..100000 | hot | 是 | initial | 否 | v5.1-spec | 候选队列上限 |
+| `candidate.expire_warn_days` | candidate | integer | 30 | 1..3650 | hot | 是 | initial | 否 | v5.1-spec | 超期提示天数，仅提示不自动删 |
+| `candidate.batch_confirm_max` | candidate | integer | 10 | 1..100 | hot | 是 | initial | 否 | v5.1-spec | 批量确认上限 |
+| `candidate.batch_submit_max` | candidate | integer | 10 | 1..100 | hot | 是 | initial | 否 | v5.1-spec | 批量打标提交上限 |
+| `consolidate.enabled` | consolidate | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 巩固管道开关 |
+| `consolidate.on_exit_enabled` | consolidate | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 退出触发持久化/执行 |
+| `consolidate.batch_size` | consolidate | integer | 20 | 1..500 | hot | 是 | initial | 否 | v5.1-spec | 每批处理条数 |
+| `consolidate.max_extract` | consolidate | integer | 20 | 1..200 | hot | 是 | initial | 否 | v5.1-spec | 每批最大提取数 |
+| `consolidate.max_concurrency` | consolidate | integer | 1 | 1..8 | restart | 是 | initial | 否 | v5.1-spec | 并发 worker 数 |
+| `consolidate.timeout_ms` | consolidate | integer | 30000 | 100..600000 | hot | 是 | initial | 否 | v5.1-spec | 单批超时 |
+| `consolidate.dedupe_window_seconds` | consolidate | integer | 3600 | 60..604800 | hot | 是 | initial | 否 | v5.1-spec | 重跑幂等去重窗口 |
+| `anchor.max_per_session` | anchor | integer | 16 | 1..1000 | hot | 是 | initial | 是 | v5.1-spec | 会话层上限暂定初值（待用户确认） |
+| `anchor.max_per_ide` | anchor | integer | 64 | 1..10000 | hot | 是 | initial | 是 | v5.1-spec | IDE 层上限暂定初值（待用户确认） |
+| `anchor.max_per_global` | anchor | integer | 256 | 1..100000 | hot | 是 | initial | 是 | v5.1-spec | 全局层上限暂定初值（待用户确认） |
+| `anchor.create_rate_per_day` | anchor | integer | 50 | 1..10000 | hot | 是 | initial | 否 | v5.1-spec | 每场景每日创建上限 |
+| `anchor.overflow_policy` | anchor | enum | "archive_lru" | enum(archive_lru,reject_new) | hot | 是 | initial | 是 | v5.1-spec | 超限策略暂定 archive_lru（零删除可恢复），待用户确认 |
+| `dup_check.patrol_enabled` | dup_check | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 只读巡检开关 |
+| `dup_check.patrol_interval_days` | dup_check | integer | 7 | 1..365 | hot | 是 | initial | 否 | v5.1-spec | 巡检周期天数 |
+| `dup_check.report_dir` | dup_check | string | "{data_root}/patrol" |  | hot | 是 | initial | 否 | v5.1-spec | 巡检报告目录（路径模板） |
+| `dup_check.review_sample_groups` | dup_check | integer | 20 | 0..1000 | hot | 是 | initial | 否 | v5.1-spec | 抽样人工复核组数 |
+| `dup_check.review_agreement_threshold` | dup_check | number | 0.8 | 0..1 | hot | 是 | initial | 否 | v5.1-spec | 抽样复核一致率阈值 |
+| `maintenance.batch_max_nodes` | maintenance | integer | 200 | 1..1000 | hot | 是 | initial | 否 | v5.1-spec | 批治理/历史回填每批节点上限 |
+| `inject.hierarchy.enabled` | inject | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 层级摘要注入开关 |
+| `inject.hierarchy.max_items` | inject | integer | 5 | 1..50 | hot | 是 | initial | 否 | v5.1-spec | 层级摘要注入条数上限 |
+| `inject.hierarchy.max_members` | inject | integer | 20 | 1..200 | hot | 是 | initial | 否 | v5.1-spec | 层级摘要成员上限 |
+| `inject.hierarchy.max_levels` | inject | integer | 3 | 1..10 | hot | 是 | initial | 否 | v5.1-spec | 层级摘要层级上限 |
 
 ## 跨键约束
 

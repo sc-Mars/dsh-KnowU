@@ -541,7 +541,7 @@ class StorageOperationTests(unittest.TestCase):
         self.assertTrue((destination / "backup_manifest.json").is_file())
         manifest = json.loads((destination / "backup_manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["backup_id"], backup["backup_id"])
-        self.assertEqual(manifest["source_schema_version"], 2)
+        self.assertEqual(manifest["source_schema_version"], 5)
         self.assertEqual(manifest["database"]["integrity_check"], "ok")
         import hashlib
 
@@ -561,7 +561,7 @@ class StorageOperationTests(unittest.TestCase):
         backup_conn = sqlite3.connect(str(destination / "main.knowu.db"))
         try:
             self.assertEqual(backup_conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-            self.assertEqual(backup_conn.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(backup_conn.execute("PRAGMA user_version").fetchone()[0], 5)
             self.assertEqual(backup_conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], 2)
             self.assertEqual(backup_conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0], 1)
             self.assertEqual(backup_conn.execute("SELECT COUNT(*) FROM edge_snapshot").fetchone()[0], 1)

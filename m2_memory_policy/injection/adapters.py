@@ -56,4 +56,13 @@ class EngineInjectionStorageAdapter:
     def active_node_ids(self) -> Iterable[str]:
         # INJ-09: statistics count every active node, anchors included (anchor_nodes is
         # derived by the anchor:v1: id prefix in stats_from_active_ids).
-        return [node.id for node in self._engine.nodes.list(status="active")]
+        # v5.1: derived superseded and empty-body retrieval-event term shells are
+        # not effective knowledge and therefore not counted.
+        return [
+            node.id
+            for node in self._engine.nodes.list(effective_status="active")
+            if not (
+                getattr(node, "source_kind", "") == "retrieval_event"
+                and not str(getattr(node, "body", "") or "").strip()
+            )
+        ]

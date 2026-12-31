@@ -1,6 +1,6 @@
 # 架构概览
 
-KnowU v5.0.0 是本地优先的个人记忆与知识服务：一个 DSH 插件（含随包分发的 Python 引擎源码）+ 一个本机 Python 引擎 + 一个仅含第三方运行环境的便携运行时。
+KnowU v5.1.0 是本地优先的个人记忆与知识服务：一个 DSH 插件（含随包分发的 Python 引擎源码）+ 一个本机 Python 引擎 + 一个仅含第三方运行环境的便携运行时。
 KnowU 自身只在本机存储与回环通信、无额外上报；由 KnowU 发起的出网只有模型下载与首次运行时下载（白名单）。但记忆标题/正文被宿主 Agent 选入上下文后会随宿主对话进入所配置模型（若为云端模型，模型提供方会收到，属宿主通道，KnowU 不能控制宿主传输）。
 
 ## 1. 分层与组件
@@ -35,7 +35,7 @@ Python 引擎 (composition.engine_server)
    - 单一参数源：`m2_memory_policy/parameters/registry.json`（`note_taking.*` 12 键，全部 hot/overridable）。
    - 规则渲染器：`m4_channels_hosts/mcp/note_rules.py`（Python）与由 CT-03 同源生成的 `plugin/generated/stable-core.mjs`（JS），从参数源渲染「主动记笔记」规则段（确定性、字节稳定、带 `rule_version`/`prompt_template_version` 行；渲染失败降级安全默认并告警；`enabled=false` 省略该段）。
    - 动态注入与生效时机：MCP `instructions`（`ToolCatalog.instructions()` 每次读取当前 `ParameterStore`）在下一次 `initialize` 时热重载更新；`AGENTS.md` 托管块由 DSH 插件自动刷新（`plugin/lib/managed-block-refresh.mjs`，由 `index.mjs` 挂接）——插件启动/重载后异步刷新一次；下一次新 DSH 会话创建时（`agent/created`，会话就绪前）刷新；已开会话在下一轮用户输入开始（step 1）时微任务检查刷新（不阻塞当轮，step≥2 不触发；当轮是否已读旧块取决于宿主提示拼装时机，至少下一轮/下一会话可见）。仅当渲染内容相对现有托管块有变化时才写：写前备份、锁内原子替换；参数/内容未变时不写（字节稳定、无备份）；读取/渲染/锁失败时保留旧块并告警，不阻塞会话。自动刷新不会创建或修复缺失/结构异常的托管块——初始接入或结构异常仍需显式 `dsh-knowu-access apply`。`settings_*` 修改其他 `note_taking.*` 自动递增 `rule_version`。
-3. **检索**：`query_memory`（v5.0.0 为关键词/语义两路节点召回与融合，默认最多 30 条；`include_content=false` 时 `content` 为简单档简短预览（按 `search.snippet.head_chars/tail_chars` 首尾截取，正文长度不超过两者之和时预览即全文，不保证不下发全文；不默认强制下发完整正文）；两档返回：简单档预览 + 按 id 取完整正文/参考原文。时间/结构/相关/替代边链式四类检索归 v5.1.0，本版不交付）。
+3. **检索**：`query_memory`（v5.1.0 支持关键词/语义/时间/结构四类召回与相关边阻尼扩散、替代边链式检索、多路种子独立超时与场景软路由；默认最多 30 条；`include_content=false` 时 `content` 为简单档简短预览（按 `search.snippet.head_chars/tail_chars` 首尾截取，正文长度不超过两者之和时预览即全文，不保证不下发全文；不默认强制下发完整正文）；两档返回：简单档预览 + 按 id 取完整正文/参考原文；`include_low_weight=true` 返回低权/静默 related 边审计）。
 4. **反馈**：`memory_feedback` 按 `rcpt`/`query_id` 归因到本轮曝光，更新边/通道权重。
 5. **治理**：归档/恢复（`archive_memory`，旧名 `delete_memory` 仅作 deprecated 兼容别名；`restore_memory`，旧名 `restore_card`；preview → 一次性 confirm token → 调用者按确认流程执行 → 审计；`confirmed_by` 是模型声明的语义字段，不是宿主认证）、迁移（单事务、校验和、备份/回滚）、导入导出。
 6. **修订与替代**：`update_memory` 原地修订同一节点（id 不变、revision 递增；默认旧正文不留可检索版本，审计仅记操作 id/actor/时间/before-after sha256/revision，`update.keep_previous_body=true` 时旧正文只写审计日志仍不参与检索/注入）；纠正/否定/过时用 `save_memory` 新建节点 + `duplicate_decision.action=supersede` 创建旧→新替代边，旧节点不删除、可回溯（KU-PRD-C-6002）。

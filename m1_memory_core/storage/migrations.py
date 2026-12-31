@@ -8,11 +8,14 @@ from importlib import resources
 
 from .pure import sha256_hex
 
-LATEST_SCHEMA_VERSION = 2
+LATEST_SCHEMA_VERSION = 5
 MIGRATION_RESOURCE_DIR = "migrations"
 _CATALOG = (
     (1, "0001_initial_v5", "0001_initial_v5.sql"),
     (2, "0002_edge_event_archive_segments", "0002_edge_event_archive_segments.sql"),
+    (3, "0003_edge_lifecycle_and_relations", "0003_edge_lifecycle_and_relations.sql"),
+    (4, "0004_feedback_ledger", "0004_feedback_ledger.sql"),
+    (5, "0005_governance_stores", "0005_governance_stores.sql"),
 )
 
 
@@ -23,6 +26,7 @@ class Migration:
     filename: str
     sql: str
     checksum: str
+    requires_fk_off: bool = False
 
 
 def load_migrations() -> tuple[Migration, ...]:
@@ -39,6 +43,7 @@ def load_migrations() -> tuple[Migration, ...]:
                 filename=filename,
                 sql=data.decode("utf-8"),
                 checksum=sha256_hex(data),
+                requires_fk_off=(version == 3),
             )
         )
     return tuple(result)

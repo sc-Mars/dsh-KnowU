@@ -1,5 +1,43 @@
 # Changelog
 
+## 5.1.0 – 2027-01-01
+
+v5.1.0 是 v5 的完整记忆范围（V2）版本：在 V1 长期记忆基础上补齐替代/合并/拆分与回滚、反馈与遗忘、候选与巩固、词/概念与结构边、四类检索、原文日志溯源与同标题批治理。本条目记录候选实现与验收状态；截至整理时 v5.1.0 尚未发布，实际发布状态以 npm 与 GitHub Release 为准。验证：Python 全量 973 项 OK（skipped=1）、Node 91 项（90 pass / 1 skip / 0 fail）、四个生成器 `--check` 均 FRESH、`verify_runtime_surfaces` 11/11 PASS、README 文档同步（静态与工作区）通过、npm 包 295 个成员且无禁用内容、`git diff --check` 通过、wheel 构建与导入冒烟通过；55 条验收矩阵为 46 PASS / 9 PASS_WITH_EXCEPTION / 0 FAIL。真实 dsh-dev Web 端到端完成 3 个会话、30 次记忆工具调用与 12 条清单截图，验证保存/检索/反馈/候选打标确认及跨两次重启持久化；干净首启完成真实 ModelScope `scMars` 运行时下载（270,011,845B、SHA-256 一致、26,824 个文件）、首条消息不阻塞、3 次真实 Web 停止（均为用户中止）、默认模型源与 ModelScope-only 下载并自动 `ready`（12/12 校验）。
+
+### 新增与接线
+
+- **V2 完整记忆范围**：替代（supersede）、合并（merge）、拆分（split）与原子回滚（关系操作记录 + 故障注入无半提交）；边生命周期改为事件化零删除（不物理删除边/事件/操作记录，仅撤销事件）；反馈账本先账后改、持久幂等与确定性回放；T1–T7 分级反馈、弱化与静默归零/恢复；候选队列与持久巩固；词/概念与抽词回写；结构边/锚点治理与层级摘要；关键词/语义/时间/结构四类检索、替代链、多路种子、场景软路由与 L0–L3 阻尼降级；原文日志索引、双层 `log_search` 与四元出处溯源；同标题巡检、批治理与维护工具。
+- **工具面 43→44**：新增只读 `log_search`（记忆层 + DSH 宿主原文日志层统一查询；默认 `capture.log_layer=false` 时只回记忆层并显式 `degraded=true` / `degraded_reasons=["log_layer_disabled"]`；不签发 query_id、不写曝光、不触发 P 连边/抽词回写）。默认 `tools/list` 21→32（28 规范 + 4 兼容别名）；全目录 43→44；未接线占位 22→12（仍由 `mcp.tools.unwired.enabled=false` 默认隐藏）。
+- **10 个占位接线为真实实现**：`label_pending` / `label_submit` / `label_confirm`（候选队列读取、打标、confirm/reject 准入，`label_confirm` 新增 `decision`/`reason`，confirm 需 `user_confirmed=true` 且经完整写门）、`consolidate`（持久 consolidation_jobs 入队/处理，退出 hook drain/persist）、`maintenance_preview` / `maintenance_apply` / `maintenance_rollback`（op 12 值枚举含 `rollback`/`history_backfill`，preview→一次性 token→apply/dry-run rollback）、`memory_merge` / `memory_split`（新契约：结果新节点、旧节点 archived、每旧→新一条 supersede 边、preview→token→confirmed_by，旧占位字段不兼容并拒绝）、`memory_duplicate_check`（只读同标题/近似查重）。
+- **反馈闭环 T1–T7**：账本先行、持久幂等（默认 24h 窗口）、U/A/P 统一策略与四档幅度、确定性回放、历史弱 U 回填（`history_backfill` 维护批）、`memory_feedback` 支持 `tier`/`tier_direction` 与回执 `ledger_event_id`/`applied_edges`/`correction_required` 等；生产 `write.apply_feedback` 走 ForgettingService：弱化后同事务静默归零、低权审计（`query_memory(include_low_weight=true)`）与正向恢复。
+- **检索扩容**：关键词/语义/时间/结构四类模式、多路种子（keyword/semantic/alias 并行且单路超时隔离）、相关边带重启阻尼扩散与 L0–L3 降级预算、替代边链式检索、场景软路由/当前会话加权/融合上限、RRF 影子观测、`retrieval` 元数据与匹配项 additive 字段；`query_memory` 生产装配 RelatedExpansionAdapter、SeedCollector 与 T10/原文 P 端口。
+- **存储与治理**：迁移 0003/0004/0005（边零删除事件化生命周期/撤销表、反馈账本与曝光状态、候选/巩固/词键/锚点绑定表），`LATEST_SCHEMA_VERSION` 2→5；关系操作记录与 merge/split/rollback；锚点治理（分层上限/日限速/archive_lru 或 reject_new）与结构边自动维护 hook、层级摘要与旧层级迁移；同标题三选一（keep/supersede/merge）、存量判读批治理与回滚；候选队列与持久巩固；词/概念节点与抽词回写；DSH 原文索引、双层 log_search、四元出处溯源。
+- **参数唯一源**：149→237 键（+88 新键，全部 V1 生效；6 项既有键启用/改默认；`wired=false` 仅剩 7 个 `engine.*` 预留；可校准 28 键）；`mcp.tools.unwired.enabled` 描述 22→12；`edge.channel_step.*` 语义收窄为创建时信号与检索 P 增量；`docs/reference/parameters.md` 与 `plugin/generated/parameters.mjs` 自动重生成。
+- **契约与打包**：CT-1 冻结版本 `v5.1.0-1` / `KU-RT-CONTRACT-v5.1.0-rt1`，含 `breaking_changes: CT1-BC-01`（仅 memory_merge/memory_split 新契约，其余既有已接线工具 additive-only）；CT-2 路由仍 8 条、响应 additive；运行时接口附录追加 v5.1 事实区块；`pyproject.toml` 补齐 forgetting/terms/concepts/candidates/consolidation/duplicates/provenance 子包；`components.json` 补齐对应组件声明；插件随包引擎源码 185→233 个文件。
+
+### 测试与质量门
+
+- Python 全量 `python -m unittest discover -s tests -t . -q`：973 项 OK（skipped=1，既有 Windows symlink 权限跳过）；Node 插件测试 91 项（90 pass / 1 skip / 0 fail）；生成器 `--check`（CT-1/CT-2、plugin generated、参数参考、MCP catalog/stable core）均 FRESH；`verify_runtime_surfaces` 11/11 PASS；README 文档同步静态 2 项与工作区 3 项通过；npm `--dry-run` 295 个成员且无 tests/证据/内部文档/日志/缓存；`git diff --check` 通过；wheel 构建后在隔离目录安装并导入全部新增子包成功。
+- 独立验收：55 条验收矩阵 46 PASS / 9 PASS_WITH_EXCEPTION / 0 FAIL；dsh-dev 真实 Web 端到端 3 个真实会话、30 次 `mcp__knowu__*` 调用、3 张新知识节点、12 条清单截图与跨两次重启持久化；干净首启真实下载运行时/模型，验证首条消息不阻塞、真实 Web 停止 3 次（均为用户中止）与下一轮注入；详细证据见交付报告。
+
+### 已知限制与验证边界
+
+- **默认交付范围与例外**：55 条验收矩阵的 9 条例外为 `KU-PRD-C-5696`、`5697`、`5715`、`5720`、`5754`、`5758`、`5766`、`5783`、`5784`（真实宿主 `capture.log_layer=true` / DSH 原文读取器回读未端到端验证 5 条；概念升格边型待定、抽词/原文 P 交叠策略默认 A、锚点初值待确认、旧仓同标题归档候选挂起共 4 条）。
+- **真实宿主日志层**：`capture.log_layer` 默认 `false`；此时 `log_search` 只查记忆层并显式 `degraded=true`/`log_layer_disabled`。组件、适配器和后端测试存在，但真实 DSH 开启后的原文索引/回读未做端到端验证；开启真实数据须用户书面确认，不属于默认交付范围，不得宣称真实日志层已验证。
+- **Web 未直接触发的功能**：真实 Web 只直接覆盖默认路径（关键词+语义检索、正向反馈、候选打标确认等）；时间/结构/相关检索模式、负反馈静默与恢复、合并/拆分、维护 apply/rollback、`consolidate`、候选 reject、`capture.log_layer=true` 由独立后端/集成测试覆盖，不代表 Web 端到端通过。
+- **干净首启验证边界**：隔离首启使用本地 OpenAI 兼容桩验证 DSH / 运行时 / 注入 / 停止链路，未在隔离首启环境使用真实 LLM（dev Web 端到端使用真实模型完成）；运行时下载中的 Web 首条消息组合未直接点测（由 headless 真实会话覆盖）；真实 load/probe 卡死→`failed`→retry 仅自动化覆盖；默认源逐文件来源未抓包。
+- **概念升格（部分落实）**：暂定 `concept.promote_edge_type="none"`，仅节点复用、阈值、证据与操作记录，不写连接边（5 项中 4 项）；连接边型与对应查询/扩散语义待用户确认后再实现，不得写成完整通过。
+- **抽词回写默认 A**：首轮检索即写词节点与普通 related 边（`retrieval.writeback_terms_enabled=true`、首轮开关默认开、无影子），首轮不写原文 P，钻取/完整档才写；同查询去重、P 累计 ≤0.3；词节点与原文之间的最终交叠策略待定。
+- **锚点初值待校准**：锚点分层上限 16/64/256、每日 50 次、`archive_lru` 为可校准暂定初值（可热调）；旧仓 10 张同标题归档候选保持挂起，未静默归档/替代，需逐张确认后另案处理。
+- **默认阻尼**：默认 `search.related.max_iters=20`、`epsilon=1e-4` 下带环图常不收敛并降级到 L1（链式 A），不是默认 L0 稳定收敛；参数可热调。
+- **候选 confirm 两事务**：先写节点、再置 confirmed；单进程 RLock，跨进程不保证原子；第二步失败可能留下已写节点且候选仍为 submitted，需重试/对账，不得宣传为原子。
+- **维护 op 仅 5/12 真实处理**：`maintenance_preview/apply/rollback` 的 12 个 op 枚举值中，仅 `duplicates`、`duplicate_review`、`structural`、`rollback`、`history_backfill` 真实处理；其余 7 类（`anchors`、`types`、`coretrieval`、`zombie_edges`、`evo`、`retitle`、`archive`）返回结构化 `internal_error`（details 带 capability/op），不伪成功、不半改库，不得宣传为 12 类可执行。
+- **多指针出处尾部校验**：多指针仅按累计 span 切片比对，未校验 span 之和覆盖 `reference_text` 全文；当前单指针引用强制且不受影响，启用多指针前须补全文/尾部覆盖校验与回归。
+- **长 CJK 抽词边界**：超过 8 个连续无标点字符的运行不产生词，可能因此没有词节点/原文 P。
+- **默认模型首启与网络**：默认来源首启约 20m18s 才 `warming→ready`；`.part` 曾在多个环境 0B 停留数分钟；ModelScope-only 下载约 91s；下载中执行 `model retry` 可能返回 `engine_unavailable timeout`（根因待查）；`plugin-engine.json` 是 ensureEngine 启动快照，实时 ready 后仍可能显示 warming/model_ready=false（实时 `/health` 与模型状态正确）；长句种子可能 0 命中导致该轮不注入。
+- **已知体验观察**：默认抽词可能生成空正文词壳，与用户消息同名时可能拦截首次同标题保存（显式 supersede/keep 可处理）；词壳可能排在真实知识节点前；非法 evidence 的重复决策报错合并多种原因、诊断不精确；helped 后 U 边/账本/g_t 增长但下一轮同卡分数可能不变，是否预期待确认。
+- **安全边界**：`source`、`user_confirmed`、`confirmed_by`、确认令牌是模型声明的语义字段与流程令牌，不是宿主级认证；本版没有 UI 人工审批；自动注入只含标题/短标识/来源类别，不含正文；默认出网仅模型下载与运行时下载，不含版本检查/自动升级。
+
 ## 5.0.1 – 2026-12-31
 
 补丁版：修复换机/无缓存首次启动时 DSH 会话卡死的问题，补齐 README 文档同步门禁，并更新发布后的状态、校验与许可声明。验证：v5.0.1 候选包（rc1/rc2，同一套核心代码；rc2 含 manager.py warmup 修复）在隔离环境完成无缓存公网首启——runtime 尚未下载时首条真实 headless 会话消息即时回复（不阻塞首条消息，后台继续 bootstrap）；rc2 从 ModelScope `scMars` 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 与清单一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、下载完成后自动 `ready`（无需 retry），selfcheck 三项 ok、工具 21、真实会话 save/query/inject 成功。网页界面“下载中发送+停止按钮”未直接实测（由 headless 真实会话与自动化 abort/停止语义测试覆盖）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。

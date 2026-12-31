@@ -33,11 +33,14 @@ _DEPRECATED_TOOL_ALIASES = {
 _READ_SCENE_TOOLS = frozenset(
     {
         "query_memory",
+        "log_search",
         "list_memory",
         "memory_status",
         "list_scenes",
         "read_memory",
         "memory_feedback",
+        "memory_duplicate_check",
+        "label_pending",
     }
 )
 _WRITE_SCENE_TOOLS = frozenset(
@@ -50,6 +53,11 @@ _WRITE_SCENE_TOOLS = frozenset(
         # Deprecated aliases are resolved to effective_name before this check.
         "delete_memory",
         "restore_card",
+        "memory_merge",
+        "memory_split",
+        "label_submit",
+        "label_confirm",
+        "consolidate",
     }
 )
 _SCENE_TOOLS = _READ_SCENE_TOOLS | _WRITE_SCENE_TOOLS
@@ -68,6 +76,17 @@ _ENGINE_CODE_MAP = {
     "E_NOTE_TAKING_LOW_CONFIDENCE": "invalid_argument",
     "E_NOTE_TAKING_RATE_LIMITED": "invalid_argument",
     "E_NOTE_TAKING_SENSITIVE": "invalid_argument",
+    "E_CANDIDATE_CONFIRMATION_REQUIRED": "confirmation_required",
+    "E_CANDIDATE_INVALID": "invalid_argument",
+    "E_CANDIDATE_INVALID_TRANSITION": "invalid_argument",
+    "E_CANDIDATE_LIMIT": "invalid_argument",
+    "E_CANDIDATE_NOT_FOUND": "invalid_argument",
+    "E_CONSOLIDATION_DISABLED": "invalid_argument",
+    "E_CONSOLIDATION_JOB_INVALID": "invalid_argument",
+    "E_STRUCTURAL_CONFIRMATION_REQUIRED": "confirmation_required",
+    "E_STRUCTURAL_TOKEN_INVALID": "confirm_token_invalid",
+    "E_STRUCTURAL_TOKEN_EXPIRED": "confirm_token_invalid",
+    "E_STRUCTURAL_CONFIRMATION_CONFLICT": "confirmation_conflict",
 }
 
 
@@ -91,6 +110,21 @@ def _mapped_engine_error(exc: Exception, tool_name: str) -> ToolError:
         details["engine_code"] = code
         return ToolError(mapped, message, details=details)
     return ToolError(code, message, details=details)
+
+
+def _fused_scene_ids(result: Mapping[str, Any]) -> list[str] | None:
+    """Effective fused scene subset from retrieval metadata (additive top-level scene_ids)."""
+
+    retrieval = result.get("retrieval")
+    if not isinstance(retrieval, Mapping):
+        return None
+    routing = retrieval.get("scene_routing")
+    if not isinstance(routing, Mapping):
+        return None
+    fused = routing.get("fused_scene_ids")
+    if isinstance(fused, (list, tuple)) and fused:
+        return [str(item) for item in fused if isinstance(item, str)]
+    return None
 
 
 class DangerousToolGate:
@@ -226,6 +260,16 @@ class ToolDispatcher:
                 turn_id = getattr(caller, "turn_id", None) if caller is not None else None
                 if isinstance(turn_id, int) and not isinstance(turn_id, bool):
                     prepared["__turn_id"] = turn_id
+        if effective_name in (
+            "query_memory",
+            "read_memory",
+            "memory_merge",
+            "memory_split",
+            "label_submit",
+            "label_confirm",
+            "consolidate",
+        ):
+            prepared["__session_id"] = effective_session
         if effective_name == "memory_feedback":
             self._feedback.precheck(prepared)
             try:
@@ -326,6 +370,9 @@ class ToolDispatcher:
             result["scene_id"] = metadata["scene_id"]
             result["scene_ids"] = metadata["scene_ids"]
             result["scene_resolution"] = metadata["scene_resolution"]
+            fused = _fused_scene_ids(result)
+            if fused:
+                result["scene_ids"] = fused
         return result
 
     # ------------------------------------------------------------------ query_memory
@@ -380,6 +427,9 @@ class ToolDispatcher:
             result["scene_id"] = metadata["scene_id"]
             result["scene_ids"] = metadata["scene_ids"]
             result["scene_resolution"] = metadata["scene_resolution"]
+            fused = _fused_scene_ids(result)
+            if fused:
+                result["scene_ids"] = fused
         recall_id = result.get("recall_id")
         self._exposures.register(
             query_id=existing_query_id,

@@ -5,7 +5,13 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, Sequence
 
-from .duplicates import apply_duplicate_decision, classify_candidates, public_candidate
+from .duplicates import (
+    apply_duplicate_decision,
+    build_duplicate_summary,
+    classify_candidates,
+    public_candidate,
+    resolve_keep_title,
+)
 from .params import PolicyParams
 from .text import is_anchor_id, normalize_title, view_get
 from .validation import has_event_source, is_non_empty_str, is_valid_evidence_item, is_valid_source_ref
@@ -228,6 +234,22 @@ def _blocked_receipt(state: dict[str, Any], stage: str, blocking: Mapping[str, A
     findings = list(state["findings"])
     candidates = list(state["duplicate_candidates"])
     existing_node_id = state["existing_node_id"]
+    summary = state.get("duplicate_summary")
+    details: dict[str, Any] = {
+        "stage": stage,
+        "reason_code": blocking.get("reason_code"),
+        "rule_id": blocking.get("rule_id"),
+        "existing_node_id": existing_node_id,
+        "suggestion": blocking.get("suggestion"),
+        "findings": findings,
+        "duplicate_candidates": candidates,
+        "duplicate_summary": summary,
+        "needs_review": bool(state.get("needs_review", False)),
+        "same_title_count": int(state.get("same_title_count", 0)),
+    }
+    if isinstance(blocking.get("details"), Mapping):
+        for key, value in blocking["details"].items():
+            details.setdefault(key, value)
     return {
         "decision": "blocked",
         "ok": False,
@@ -235,6 +257,9 @@ def _blocked_receipt(state: dict[str, Any], stage: str, blocking: Mapping[str, A
         "findings": findings,
         "warnings": [],
         "duplicate_candidates": candidates,
+        "duplicate_summary": summary,
+        "needs_review": bool(state.get("needs_review", False)),
+        "same_title_count": int(state.get("same_title_count", 0)),
         "requires_choice": bool(state["requires_choice"]),
         "allowed_actions": list(state["allowed_actions"]),
         "chosen_action": None,
@@ -243,15 +268,7 @@ def _blocked_receipt(state: dict[str, Any], stage: str, blocking: Mapping[str, A
         "error": {
             "code": "E_CARD_GATE_BLOCKED",
             "message": blocking.get("message", "写入被门禁拦截"),
-            "details": {
-                "stage": stage,
-                "reason_code": blocking.get("reason_code"),
-                "rule_id": blocking.get("rule_id"),
-                "existing_node_id": existing_node_id,
-                "suggestion": blocking.get("suggestion"),
-                "findings": findings,
-                "duplicate_candidates": candidates,
-            },
+            "details": details,
         },
         "audit": {
             "decision": "blocked",
@@ -266,13 +283,16 @@ def _allowed_receipt(state: dict[str, Any], chosen_action: str | None) -> dict[s
     findings = list(state["findings"])
     has_warning = any(item.get("severity") == "warn" for item in findings)
     decision = "allowed_with_warnings" if has_warning else "allowed"
-    return {
+    receipt = {
         "decision": decision,
         "ok": True,
         "stage_reached": "persisted",
         "findings": findings,
         "warnings": [],
         "duplicate_candidates": list(state["duplicate_candidates"]),
+        "duplicate_summary": state.get("duplicate_summary"),
+        "needs_review": bool(state.get("needs_review", False)),
+        "same_title_count": int(state.get("same_title_count", 0)),
         "requires_choice": bool(state["requires_choice"]),
         "allowed_actions": list(state["allowed_actions"]),
         "chosen_action": chosen_action,
@@ -286,6 +306,9 @@ def _allowed_receipt(state: dict[str, Any], chosen_action: str | None) -> dict[s
             "warning_count": 0,
         },
     }
+    if state.get("keep_title"):
+        receipt["keep_title"] = state["keep_title"]
+    return receipt
 
 
 def _first_block(findings: Sequence[Mapping[str, Any]], stage: str) -> Mapping[str, Any] | None:
@@ -314,6 +337,7 @@ def evaluate_write(
 
     path = request.get("path") or "save"
     is_retrieval = path == "retrieval_word_upsert"
+    is_save = path == "save"
     req_id = request.get("id")
     anchor_subject = is_anchor_id(req_id)
     state: dict[str, Any] = {
@@ -323,6 +347,10 @@ def evaluate_write(
         "allowed_actions": [],
         "existing_node_id": None,
         "node_id": req_id if isinstance(req_id, str) and req_id else None,
+        "needs_review": False,
+        "same_title_count": 0,
+        "duplicate_summary": None,
+        "keep_title": None,
     }
 
     def add(finding: dict[str, Any] | None) -> None:
@@ -553,6 +581,34 @@ def evaluate_write(
         exact = [item for item in internal if item["_category"] == "exact"]
         same = [item for item in internal if item["_category"] == "same_title"]
         near = [item for item in internal if item["_category"] == "near_title"]
+        summary = build_duplicate_summary(request, internal)
+        state["duplicate_summary"] = summary
+        state["needs_review"] = bool(summary["needs_review"])
+        state["same_title_count"] = len(same)
+        # KU-PRD-C-5745: the same-title three-way choice belongs to the active
+        # save path only. Non-save paths (update_memory in-place revision) never
+        # enter it and never accept a duplicate_decision.
+        if not is_save and request.get("duplicate_decision") is not None:
+            decision = request.get("duplicate_decision")
+            add(
+                _forced_block(
+                    "pre_write.same_title",
+                    "duplicate_decision_invalid",
+                    "duplicate_decision（同标题三选一）仅用于 save_memory 存卡；"
+                    "update_memory 仅原地修订，不接受该字段",
+                    suggestion=_suggestion(
+                        "use_save_memory",
+                        "update_memory 请移除 duplicate_decision；如需 merge/supersede/keep 请用 save_memory 新建节点提交",
+                    ),
+                    details={
+                        "field": "duplicate_decision",
+                        "path": path,
+                        "action": decision.get("action") if isinstance(decision, Mapping) else None,
+                        "suggested_tool": "save_memory",
+                        "reason": "duplicate_decision_only_for_save",
+                    },
+                )
+            )
         if exact:
             state["existing_node_id"] = exact[0]["card_id"]
             add(
@@ -575,34 +631,53 @@ def evaluate_write(
             return _blocked_receipt(state, "pre_write_gate", blocking)
         if exact:
             state["existing_node_id"] = None
-        if same:
+        if same and is_save:
             state["allowed_actions"] = ["merge", "supersede", "keep"]
             state["existing_node_id"] = same[0]["card_id"]
             decision = request.get("duplicate_decision")
             if decision is not None:
                 outcome = apply_duplicate_decision(decision, state["duplicate_candidates"], params)
                 if not outcome["ok"]:
-                    if outcome["reason_code"] == "merge_not_available_in_v1":
-                        add(
-                            _forced_block(
-                                "pre_write.same_title",
-                                "merge_not_available_in_v1",
-                                "V1 不实现自动合并（merge 仅作为选项呈现）",
-                                suggestion=outcome["suggestion"],
-                            )
+                    add(
+                        _forced_block(
+                            "pre_write.same_title",
+                            outcome.get("reason_code") or "duplicate_decision_invalid",
+                            "duplicate_decision 非法、候选不属于本次回执或包含已移除的旧字段",
+                            suggestion=outcome["suggestion"],
+                            details=dict(outcome.get("details") or {}),
                         )
-                    else:
-                        add(
-                            _forced_block(
-                                "pre_write.same_title",
-                                "duplicate_decision_invalid",
-                                "duplicate_decision 非法或候选不属于本次回执",
-                                suggestion=outcome["suggestion"],
-                            )
-                        )
+                    )
                 else:
                     chosen_action = outcome["chosen_action"]
                     state["requires_choice"] = False
+                    if chosen_action == "keep":
+                        resolved = resolve_keep_title(
+                            request.get("title"),
+                            existing,
+                            params,
+                            requested=decision.get("keep_title"),
+                            scene_id=request.get("scene_id"),
+                        )
+                        if not resolved["ok"]:
+                            add(
+                                _forced_block(
+                                    "pre_write.same_title",
+                                    "duplicate_decision_invalid",
+                                    str(resolved.get("message") or "keep_title 非法"),
+                                    suggestion=_suggestion(
+                                        "choose_duplicate_action",
+                                        "传入合法且可区分的 keep_title，或省略 keep_title 由系统自动生成“（区分N）”",
+                                    ),
+                                    details={
+                                        "field": "keep_title",
+                                        "keep_title_reason": resolved.get("reason"),
+                                        "max_chars": params.title_max_chars,
+                                    },
+                                )
+                            )
+                            chosen_action = None
+                        else:
+                            state["keep_title"] = resolved["title"]
             else:
                 same_level = params.level_for("pre_write.same_title")
                 if same_level == "block":

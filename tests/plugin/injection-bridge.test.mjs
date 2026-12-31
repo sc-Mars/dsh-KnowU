@@ -256,7 +256,7 @@ test("injection controller → engine query exposure → memory_feedback attribu
     );
     // a different server session (e.g. without the shared DSH session id) cannot attribute the receipt
     await assert.rejects(
-      () => callMcpTool({ portFile: paths.portFile, sessionId: "other-session", name: "memory_feedback", args: { rcpt: injected.rcpt, used: [nodeId] }, headers: headersFor("other-session") }),
+      () => callMcpTool({ portFile: paths.portFile, sessionId: "other-session", name: "memory_feedback", args: { rcpt: injected.rcpt, used: [nodeId], effect: "helped" }, headers: headersFor("other-session") }),
       (error) => error.code === "feedback_unattributed",
     );
     void second;

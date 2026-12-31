@@ -52,6 +52,17 @@ PARAMETER_KEYS = (
     "edge.channel_step.u",
     "edge.channel_step.a",
     "edge.channel_step.p",
+    "feedback.tier.t1.magnitude",
+    "feedback.tier.t2.magnitude",
+    "feedback.tier.t3.magnitude",
+    "feedback.tier.t4.magnitude",
+    "feedback.max_edges_per_update",
+    "feedback.attribution.path_decay",
+    "feedback.attribution.max_hops",
+    "edge.history_u_cap",
+    "evo_enabled",
+    "edge.evo_consecutive_n",
+    "edge.evo_weaken_step",
 )
 
 _HARD_RULES = frozenset(
@@ -178,6 +189,17 @@ class PolicyParams:
     step_u: float
     step_a: float
     step_p: float
+    tier_t1: float
+    tier_t2: float
+    tier_t3: float
+    tier_t4: float
+    max_edges_per_update: int
+    attribution_path_decay: float
+    attribution_max_hops: int
+    history_u_cap: float
+    evo_enabled: bool
+    evo_consecutive_n: int
+    evo_weaken_step: float
 
     def level_for(self, rule_id: str) -> str:
         if rule_id in _HARD_RULES:
@@ -253,6 +275,17 @@ def resolve_policy_params(source: Any) -> PolicyParams:
         step_u=_num(source, "edge.channel_step.u"),
         step_a=_num(source, "edge.channel_step.a"),
         step_p=_num(source, "edge.channel_step.p"),
+        tier_t1=_num(source, "feedback.tier.t1.magnitude"),
+        tier_t2=_num(source, "feedback.tier.t2.magnitude"),
+        tier_t3=_num(source, "feedback.tier.t3.magnitude"),
+        tier_t4=_num(source, "feedback.tier.t4.magnitude"),
+        max_edges_per_update=_int(source, "feedback.max_edges_per_update"),
+        attribution_path_decay=_num(source, "feedback.attribution.path_decay"),
+        attribution_max_hops=_int(source, "feedback.attribution.max_hops"),
+        history_u_cap=_num(source, "edge.history_u_cap"),
+        evo_enabled=_bool(source, "evo_enabled"),
+        evo_consecutive_n=_int(source, "edge.evo_consecutive_n"),
+        evo_weaken_step=_num(source, "edge.evo_weaken_step"),
     )
 
 

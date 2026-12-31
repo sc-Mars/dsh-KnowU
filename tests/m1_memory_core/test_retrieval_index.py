@@ -399,7 +399,7 @@ class TopKAndCacheTests(unittest.TestCase):
         match = next(item for item in second["matches"] if item["node_id"] == node.id)
         self.assertEqual(match["simple_tier"]["preview"], "ab\u2026fg")
 
-    def test_cross_scene_factor_is_optional_and_applied_once(self) -> None:
+    def test_cross_scene_factor_default_wired_and_override_applied_once(self) -> None:
         stack = make_stack(self, overrides={"search.semantic.enabled": False})
         other_scene = stack.engine.scenes.bind_workspace(
             str(stack.root / "workspace-other"), context(stack.engine, "op:scene-other")
@@ -420,7 +420,9 @@ class TopKAndCacheTests(unittest.TestCase):
             item["node_id"]: item["score"]
             for item in stack.service.query(stack.scene_id, "跨场景词")["matches"]
         }
-        self.assertAlmostEqual(base_scores[same.id], base_scores[other.id])
+        # v5.1: scene.cross_scene_weight_factor is enabled with registry default 0.8;
+        # legacy direct calls without scene_scope apply it once to other-scene nodes.
+        self.assertAlmostEqual(base_scores[other.id], base_scores[same.id] * 0.8)
         self.assertAlmostEqual(base_scores[same.id], base_scores[general.id])
         weighted_settings = dataclasses.replace(
             stack.settings, cross_scene_weight_factor=0.5

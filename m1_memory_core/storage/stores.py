@@ -9,6 +9,7 @@ from .db import open_read_connection
 from .errors import StorageError
 from .operations import (
     EdgeArchiveOp,
+    EdgeRevokeOp,
     EdgeRestoreOp,
     NodeArchiveOp,
     NodeCreateOp,
@@ -19,6 +20,8 @@ from .operations import (
     ReferenceAttachOp,
     RelatedCreateOp,
     RelatedDeltaOp,
+    RelationOpAppendOp,
+    RelationOpCorrectionOp,
     SceneBindOp,
     SegmentArchiveOp,
     SegmentRestoreOp,
@@ -34,9 +37,11 @@ from .records import (
     ChannelState,
     EdgeEvent,
     EdgeRecord,
+    EdgeRevocationRecord,
     NodeCreate,
     NodePatch,
     NodeRecord,
+    NodeRelationOpRecord,
     ReplayReport,
     SceneRecord,
     SegmentRecord,
@@ -48,6 +53,8 @@ from .rowmap import (
     edge_from_row,
     event_from_row,
     node_from_row,
+    relation_op_from_row,
+    revocation_from_row,
     scene_from_row,
     segment_from_row,
     snapshot_from_row,
@@ -125,6 +132,7 @@ class NodeStore:
         self,
         *,
         status: str | None = None,
+        effective_status: str | None = None,
         scene_id: str | None = None,
         content_tag: str | None = None,
         title: str | None = None,
@@ -141,6 +149,27 @@ class NodeStore:
         if status is not None:
             clauses.append("status = ?")
             params.append(status)
+        if effective_status is not None:
+            if effective_status == "active":
+                clauses.append(
+                    "status = 'active' AND NOT EXISTS (SELECT 1 FROM edges e"
+                    " JOIN edge_effective_state s ON s.edge_id = e.id"
+                    " WHERE e.type = 'supersede' AND e.src_id = nodes.id AND s.state = 'active')"
+                )
+            elif effective_status == "superseded":
+                clauses.append(
+                    "status = 'active' AND EXISTS (SELECT 1 FROM edges e"
+                    " JOIN edge_effective_state s ON s.edge_id = e.id"
+                    " WHERE e.type = 'supersede' AND e.src_id = nodes.id AND s.state = 'active')"
+                )
+            elif effective_status in ("archived", "rejected"):
+                clauses.append("status = ?")
+                params.append(effective_status)
+            else:
+                raise StorageError(
+                    "E_QUERY_INVALID",
+                    "effective_status must be active, superseded, archived or rejected",
+                )
         if scene_id is not None:
             clauses.append("scene_id = ?")
             params.append(scene_id)
@@ -199,11 +228,16 @@ class NodeStore:
             row = conn.execute("SELECT status FROM nodes WHERE id = ?", (node_id,)).fetchone()
             if row is None:
                 return None
+            stored = str(row["status"])
+            if stored != "active":
+                # 显式 archived / rejected 优先于派生 superseded。
+                return stored
             superseded = conn.execute(
-                "SELECT 1 FROM edges WHERE type = 'supersede' AND src_id = ? AND status = 'active' LIMIT 1",
+                "SELECT 1 FROM edges e JOIN edge_effective_state s ON s.edge_id = e.id"
+                " WHERE e.type = 'supersede' AND e.src_id = ? AND s.state = 'active' LIMIT 1",
                 (node_id,),
             ).fetchone()
-            return "superseded" if superseded is not None else str(row["status"])
+            return "superseded" if superseded is not None else "active"
 
 
 class SceneRegistry:
@@ -329,11 +363,41 @@ class EdgeStore:
     ) -> EdgeRecord:
         return self._engine.submit(EdgeRestoreOp(edge_id, evidence, audit), ctx).first
 
+    def revoke_edge(
+        self,
+        edge_id: str,
+        created_by_op_id: str,
+        rollback_op_id: str,
+        evidence: Sequence[Mapping[str, Any]],
+        ctx: WriteContext,
+    ) -> EdgeRevocationRecord:
+        """Revoke one supersede edge (only valid inside/after a registered rollback).
+
+        Standalone revocation of arbitrary edges is rejected by the write
+        handler: ``rollback_op_id`` must reference a committed rollback record
+        whose ``rollback_of_op_id`` is the creator of that edge.
+        """
+
+        return self._engine.submit(
+            EdgeRevokeOp(edge_id, created_by_op_id, rollback_op_id, evidence), ctx
+        ).first
+
     # ------------------------------------------------------------------ reads
     def get(self, edge_id: str) -> EdgeRecord | None:
         with _read(self._engine) as conn:
-            row = conn.execute("SELECT * FROM edges WHERE id = ?", (edge_id,)).fetchone()
+            row = conn.execute(
+                "SELECT e.*, s.state AS state FROM edges e"
+                " JOIN edge_effective_state s ON s.edge_id = e.id WHERE e.id = ?",
+                (edge_id,),
+            ).fetchone()
         return edge_from_row(row) if row is not None else None
+
+    def effective_state(self, edge_id: str) -> str | None:
+        with _read(self._engine) as conn:
+            row = conn.execute(
+                "SELECT state FROM edge_effective_state WHERE edge_id = ?", (edge_id,)
+            ).fetchone()
+        return None if row is None else str(row["state"])
 
     def get_related_between(self, a_id: str, b_id: str) -> EdgeRecord | None:
         if a_id == b_id:
@@ -341,7 +405,9 @@ class EdgeStore:
         src_id, dst_id = (a_id, b_id) if a_id < b_id else (b_id, a_id)
         with _read(self._engine) as conn:
             row = conn.execute(
-                "SELECT * FROM edges WHERE type = 'related' AND src_id = ? AND dst_id = ?",
+                "SELECT e.*, s.state AS state FROM edges e"
+                " JOIN edge_effective_state s ON s.edge_id = e.id"
+                " WHERE e.type = 'related' AND e.src_id = ? AND e.dst_id = ?",
                 (src_id, dst_id),
             ).fetchone()
         return edge_from_row(row) if row is not None else None
@@ -360,15 +426,34 @@ class EdgeStore:
             raise StorageError("E_QUERY_INVALID", "limit must be None or an integer >= 0")
         clauses: list[str] = []
         params: list[Any] = []
-        for column, value in (("type", edge_type), ("status", status), ("src_id", src_id), ("dst_id", dst_id)):
-            if value is not None:
-                clauses.append(f"{column} = ?")
-                params.append(value)
+        if edge_type is not None:
+            clauses.append("e.type = ?")
+            params.append(edge_type)
+        if status is not None:
+            if status == "active":
+                clauses.append("s.state = 'active'")
+            elif status == "archived":
+                clauses.append("s.state IN ('archived','revoked')")
+            else:
+                raise StorageError(
+                    "E_QUERY_INVALID",
+                    "status must be 'active' or 'archived' (derived lifecycle filter)",
+                )
+        if src_id is not None:
+            clauses.append("e.src_id = ?")
+            params.append(src_id)
+        if dst_id is not None:
+            clauses.append("e.dst_id = ?")
+            params.append(dst_id)
         if node_id is not None:
-            clauses.append("(src_id = ? OR dst_id = ?)")
+            clauses.append("(e.src_id = ? OR e.dst_id = ?)")
             params.extend((node_id, node_id))
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        sql = f"SELECT * FROM edges{where} ORDER BY created_at, id"
+        sql = (
+            "SELECT e.*, s.state AS state FROM edges e"
+            " JOIN edge_effective_state s ON s.edge_id = e.id"
+            f"{where} ORDER BY e.created_at, e.id"
+        )
         if limit is not None:
             sql += " LIMIT ?"
             params.append(limit)
@@ -382,11 +467,15 @@ class EdgeStore:
             row = conn.execute("SELECT * FROM edge_snapshot WHERE edge_id = ?", (edge_id,)).fetchone()
             if row is None:
                 return None
-            edge_row = conn.execute("SELECT type, status FROM edges WHERE id = ?", (edge_id,)).fetchone()
+            edge_row = conn.execute(
+                "SELECT e.type, s.state FROM edges e"
+                " JOIN edge_effective_state s ON s.edge_id = e.id WHERE e.id = ?",
+                (edge_id,),
+            ).fetchone()
             if edge_row is None or edge_row["type"] != "related":
                 return None
             snapshot = snapshot_from_row(row)
-            if edge_row["status"] == "archived":
+            if str(edge_row["state"]) != "active":
                 u = a = p = 0.0
             else:
                 u, a, p = snapshot.u, snapshot.a, snapshot.p
@@ -404,10 +493,14 @@ class EdgeStore:
 
     def related_strength(self, edge_id: str, params: EdgeComposeParams) -> float | None:
         with _read(self._engine) as conn:
-            edge_row = conn.execute("SELECT type, status FROM edges WHERE id = ?", (edge_id,)).fetchone()
+            edge_row = conn.execute(
+                "SELECT e.type, s.state FROM edges e"
+                " JOIN edge_effective_state s ON s.edge_id = e.id WHERE e.id = ?",
+                (edge_id,),
+            ).fetchone()
             if edge_row is None or edge_row["type"] != "related":
                 return None
-            if edge_row["status"] == "archived":
+            if str(edge_row["state"]) != "active":
                 return 0.0
             row = conn.execute("SELECT * FROM edge_snapshot WHERE edge_id = ?", (edge_id,)).fetchone()
             if row is not None:
@@ -489,7 +582,10 @@ class EdgeLedger:
             grouped.setdefault(event.edge_id, []).append(event)
         with _read(self._engine) as conn:
             if edge_ids is None:
-                edge_rows = conn.execute("SELECT * FROM edges ORDER BY id").fetchall()
+                edge_rows = conn.execute(
+                    "SELECT e.*, s.state AS state FROM edges e"
+                    " JOIN edge_effective_state s ON s.edge_id = e.id ORDER BY e.id"
+                ).fetchall()
             else:
                 ids = [edge_id for edge_id in edge_ids]
                 if not ids:
@@ -497,7 +593,10 @@ class EdgeLedger:
                 else:
                     placeholders = ",".join("?" for _ in ids)
                     edge_rows = conn.execute(
-                        f"SELECT * FROM edges WHERE id IN ({placeholders}) ORDER BY id", ids
+                        "SELECT e.*, s.state AS state FROM edges e"
+                        " JOIN edge_effective_state s ON s.edge_id = e.id"
+                        f" WHERE e.id IN ({placeholders}) ORDER BY e.id",
+                        ids,
                     ).fetchall()
         states: dict[str, ChannelState] = {}
         for row in edge_rows:
@@ -515,7 +614,7 @@ class EdgeLedger:
                     accum_u=0.0,
                     accum_a=0.0,
                     accum_p=0.0,
-                    archived=edge.status == "archived",
+                    archived=edge.effective_state != "active",
                     weight=0.0,
                     last_event_seq=max_seq,
                     params_hash=compose_params_hash(effective),
@@ -550,7 +649,11 @@ class EdgeLedger:
         for event in events:
             grouped.setdefault(event.edge_id, []).append(event)
         with _read(self._engine) as conn:
-            edge_rows = conn.execute("SELECT * FROM edges WHERE type = 'related' ORDER BY id").fetchall()
+            edge_rows = conn.execute(
+                "SELECT e.*, s.state AS state FROM edges e"
+                " JOIN edge_effective_state s ON s.edge_id = e.id"
+                " WHERE e.type = 'related' ORDER BY e.id"
+            ).fetchall()
             snapshot_rows = conn.execute("SELECT * FROM edge_snapshot").fetchall()
         truth: dict[str, SnapshotView] = {}
         events_replayed = 0
@@ -660,6 +763,250 @@ class EdgeLedger:
     def excluded_ranges(self) -> tuple[tuple[int, int], ...]:
         with _read(self._engine) as conn:
             return tuple(self._active_archived_ranges(conn))
+
+
+class RelationOpsStore:
+    """Read-only queries plus append-only writes for node_relation_ops / edge_revocations."""
+
+    def __init__(self, engine: Any) -> None:
+        self._engine = engine
+
+    # ------------------------------------------------------------------ reads
+    def get(self, op_id: str) -> NodeRelationOpRecord | None:
+        with _read(self._engine) as conn:
+            row = conn.execute(
+                "SELECT * FROM node_relation_ops WHERE op_id = ?", (op_id,)
+            ).fetchone()
+        return relation_op_from_row(row) if row is not None else None
+
+    def list(
+        self,
+        *,
+        action: str | None = None,
+        batch_id: str | None = None,
+        rollback_of_op_id: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[NodeRelationOpRecord, ...]:
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise StorageError("E_QUERY_INVALID", "offset must be an integer >= 0")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 0):
+            raise StorageError("E_QUERY_INVALID", "limit must be None or an integer >= 0")
+        clauses: list[str] = []
+        params: list[Any] = []
+        for column, value in (
+            ("action", action),
+            ("batch_id", batch_id),
+            ("rollback_of_op_id", rollback_of_op_id),
+        ):
+            if value is not None:
+                clauses.append(f"{column} = ?")
+                params.append(value)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        sql = f"SELECT * FROM node_relation_ops{where} ORDER BY created_at, rowid"
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend((limit, offset))
+        elif offset:
+            sql += " LIMIT -1 OFFSET ?"
+            params.append(offset)
+        with _read(self._engine) as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return tuple(relation_op_from_row(row) for row in rows)
+
+    def find_by_confirmation_token(self, token_ref: str) -> NodeRelationOpRecord | None:
+        if not isinstance(token_ref, str) or not token_ref:
+            return None
+        with _read(self._engine) as conn:
+            row = conn.execute(
+                "SELECT * FROM node_relation_ops"
+                " WHERE json_extract(metadata, '$.token_ref') = ?"
+                " ORDER BY created_at, rowid LIMIT 1",
+                (token_ref,),
+            ).fetchone()
+        return relation_op_from_row(row) if row is not None else None
+
+    def latest_rollback_of(self, op_id: str) -> NodeRelationOpRecord | None:
+        with _read(self._engine) as conn:
+            row = conn.execute(
+                "SELECT * FROM node_relation_ops WHERE action = 'rollback' AND rollback_of_op_id = ?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (op_id,),
+            ).fetchone()
+        return relation_op_from_row(row) if row is not None else None
+
+    def revocation(self, edge_id: str) -> EdgeRevocationRecord | None:
+        with _read(self._engine) as conn:
+            row = conn.execute(
+                "SELECT * FROM edge_revocations WHERE edge_id = ?", (edge_id,)
+            ).fetchone()
+        return revocation_from_row(row) if row is not None else None
+
+    def revocations(
+        self, *, rollback_op_id: str | None = None
+    ) -> tuple[EdgeRevocationRecord, ...]:
+        with _read(self._engine) as conn:
+            if rollback_op_id is None:
+                rows = conn.execute(
+                    "SELECT * FROM edge_revocations ORDER BY created_at, edge_id"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM edge_revocations WHERE rollback_op_id = ?"
+                    " ORDER BY created_at, edge_id",
+                    (rollback_op_id,),
+                ).fetchall()
+        return tuple(revocation_from_row(row) for row in rows)
+
+    # ------------------------------------------------------------------ append writes
+    def _context(self, operation_id: str, actor: Actor | None) -> WriteContext:
+        return self._engine.issue_context(
+            operation_id=operation_id,
+            actor=actor if actor is not None else Actor("program", "program:relation-ops"),
+        )
+
+    def append(
+        self,
+        *,
+        action: str,
+        actor_id: str,
+        source_node_ids: Sequence[str],
+        target_node_ids: Sequence[str],
+        before_snapshot: Mapping[str, Any],
+        after_snapshot: Mapping[str, Any],
+        evidence: Sequence[Mapping[str, Any]],
+        operation_id: str,
+        basis: str | None = None,
+        reviewer_kind: str | None = None,
+        reviewer: str | None = None,
+        confidence: float | None = None,
+        batch_id: str | None = None,
+        manifest_ref: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        op_id: str | None = None,
+        ctx: WriteContext | None = None,
+        actor: Actor | None = None,
+    ) -> str:
+        context = ctx or self._context(operation_id, actor)
+        return self._engine.submit(
+            RelationOpAppendOp(
+                action=action,
+                actor_id=actor_id,
+                source_node_ids=tuple(source_node_ids),
+                target_node_ids=tuple(target_node_ids),
+                before_snapshot=dict(before_snapshot),
+                after_snapshot=dict(after_snapshot),
+                evidence=tuple(evidence),
+                operation_id=operation_id,
+                basis=basis,
+                reviewer_kind=reviewer_kind,
+                reviewer=reviewer,
+                confidence=confidence,
+                batch_id=batch_id,
+                manifest_ref=manifest_ref,
+                metadata=dict(metadata or {}),
+                op_id=op_id,
+            ),
+            context,
+            ).first
+
+    def record(
+        self,
+        *,
+        action: str,
+        actor_id: str,
+        source_node_ids: Sequence[str],
+        target_node_ids: Sequence[str],
+        before_snapshot: Mapping[str, Any],
+        after_snapshot: Mapping[str, Any],
+        evidence: Sequence[Mapping[str, Any]],
+        operation_id: str,
+        basis: str | None = None,
+        reviewer_kind: str | None = None,
+        reviewer: str | None = None,
+        confidence: float | None = None,
+        batch_id: str | None = None,
+        manifest_ref: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        rollback_of_op_id: str | None = None,
+        op_id: str | None = None,
+        ctx: WriteContext | None = None,
+        actor: Actor | None = None,
+    ) -> str:
+        """Append one keep/review/supersede/rollback record via RelationOpRecordOp."""
+
+        from .operations import RelationOpRecordOp
+
+        context = ctx or self._context(operation_id, actor)
+        return self._engine.submit(
+            RelationOpRecordOp(
+                action=action,
+                actor_id=actor_id,
+                source_node_ids=tuple(source_node_ids),
+                target_node_ids=tuple(target_node_ids),
+                before_snapshot=dict(before_snapshot),
+                after_snapshot=dict(after_snapshot),
+                evidence=tuple(evidence),
+                operation_id=operation_id,
+                basis=basis,
+                reviewer_kind=reviewer_kind,
+                reviewer=reviewer,
+                confidence=confidence,
+                batch_id=batch_id,
+                manifest_ref=manifest_ref,
+                metadata=dict(metadata or {}),
+                rollback_of_op_id=rollback_of_op_id,
+                op_id=op_id,
+            ),
+            context,
+        ).first
+
+    def append_correction(
+        self,
+        *,
+        original_op_id: str,
+        action: str,
+        actor_id: str,
+        source_node_ids: Sequence[str],
+        target_node_ids: Sequence[str],
+        before_snapshot: Mapping[str, Any],
+        after_snapshot: Mapping[str, Any],
+        evidence: Sequence[Mapping[str, Any]],
+        operation_id: str,
+        basis: str | None = None,
+        reviewer_kind: str | None = None,
+        reviewer: str | None = None,
+        confidence: float | None = None,
+        batch_id: str | None = None,
+        manifest_ref: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        op_id: str | None = None,
+        ctx: WriteContext | None = None,
+        actor: Actor | None = None,
+    ) -> str:
+        context = ctx or self._context(operation_id, actor)
+        return self._engine.submit(
+            RelationOpCorrectionOp(
+                original_op_id=original_op_id,
+                action=action,
+                actor_id=actor_id,
+                source_node_ids=tuple(source_node_ids),
+                target_node_ids=tuple(target_node_ids),
+                before_snapshot=dict(before_snapshot),
+                after_snapshot=dict(after_snapshot),
+                evidence=tuple(evidence),
+                operation_id=operation_id,
+                basis=basis,
+                reviewer_kind=reviewer_kind,
+                reviewer=reviewer,
+                confidence=confidence,
+                batch_id=batch_id,
+                manifest_ref=manifest_ref,
+                metadata=dict(metadata or {}),
+                op_id=op_id,
+            ),
+            context,
+        ).first
 
 
 class SidecarStore:

@@ -58,5 +58,39 @@ def load_retrieval_settings(parameters: ParameterStore) -> RetrievalSettings:
         feedback_max_ids_per_request=parameters.get_int(
             "feedback.max_ids_per_request"
         ),
-        cross_scene_weight_factor=None,
+        cross_scene_weight_factor=float(parameters.get("scene.cross_scene_weight_factor")),
+        keyword_enabled=parameters.get_bool("search.keyword.enabled"),
+        keyword_timeout_ms=parameters.get_int("search.keyword.timeout_ms"),
+        time_enabled=parameters.get_bool("search.time.enabled"),
+        time_window_days=parameters.get_int("search.time.window_days"),
+        time_decay_per_day=float(parameters.get("search.time.decay_per_day")),
+        structural_enabled=parameters.get_bool("search.structural.enabled"),
+        structural_max_depth=parameters.get_int("search.structural.max_depth"),
+        structural_max_display_paths=parameters.get_int(
+            "search.structural.max_display_paths"
+        ),
+        structural_up_weight=float(parameters.get("edge.structural.up_weight")),
+        structural_down_weight=float(parameters.get("edge.structural.down_weight")),
+        time_weight=float(parameters.get("search.fusion.time_weight")),
+        structural_weight=float(parameters.get("search.fusion.structural_weight")),
+        supersede_search_enabled=parameters.get_bool("supersede_search.enabled"),
+        supersede_search_max_hops=parameters.get_int("supersede_search.max_hops"),
+        scene_route_enabled=parameters.get_bool("scene.route.enabled"),
+        scene_route_max_fused_scenes=parameters.get_int("scene.route.max_fused_scenes"),
+        scene_route_current_session_weight=float(
+            parameters.get("scene.route.current_session_weight")
+        ),
+        scene_route_cross_scene_enabled=parameters.get_bool(
+            "scene.route.cross_scene_enabled"
+        ),
+        query_opt_enabled=parameters.get_bool("search.query_opt.enabled"),
+        query_opt_observe=parameters.get_bool("search.query_opt.observe"),
+        query_opt_extract_enabled=parameters.get_bool("search.query_opt.extract_enabled"),
+        query_opt_max_rewrites=parameters.get_int("search.query_opt.max_rewrites"),
+        query_opt_max_terms=parameters.get_int("search.query_opt.max_terms"),
+        query_opt_per_term_top_k=parameters.get_int(
+            "search.query_opt.per_term_top_k"
+        ),
+        query_opt_task_fields=tuple(parameters.get("search.query_opt.task_fields")),
+        rrf_k=parameters.get_int("search.rrf.k"),
     )

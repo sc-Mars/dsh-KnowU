@@ -5,6 +5,12 @@ change_reason: 承载冻结 MCP 工具的业务编排：记忆/场景读写与�
 """
 
 from .facade import EngineFacade
+from .log_tools import PLinkPortAdapter, build_original_chain_link_port
 from .settings_channel import SettingsService
 
-__all__ = ["EngineFacade", "SettingsService"]
+__all__ = [
+    "EngineFacade",
+    "PLinkPortAdapter",
+    "SettingsService",
+    "build_original_chain_link_port",
+]

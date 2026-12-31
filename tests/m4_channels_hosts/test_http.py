@@ -131,7 +131,7 @@ class InternalHttpTests(unittest.TestCase):
         node_id = result["matches"][0]["card_id"]
         fb = self._post(
             "/internal/feedback/record",
-            {"query_id": result["query_id"], "used": [node_id], "evidence": "内部组件采纳"},
+            {"query_id": result["query_id"], "used": [node_id], "effect": "helped", "evidence": "内部组件采纳"},
             token=self.token,
             caller=caller,
         )
@@ -167,7 +167,7 @@ class InternalHttpTests(unittest.TestCase):
         node_id = query.payload["data"]["matches"][0]["card_id"]
         wrong_session = self._post(
             "/internal/feedback/record",
-            {"query_id": query_id, "used": [node_id], "evidence": "e"},
+            {"query_id": query_id, "used": [node_id], "effect": "helped", "evidence": "e"},
             token=self.token,
             caller=beta,
         )
@@ -175,7 +175,7 @@ class InternalHttpTests(unittest.TestCase):
         self.assertEqual(wrong_session.payload["error"]["code"], "feedback_unattributed")
         right = self._post(
             "/internal/feedback/record",
-            {"query_id": query_id, "used": [node_id], "evidence": "e"},
+            {"query_id": query_id, "used": [node_id], "effect": "helped", "evidence": "e"},
             token=self.token,
             caller=alpha,
         )

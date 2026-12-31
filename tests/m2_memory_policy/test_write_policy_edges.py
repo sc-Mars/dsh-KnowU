@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 
 from m1_memory_core.storage import EdgeComposeParams
-from m2_memory_policy.parameters import ParameterError
 from m2_memory_policy.write import (
     CHANNEL_EVIDENCE_REQUIRED_CODE,
     EDGE_VALIDATION_CODE,
@@ -161,9 +160,8 @@ class EdgePolicyPureTests(unittest.TestCase):
         self.assertLessEqual(abs(w - 0.216), 1e-9)
         self.assertTrue(edge_floor_pass(w, floor_kept))
         self.assertFalse(edge_floor_pass(w, floor_filtered))
-        with self.assertRaises(ParameterError) as ctx:
-            self.fixture.store.get("edge.silent_zero_threshold")
-        self.assertEqual(ctx.exception.code, "PARAM_NOT_V1_ACTIVE")
+        # v5.1 enables the registry key; the write-side policy does not consume it yet (T-1829/T-1830).
+        self.assertEqual(self.fixture.store.get("edge.silent_zero_threshold"), 0.05)
         self.assertFalse(hasattr(self.p, "silent_zero_threshold"))
         low_p = evaluate_related_edge(0.0, 0.0, 0.05, self.p)
         self.assertFalse(low_p["exists"])
@@ -209,12 +207,12 @@ class EdgePolicyPureTests(unittest.TestCase):
 
     def feedback_edges(self):
         return [
-            {"id": "e1", "src_id": "node:A", "dst_id": "node:X", "status": "active", "type": "related"},
-            {"id": "e2", "src_id": "node:B", "dst_id": "node:Y", "status": "active", "type": "related"},
-            {"id": "e3", "src_id": "node:C", "dst_id": "node:Z", "status": "active", "type": "related"},
-            {"id": "e4", "src_id": "node:D", "dst_id": "node:W", "status": "active", "type": "related"},
-            {"id": "e_ab", "src_id": "node:A", "dst_id": "node:B", "status": "active", "type": "related"},
-            {"id": "e_ac", "src_id": "node:A", "dst_id": "node:C", "status": "active", "type": "related"},
+            {"id": "e1", "src_id": "node:A", "dst_id": "node:X", "status": "active", "type": "related", "u": 0.25, "a": 0.0, "p": 0.0},
+            {"id": "e2", "src_id": "node:B", "dst_id": "node:Y", "status": "active", "type": "related", "u": 0.25, "a": 0.0, "p": 0.0},
+            {"id": "e3", "src_id": "node:C", "dst_id": "node:Z", "status": "active", "type": "related", "u": 0.25, "a": 0.0, "p": 0.0},
+            {"id": "e4", "src_id": "node:D", "dst_id": "node:W", "status": "active", "type": "related", "u": 0.25, "a": 0.0, "p": 0.0},
+            {"id": "e_ab", "src_id": "node:A", "dst_id": "node:B", "status": "active", "type": "related", "u": 0.25, "a": 0.0, "p": 0.0},
+            {"id": "e_ac", "src_id": "node:A", "dst_id": "node:C", "status": "active", "type": "related", "u": 0.25, "a": 0.0, "p": 0.0},
         ]
 
     def action_set(self, plan):
@@ -224,6 +222,9 @@ class EdgePolicyPureTests(unittest.TestCase):
         }
 
     def test_feedback_routing_helped_referenced_wrong_irrelevant(self):
+        # v5.1 (5704/5705/5725): effect=helped -> T2 U+0.06, referenced -> T4 A+0.02
+        # (evidence required), wrong -> T1 strong negative on existing non-zero channels,
+        # irrelevant -> T6 exposure counting only. No channel write is fixed-step anymore.
         edges = self.feedback_edges()
         helped = plan_feedback_edges(
             {
@@ -236,39 +237,65 @@ class EdgePolicyPureTests(unittest.TestCase):
             edges,
             self.p,
         )
-        self.assertEqual(self.action_set(helped), {"e1:U+", "e2:U+", "e3:U-", "e_ab:U+", "e_ac:U-"})
-        self.assertEqual(helped["nodes_touched"], 3)
+        self.assertEqual(helped["tier"], "T2")
+        self.assertEqual(helped["effect"], "helped")
+        self.assertEqual(helped["direction"], "+")
+        self.assertEqual(
+            self.action_set(helped), {"e1:U+", "e2:U+", "e3:U-", "e_ab:U+", "e_ac:U+", "e_ac:U-"}
+        )
+        self.assertEqual(helped["nodes_touched"], 4)
         self.assertEqual(helped["created_pairs"], [])
         self.assertEqual(helped["sets"], {"U": ["node:A", "node:B"], "R": ["node:C"], "N": ["node:D"]})
-        for action in helped["actions"]:
-            self.assertIn({"kind": "event", "event_id": "fb-1"}, action["evidence"])
-        # edge e_ac was touched by both positive A and negative C -> negative only, once
-        e_ac_actions = [item for item in helped["actions"] if item["edge_id"] == "e_ac"]
-        self.assertEqual(len(e_ac_actions), 1)
-        self.assertEqual(e_ac_actions[0]["direction"], "-")
-        self.assertEqual(e_ac_actions[0]["channel"], "U")
+        by_channel = {(item["edge_id"], item["channel"], item["direction"]): item for item in helped["actions"]}
+        self.assertAlmostEqual(by_channel[("e1", "U", "+")]["magnitude"], 0.06, places=9)
+        self.assertAlmostEqual(by_channel[("e1", "U", "+")]["after"], 0.31, places=9)
+        # e_ac is incident to used A and rejected C: T1 negative then T2 positive chain.
+        self.assertAlmostEqual(by_channel[("e_ac", "U", "-")]["after"], 0.15, places=9)
+        self.assertAlmostEqual(by_channel[("e_ac", "U", "+")]["before"], 0.15, places=9)
+        self.assertAlmostEqual(by_channel[("e_ac", "U", "+")]["after"], 0.21, places=9)
         # e4 unused-only edge untouched
         self.assertFalse(any(item["edge_id"] == "e4" for item in helped["actions"]))
 
         referenced = plan_feedback_edges(
-            {"feedback_event_id": "fb-2", "effect": "referenced", "used": ["node:A"], "unused": [], "rejected": [], "reason": "用户采纳了该记忆"},
+            {"feedback_event_id": "fb-2", "effect": "referenced", "used": ["node:A"], "unused": [], "rejected": [], "evidence": "用户采纳了该记忆", "reason": "用户采纳了该记忆"},
             edges,
             self.p,
         )
+        self.assertEqual(referenced["tier"], "T4")
         self.assertEqual(self.action_set(referenced), {"e1:A+", "e_ab:A+", "e_ac:A+"})
-        for action in referenced["actions"]:
-            notes = [item for item in action["evidence"] if item["kind"] == "observation"]
-            self.assertTrue(notes)
-            self.assertIn("用户采纳了该记忆", notes[0]["note"])
+        self.assertAlmostEqual(referenced["actions"][0]["magnitude"], 0.02, places=9)
+        # no evidence/reason -> A tier rejected with E_CHANNEL_EVIDENCE_REQUIRED
+        with self.assertRaises(PolicyError) as ctx:
+            plan_feedback_edges(
+                {"feedback_event_id": "fb-2x", "effect": "referenced", "used": ["node:A"], "unused": [], "rejected": []},
+                edges,
+                self.p,
+            )
+        self.assertEqual(ctx.exception.code, CHANNEL_EVIDENCE_REQUIRED_CODE)
+        # reason alone is NOT A evidence (5723)
+        with self.assertRaises(PolicyError) as ctx:
+            plan_feedback_edges(
+                {"feedback_event_id": "fb-2y", "effect": "referenced", "used": ["node:A"], "unused": [], "rejected": [], "reason": "only a reason"},
+                edges,
+                self.p,
+            )
+        self.assertEqual(ctx.exception.code, CHANNEL_EVIDENCE_REQUIRED_CODE)
 
         wrong = plan_feedback_edges(
             {"feedback_event_id": "fb-3", "effect": "wrong", "used": ["node:A"], "unused": [], "rejected": ["node:C"]},
             edges,
             self.p,
         )
-        self.assertEqual(self.action_set(wrong), {"e1:A-", "e_ab:A-", "e_ac:A-", "e3:U-", "e_ac:U-"})
+        self.assertEqual(wrong["tier"], "T1")
+        self.assertEqual(self.action_set(wrong), {"e1:U-", "e_ab:U-", "e_ac:U-", "e3:U-"})
         self.assertEqual(wrong["nodes_touched"], 2)
         self.assertEqual(wrong["created_pairs"], [])
+        self.assertTrue(wrong["correction_required"])
+        self.assertEqual(wrong["supersede_candidate_node_ids"], ["node:A", "node:C"])
+        # shared edge (used A + rejected C) is decremented once per channel, never negative
+        for item in wrong["actions"]:
+            self.assertGreaterEqual(item["after"], 0.0)
+            self.assertAlmostEqual(item["before"] - item["after"], 0.10, places=9)
 
         irrelevant = plan_feedback_edges(
             {"feedback_event_id": "fb-4", "effect": "irrelevant", "used": ["node:A"], "unused": ["node:D"], "rejected": []},
@@ -276,17 +303,23 @@ class EdgePolicyPureTests(unittest.TestCase):
             self.p,
         )
         self.assertEqual(irrelevant["actions"], [])
-        self.assertEqual(irrelevant["nodes_touched"], 1)
+        self.assertEqual(irrelevant["tier"], "T6")
+        self.assertEqual(irrelevant["nodes_touched"], 2)
         self.assertEqual(irrelevant["sets"]["N"], ["node:D"])
+        updates = {(item["edge_id"], item["action"]) for item in irrelevant["exposure_updates"]}
+        self.assertIn(("e4", "increment"), updates)
+        self.assertIn(("e1", "reset"), updates)
 
-    def test_feedback_co_used_creates_pair_edge_and_single_node_does_not(self):
+    def test_feedback_never_creates_pair_edges_between_used_nodes(self):
+        # 5724: result nodes are not interlinked; feedback only adjusts existing edges.
         co = plan_feedback_edges(
             {"feedback_event_id": "fb-5", "effect": "helped", "used": ["node:B", "node:A"], "unused": [], "rejected": []},
             [],
             self.p,
         )
-        self.assertEqual(co["created_pairs"], [("node:A", "node:B")])
-        self.assertEqual(self.action_set(co), {"node:A|node:B:U+"})
+        self.assertEqual(co["created_pairs"], [])
+        self.assertEqual(co["actions"], [])
+        self.assertEqual(co["channel_deltas"], [])
         single = plan_feedback_edges(
             {"feedback_event_id": "fb-6", "effect": "helped", "used": ["node:ISOLATED"], "unused": [], "rejected": []},
             [],
@@ -295,6 +328,15 @@ class EdgePolicyPureTests(unittest.TestCase):
         self.assertEqual(single["actions"], [])
         self.assertEqual(single["created_pairs"], [])
         self.assertEqual(single["nodes_touched"], 1)
+        # explicit tier wins over effect; derived effect is written for the ledger
+        explicit = plan_feedback_edges(
+            {"feedback_event_id": "fb-7", "effect": "helped", "tier": "T1", "tier_direction": "-", "used": ["node:A"], "unused": [], "rejected": []},
+            self.feedback_edges(),
+            self.p,
+        )
+        self.assertEqual(explicit["tier"], "T1")
+        self.assertEqual(explicit["effect"], "wrong")
+        self.assertTrue(explicit["correction_required"])
 
     def test_feedback_invalid_inputs_raise_structured_errors(self):
         with self.assertRaises(PolicyError) as ctx:

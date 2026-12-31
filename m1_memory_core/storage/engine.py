@@ -20,9 +20,16 @@ from .errors import StorageError
 from .id_factory import IdFactory, UuidIdFactory
 from .migrator import SchemaMigrator
 from .operations import (
+    CandidateCaptureOp,
+    CandidateTransitionOp,
+    ConsolidationCompleteOp,
+    ConsolidationEnqueueOp,
     CreateBackupOp,
     EdgeArchiveOp,
+    EdgeRevokeOp,
     EdgeRestoreOp,
+    FeedbackApplyOp,
+    FeedbackExposureSyncOp,
     NodeArchiveOp,
     NodeCreateOp,
     NodeRestoreOp,
@@ -33,6 +40,12 @@ from .operations import (
     RefreshSnapshotParamsOp,
     RelatedCreateOp,
     RelatedDeltaOp,
+    RelationMergeOp,
+    RelationOpRecordOp,
+    RelationOpAppendOp,
+    RelationOpCorrectionOp,
+    RelationRollbackOp,
+    RelationSplitOp,
     SceneBindOp,
     SegmentArchiveOp,
     SegmentRestoreOp,
@@ -40,6 +53,7 @@ from .operations import (
     SidecarNodeMetaOp,
     StructuralCreateOp,
     SupersedeCreateOp,
+    TermUpsertOp,
 )
 from .pure import compose_params_hash, compose_related_weight
 from .records import Actor, WriteContext, WriteResult
@@ -58,6 +72,11 @@ from .write_edges import (
     handle_structural_create,
     handle_supersede_create,
 )
+from .write_feedback import (
+    FeedbackLedgerStore,
+    handle_feedback_apply,
+    handle_feedback_exposure_sync,
+)
 from .write_maintenance import (
     handle_create_backup,
     handle_rebuild_sidecar,
@@ -73,6 +92,24 @@ from .write_nodes import (
     handle_node_update,
     handle_reference_attach,
     handle_scene_bind,
+)
+from .write_relations import (
+    handle_edge_revoke,
+    handle_relation_merge,
+    handle_relation_op_record,
+    handle_relation_op_append,
+    handle_relation_op_correction,
+    handle_relation_rollback,
+    handle_relation_split,
+)
+from .write_terms import TermKeyStore, handle_term_upsert
+from .write_candidates import (
+    CandidateStore,
+    ConsolidationQueue,
+    handle_candidate_capture,
+    handle_candidate_transition,
+    handle_consolidation_complete,
+    handle_consolidation_enqueue,
 )
 
 _HANDLERS = {
@@ -96,6 +133,20 @@ _HANDLERS = {
     RefreshSnapshotParamsOp: handle_refresh_snapshot_params,
     RebuildSnapshotsOp: handle_rebuild_snapshots,
     RebuildSidecarOp: handle_rebuild_sidecar,
+    RelationMergeOp: handle_relation_merge,
+    RelationSplitOp: handle_relation_split,
+    RelationRollbackOp: handle_relation_rollback,
+    EdgeRevokeOp: handle_edge_revoke,
+    RelationOpRecordOp: handle_relation_op_record,
+    RelationOpAppendOp: handle_relation_op_append,
+    RelationOpCorrectionOp: handle_relation_op_correction,
+    FeedbackApplyOp: handle_feedback_apply,
+    FeedbackExposureSyncOp: handle_feedback_exposure_sync,
+    TermUpsertOp: handle_term_upsert,
+    CandidateCaptureOp: handle_candidate_capture,
+    CandidateTransitionOp: handle_candidate_transition,
+    ConsolidationEnqueueOp: handle_consolidation_enqueue,
+    ConsolidationCompleteOp: handle_consolidation_complete,
 }
 
 
@@ -180,19 +231,32 @@ class MemoryEngine:
         self._contexts: dict[str, WriteContext] = {}
         self._context_lock = threading.RLock()
         self._closed = False
+        self._scene_bind_hooks: list[Any] = []
         self._coordinator = WriteCoordinator(
             self._process_job,
             max_queue=storage_limits.write_queue_max,
             on_close=self._close_write_connection,
             thread_name=f"knowu-writer-{bank_id}",
         )
-        from .stores import EdgeLedger, EdgeStore, NodeStore, SceneRegistry, SidecarStore
+        from .stores import (
+            EdgeLedger,
+            EdgeStore,
+            NodeStore,
+            RelationOpsStore,
+            SceneRegistry,
+            SidecarStore,
+        )
 
         self.nodes = NodeStore(self)
         self.scenes = SceneRegistry(self)
         self.edges = EdgeStore(self)
         self.ledger = EdgeLedger(self)
         self.sidecar = SidecarStore(self)
+        self.relation_ops = RelationOpsStore(self)
+        self.feedback = FeedbackLedgerStore(self)
+        self.term_keys = TermKeyStore(self)
+        self.candidates = CandidateStore(self)
+        self.consolidation_jobs = ConsolidationQueue(self)
 
     # ------------------------------------------------------------------ properties
     @property
@@ -345,6 +409,30 @@ class MemoryEngine:
         """Current injectable-clock time in canonical UTC millisecond form."""
 
         return to_rfc3339_millis(self._clock.now())
+
+    # ------------------------------------------------------------------ extension hooks
+    def register_scene_bind_hook(self, callback: Any) -> None:
+        """Register a post-bind callback executed inside the scene-bind write transaction.
+
+        T-1826 (5738) uses this hook to create the automatic session→scene anchor
+        structural edge without editing write_nodes.py.  The callback receives
+        ``(env, scene_record, anchor_record)`` and may return an iterable of
+        StoreLogDraft objects (or mutate through ``env.conn`` in the same
+        transaction).  Each callback runs under its own SAVEPOINT: failures are
+        rolled back to the savepoint and recorded as a degraded store-log draft,
+        never blocking the scene binding itself.
+        """
+
+        if not callable(callback):
+            raise TypeError("scene bind hook must be callable")
+        self._scene_bind_hooks.append(callback)
+
+    def clear_scene_bind_hooks(self) -> None:
+        self._scene_bind_hooks.clear()
+
+    @property
+    def scene_bind_hooks(self) -> tuple[Any, ...]:
+        return tuple(self._scene_bind_hooks)
 
     def backup_bank(self, destination: str | None = None) -> dict[str, Any]:
         """Create a consistent whole-bank backup (WAL DB + sidecar + logs + reports)."""

@@ -71,18 +71,16 @@ class McpCatalogTests(unittest.TestCase):
         by_name = {tool["name"]: tool for tool in tools}
         self.assertEqual(set(by_name), {spec["name"] for spec in dispatcher.catalog.list_tools()})
         self.assertNotIn("add_relation", by_name)
-        self.assertEqual(len(tools), 21)
+        self.assertEqual(len(tools), 32)
         full_params = ParameterStore(write_parameters(self.root / "unwired", {"mcp.tools.unwired.enabled": True}))
         full_catalog = ToolCatalog.load(full_params)
         full_names = {spec["name"] for spec in full_catalog.list_tools()}
         self.assertEqual(full_names, set(dispatcher.catalog.names()))
-        self.assertEqual(len(full_names), 43)
+        self.assertEqual(len(full_names), 44)
         self.assertEqual(full_names - set(by_name), {
-            "add_relation", "clear_memory", "consolidate", "delete_scene", "export_memory",
-            "import_memory", "label_confirm", "label_pending", "label_submit", "promote_memory",
-            "reject_memory", "rename_scene", "set_scene_archived", "rename_project",
-            "delete_project", "set_project_archived", "maintenance_preview", "maintenance_apply",
-            "maintenance_rollback", "memory_merge", "memory_split", "memory_duplicate_check",
+            "add_relation", "clear_memory", "delete_scene", "export_memory",
+            "import_memory", "promote_memory", "reject_memory", "rename_scene",
+            "set_scene_archived", "rename_project", "delete_project", "set_project_archived",
         })
         for tool in tools:
             self.assertIn("何时该用", tool["description"])
@@ -245,7 +243,7 @@ class McpQueryTests(unittest.TestCase):
         self.assertEqual(bad["error"]["code"], "query_id_not_found")
         # feedback consumes pending count
         is_error, fb = self.client.call_tool(
-            "memory_feedback", {"scene_id": "main", "query_id": query_id, "used": ["node:1"], "evidence": "用了"}
+            "memory_feedback", {"scene_id": "main", "query_id": query_id, "used": ["node:1"], "effect": "helped", "evidence": "用了"}
         )
         self.assertFalse(is_error)
         self.assertTrue(fb["ok"])
@@ -448,6 +446,19 @@ class McpFeedbackTests(unittest.TestCase):
                 {"query_id": query_id, "used": "node:1"},
                 "invalid_argument",
             ),
+            (
+                # v5.1: tier 与 effect 至少提供一个
+                {"scene_id": "main", "query_id": query_id, "used": [ids[0]]},
+                "invalid_argument",
+            ),
+            (
+                {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "tier": "T8"},
+                "invalid_argument",
+            ),
+            (
+                {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "tier": "T1", "tier_direction": "+"},
+                "invalid_argument",
+            ),
         ]
         for arguments, expected in cases:
             with self.subTest(arguments=arguments):
@@ -466,6 +477,7 @@ class McpFeedbackTests(unittest.TestCase):
                 "query_id": query_id,
                 "used": [ids[0], "forged-node"],
                 "unused": [ids[1]],
+                "effect": "helped",
                 "evidence": "本轮采纳第一条",
             },
         )
@@ -491,17 +503,17 @@ class McpFeedbackTests(unittest.TestCase):
     def test_receipt_and_scene_mismatch_and_fully_unattributed(self):
         query_id, ids = self._query()
         is_error, mismatch = self.client.call_tool(
-            "memory_feedback", {"scene_id": "other", "query_id": query_id, "used": [ids[0]]}
+            "memory_feedback", {"scene_id": "other", "query_id": query_id, "used": [ids[0]], "effect": "helped"}
         )
         self.assertTrue(is_error)
         self.assertEqual(mismatch["error"]["code"], "E_SCENE_MISMATCH")
         is_error, forged = self.client.call_tool(
-            "memory_feedback", {"scene_id": "main", "query_id": "qid_" + "f" * 32, "used": [ids[0]]}
+            "memory_feedback", {"scene_id": "main", "query_id": "qid_" + "f" * 32, "used": [ids[0]], "effect": "helped"}
         )
         self.assertTrue(is_error)
         self.assertEqual(forged["error"]["code"], "feedback_unattributed")
         is_error, not_exposed = self.client.call_tool(
-            "memory_feedback", {"scene_id": "main", "query_id": query_id, "used": ["node:999"]}
+            "memory_feedback", {"scene_id": "main", "query_id": query_id, "used": ["node:999"], "effect": "helped"}
         )
         self.assertTrue(is_error)
         self.assertEqual(not_exposed["error"]["code"], "feedback_unattributed")
@@ -512,7 +524,7 @@ class McpFeedbackTests(unittest.TestCase):
         self.client.session_id = "session-b"
         is_error, other_session = self.client.call_tool(
             "memory_feedback",
-            {"query_id": query_id, "used": [ids[0]], "session_id": "session-a"},
+            {"query_id": query_id, "used": [ids[0]], "effect": "helped", "session_id": "session-a"},
             caller=test_caller(session="session-b"),
         )
         self.assertTrue(is_error)
@@ -524,7 +536,7 @@ class McpFeedbackTests(unittest.TestCase):
         # use the facade-supplied recall_id as old rcpt
         is_error, payload = self.client.call_tool(
             "memory_feedback",
-            {"scene_id": "main", "rcpt": "rcpt_demo_1", "used": [ids[0]], "evidence": "旧客户端只传 rcpt"},
+            {"scene_id": "main", "rcpt": "rcpt_demo_1", "used": [ids[0]], "effect": "helped", "evidence": "旧客户端只传 rcpt"},
         )
         self.assertFalse(is_error)
         self.assertTrue(payload["ok"])
@@ -534,7 +546,7 @@ class McpFeedbackTests(unittest.TestCase):
             query_id="qid_external", scene_id="main", session_id="session-a", node_ids=[ids[1]], receipt="rcpt_injection"
         )
         is_error, injected = self.client.call_tool(
-            "memory_feedback", {"scene_id": "main", "rcpt": "rcpt_injection", "used": [ids[1]], "evidence": "注入"}
+            "memory_feedback", {"scene_id": "main", "rcpt": "rcpt_injection", "used": [ids[1]], "effect": "helped", "evidence": "注入"}
         )
         self.assertFalse(is_error)
         self.assertTrue(injected["ok"])
@@ -551,7 +563,7 @@ class McpFeedbackTests(unittest.TestCase):
         is_error, hit = client.call_tool("query_memory", {"scene_id": "main", "query": "正文"})
         query_id = hit["query_id"]
         ids = [m["card_id"] for m in hit["matches"]]
-        args = {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "evidence": "e1", "idempotency_key": "key-aaaaaa"}
+        args = {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "effect": "helped", "evidence": "e1", "idempotency_key": "key-aaaaaa"}
         is_error, first = client.call_tool("memory_feedback", args)
         self.assertFalse(is_error)
         self.assertFalse(first["idempotent_replay"])
@@ -562,7 +574,7 @@ class McpFeedbackTests(unittest.TestCase):
         self.assertEqual(len(fake.feedback_events), 1)
         self.assertEqual(len(ledger_path.read_text(encoding="utf-8").strip().splitlines()), 1)
         # derived idempotency (no explicit key): identical payload within window replays
-        derived_args = {"scene_id": "main", "query_id": query_id, "used": [ids[1]], "evidence": "e2"}
+        derived_args = {"scene_id": "main", "query_id": query_id, "used": [ids[1]], "effect": "helped", "evidence": "e2"}
         is_error, derived = client.call_tool("memory_feedback", derived_args)
         self.assertFalse(is_error)
         self.assertFalse(derived["idempotent_replay"])
@@ -573,7 +585,7 @@ class McpFeedbackTests(unittest.TestCase):
         # quota (2 accepted requests) is now exhausted: a third distinct request is rate limited, zero state change
         is_error, limited = client.call_tool(
             "memory_feedback",
-            {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "evidence": "e3", "idempotency_key": "key-bbbbbb"},
+            {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "effect": "helped", "evidence": "e3", "idempotency_key": "key-bbbbbb"},
         )
         self.assertTrue(is_error)
         self.assertEqual(limited["error"]["code"], "feedback_rate_limited")
@@ -589,13 +601,13 @@ class McpFeedbackTests(unittest.TestCase):
         query_id, ids = self._query()
         self.fake.fail_feedback_with = RuntimeError("engine down")
         is_error, payload = self.client.call_tool(
-            "memory_feedback", {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "evidence": "e"}
+            "memory_feedback", {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "effect": "helped", "evidence": "e"}
         )
         self.assertTrue(is_error)
         self.assertEqual(payload["error"]["code"], "feedback_failed")
         self.fake.fail_feedback_with = ToolError("feedback_rejected", "引擎拒绝")
         is_error, payload = self.client.call_tool(
-            "memory_feedback", {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "evidence": "e"}
+            "memory_feedback", {"scene_id": "main", "query_id": query_id, "used": [ids[0]], "effect": "helped", "evidence": "e"}
         )
         self.assertTrue(is_error)
         self.assertEqual(payload["error"]["code"], "feedback_rejected")
@@ -608,7 +620,7 @@ class McpFeedbackTests(unittest.TestCase):
             {
                 "scene_id": "main",
                 "query": "正文",
-                "feedback": {"query_id": query_id, "used": [ids[0]], "evidence": "捎带"},
+                "feedback": {"query_id": query_id, "used": [ids[0]], "effect": "helped", "evidence": "捎带"},
             },
         )
         self.assertFalse(is_error)
@@ -622,7 +634,7 @@ class McpFeedbackTests(unittest.TestCase):
             {
                 "scene_id": "main",
                 "query": "正文",
-                "feedback": {"query_id": "qid_" + "a" * 32, "used": [ids[0]], "evidence": "坏回执"},
+                "feedback": {"query_id": "qid_" + "a" * 32, "used": [ids[0]], "effect": "helped", "evidence": "坏回执"},
             },
         )
         self.assertFalse(is_error)

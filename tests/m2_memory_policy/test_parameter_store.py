@@ -113,13 +113,15 @@ class InvalidInputTests(ParameterStoreTestBase):
         error = self.assert_param_error({"engine.bind_host": "0.0.0.0"}, "PARAM_READ_ONLY")
         self.assertEqual(error.key, "engine.bind_host")
 
-    def test_inactive_keys_cannot_be_overridden(self):
-        for key, value in (
-            ("scene.cross_scene_weight_factor", 0.9),
-            ("edge.silent_zero_threshold", 0.1),
-        ):
-            error = self.assert_param_error({key: value}, "PARAM_NOT_V1_ACTIVE")
-            self.assertEqual(error.key, key)
+    def test_v51_formerly_inactive_keys_are_active_and_overridable(self):
+        store = self.store_with(
+            {"scene.cross_scene_weight_factor": 0.9, "edge.silent_zero_threshold": 0.1}
+        )
+        self.assertEqual(store.get("scene.cross_scene_weight_factor"), 0.9)
+        self.assertEqual(store.get("edge.silent_zero_threshold"), 0.1)
+        defaults = ParameterStore()
+        self.assertEqual(defaults.get("scene.cross_scene_weight_factor"), 0.8)
+        self.assertEqual(defaults.get("edge.silent_zero_threshold"), 0.05)
 
     def test_type_errors_are_reported(self):
         cases = [
@@ -153,7 +155,7 @@ class InvalidInputTests(ParameterStoreTestBase):
             ("model.embedding.sources", ["http://insecure.example.invalid"], "PARAM_INVALID_VALUE"),
             ("model.embedding.sources", ["https://ok.example.invalid"], None),
             ("model.embedding.sources", [], None),
-            # Unwired reserved keys are read-only in v5.0.0 (rejected before value validation).
+            # Unwired engine.* reserved keys stay read-only in v5.1 (rejected before value validation).
             ("engine.reconnect.backoff_ms", [-1, 100], "PARAM_READ_ONLY"),
         ]
         for key, value, expected_code in cases:

@@ -26,6 +26,149 @@ _HOST_ERROR_CODES = (
 _BACKGROUND_LABEL = "用户原文的对话背景"
 
 
+# ---------------------------------------------------------------------- pointer readback (T-1833)
+def read_pointer_slice(
+    pointer: Mapping[str, Any],
+    host_reader: Any | None,
+    *,
+    timeout_ms: int | None = None,
+) -> str:
+    """Read one host slice for an arbitrary validated pointer (never fabricates text).
+
+    Raises ``RetrievalError`` with the frozen reference_* codes on missing reader,
+    missing location, out-of-range/read failure and timeout.  Hash verification is
+    performed by :func:`verify_pointer_readback`.
+    """
+
+    validated = validate_pointer(pointer)
+    if host_reader is None:
+        raise RetrievalError(
+            "reference_host_unavailable",
+            "host original reader is not configured; cannot verify host originals",
+            {"pointer_id": build_original_index_ref(validated)},
+        )
+    try:
+        if timeout_ms is not None:
+            raw = call_with_timeout(
+                lambda: host_reader.read_slice(validated), timeout_ms
+            )
+        else:
+            raw = host_reader.read_slice(validated)
+    except RetrievalError:
+        raise
+    except TimeoutError as exc:
+        raise RetrievalError(
+            "reference_host_unavailable",
+            "host original readback timed out",
+            {"pointer_id": build_original_index_ref(validated)},
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - map host adapter failures to frozen codes
+        code = getattr(exc, "code", None)
+        if code in _HOST_ERROR_CODES:
+            raise RetrievalError(str(code), str(exc) or "host readback failed") from exc
+        raise RetrievalError(
+            "reference_readback_failed",
+            "host original readback failed",
+            {"engine_code": type(exc).__name__},
+        ) from exc
+    if raw is None:
+        raise RetrievalError(
+            "reference_pointer_not_found",
+            "host original location was not found",
+            {"pointer_id": build_original_index_ref(validated)},
+        )
+    if not isinstance(raw, str):
+        raise RetrievalError(
+            "reference_readback_failed", "host original reader returned a non-text value"
+        )
+    return raw
+
+
+def verify_pointer_readback(
+    pointer: Mapping[str, Any],
+    host_reader: Any | None,
+    *,
+    timeout_ms: int | None = None,
+) -> dict[str, Any]:
+    """Read a host slice by pointer and verify its offset span and sha256."""
+
+    validated = validate_pointer(pointer)
+    text = read_pointer_slice(validated, host_reader, timeout_ms=timeout_ms)
+    span = validated["offset"]["end"] - validated["offset"]["start"]
+    if len(text) != span:
+        raise RetrievalError(
+            "reference_pointer_out_of_range",
+            "host slice length does not match the pointer offset span",
+            {"pointer_id": build_original_index_ref(validated)},
+        )
+    if sha256_hex(text) != validated["sha256"]:
+        raise RetrievalError(
+            "reference_hash_mismatch",
+            "host slice sha256 does not match the pointer sha256",
+            {"pointer_id": build_original_index_ref(validated)},
+        )
+    return {
+        "pointer": validated,
+        "text": text,
+        "verified": True,
+        "ref_id": build_original_index_ref(validated),
+    }
+
+
+def probe_pointer_readback(
+    pointer: Mapping[str, Any],
+    host_reader: Any | None,
+    *,
+    timeout_ms: int | None = None,
+    include_text: bool = False,
+) -> dict[str, Any]:
+    """Non-raising readback status for provenance / audit callers (no fabrication).
+
+    ``status`` is one of ``verified`` / ``failed`` / ``unavailable`` / ``invalid``.
+    Original text is never included unless ``include_text=True``.
+    """
+
+    try:
+        validated = validate_pointer(pointer)
+        ref_id = build_original_index_ref(validated)
+    except RetrievalError as exc:
+        return {
+            "status": "invalid",
+            "verified": False,
+            "code": exc.code,
+            "message": exc.message,
+            "pointer": None,
+            "ref_id": None,
+        }
+    try:
+        result = verify_pointer_readback(
+            validated, host_reader, timeout_ms=timeout_ms
+        )
+    except RetrievalError as exc:
+        status = "unavailable" if exc.code in (
+            "reference_host_unavailable",
+        ) else "failed"
+        return {
+            "status": status,
+            "verified": False,
+            "code": exc.code,
+            "message": exc.message,
+            "pointer": validated,
+            "ref_id": ref_id,
+        }
+    payload: dict[str, Any] = {
+        "status": "verified",
+        "verified": True,
+        "code": None,
+        "message": None,
+        "pointer": result["pointer"],
+        "ref_id": ref_id,
+    }
+    if include_text:
+        payload["text"] = result["text"]
+    return payload
+
+
 class ReferenceChain:
     """V1 node-level reference chain (single pointer on write; read supports imports)."""
 
@@ -454,3 +597,341 @@ class ReferenceChain:
             pass
         finally:
             connection.close()
+
+
+class OriginalChainLinker:
+    """5754 original-fragment P linking through injected T-1828/T-1829 public ports.
+
+    A = an already-deposited node written from the original fragment (never a
+    fragment string, never auto-created); B = query-side term nodes created/reused
+    through the T-1828 terms port (keyword or semantic query terms, never words
+    split out of the original fragment).  The P edge is written only through the
+    injected p-link port which must delegate to T-1829 ``feedback.p_links`` /
+    ``WritePolicyService.apply_retrieval_p_links`` (ordinary related edge, P<=0.3).
+
+    First-round/simple rounds never link: callers pass ``round_kind`` and this
+    class refuses any non-drill/full round.  With no deposited A, no B nodes are
+    created either (the chain is a no-op).
+    """
+
+    P_SOURCE = "query_term_extraction_backlink"
+    _LINK_ROUNDS = ("full", "drill")
+
+    def __init__(
+        self,
+        engine: Any,
+        *,
+        terms_port: Any | None = None,
+        p_link_port: Any | None = None,
+        actor: Any | None = None,
+    ) -> None:
+        self._engine = engine
+        self._terms_port = terms_port
+        self._p_link_port = p_link_port
+        self._actor = actor
+
+    # ------------------------------------------------------------------ helpers
+    def _terms_service(self) -> Any:
+        if self._terms_port is None:
+            raise RetrievalError(
+                "reference_link_terms_unavailable",
+                "T-1828 terms port is not configured; cannot resolve query-side term nodes",
+            )
+        terms = getattr(self._terms_port, "terms", None)
+        if terms is None:
+            terms = self._terms_port
+        if not (
+            callable(getattr(terms, "extract_terms", None))
+            and callable(getattr(terms, "get_or_create_term", None))
+        ):
+            raise RetrievalError(
+                "reference_link_terms_unavailable",
+                "terms port must expose extract_terms/get_or_create_term",
+            )
+        return terms
+
+    def _apply_p_links(
+        self,
+        query_id: str,
+        pairs: Sequence[Sequence[str]],
+        *,
+        query_round_id: str,
+        result_node_ids: Sequence[str],
+        query_term_node_ids: Sequence[str],
+    ) -> dict[str, Any]:
+        port = self._p_link_port
+        if port is None:
+            raise RetrievalError(
+                "reference_link_port_unavailable",
+                "T-1829 p-link port is not configured; cannot write P edges",
+            )
+        if callable(getattr(port, "apply_p_links", None)):
+            result = port.apply_p_links(
+                query_id,
+                list(pairs),
+                source=self.P_SOURCE,
+                actor=self._actor,
+                query_round_id=query_round_id,
+                result_node_ids=list(result_node_ids),
+                query_term_node_ids=list(query_term_node_ids),
+            )
+        elif callable(getattr(port, "apply_retrieval_p_links", None)):
+            result = port.apply_retrieval_p_links(
+                query_id,
+                list(pairs),
+                actor=self._actor,
+                source=self.P_SOURCE,
+                query_round_id=query_round_id,
+                result_node_ids=list(result_node_ids),
+                query_term_node_ids=list(query_term_node_ids),
+            )
+        else:
+            raise RetrievalError(
+                "reference_link_port_unavailable",
+                "p-link port must expose apply_p_links/apply_retrieval_p_links",
+            )
+        return dict(result) if isinstance(result, Mapping) else {"result": result}
+
+    def deposited_nodes_for_pointer(self, pointer: Mapping[str, Any]) -> list[str]:
+        """Find active deposited nodes whose reference_pointers contain this pointer."""
+
+        target = canonical_pointer(pointer)
+        found: list[str] = []
+        for node in self._engine.nodes.list(status="active", exclude_anchors=True):
+            if not node.reference_text:
+                continue
+            for raw in node.reference_pointers:
+                try:
+                    current = canonical_pointer(raw)
+                except RetrievalError:
+                    continue
+                if current == target:
+                    if node.id not in found:
+                        found.append(node.id)
+                    break
+        return found
+
+    def _query_terms_for_nodes(
+        self,
+        query_text: str,
+        *,
+        scene_id: str,
+        query_id: str,
+    ) -> tuple[list[str], list[dict[str, Any]]]:
+        terms = self._terms_service()
+        extracted = terms.extract_terms(query_text)
+        source_ref = {"kind": "event", "event_id": query_id}
+        node_ids: list[str] = []
+        blocked: list[dict[str, Any]] = []
+        for item in extracted or ():
+            if isinstance(item, Mapping):
+                title = item.get("term")
+                normalized = item.get("normalized")
+            else:
+                title, normalized = item, None
+            if not isinstance(title, str) or not title.strip():
+                continue
+            receipt = terms.get_or_create_term(
+                title,
+                scene_id=scene_id,
+                source_refs=[dict(source_ref)],
+                evidence=[dict(source_ref)],
+                actor=self._actor,
+            )
+            node_id = receipt.get("node_id") if isinstance(receipt, Mapping) else None
+            if isinstance(node_id, str) and node_id:
+                if node_id not in node_ids:
+                    node_ids.append(node_id)
+            else:
+                blocked.append(
+                    {
+                        "term": title,
+                        "normalized": normalized,
+                        "error": (
+                            dict(receipt.get("error") or {})
+                            if isinstance(receipt, Mapping)
+                            else {"code": "term_node_unavailable"}
+                        ),
+                    }
+                )
+        return node_ids, blocked
+
+    def _link(
+        self,
+        *,
+        query_id: Any,
+        scene_id: Any,
+        a_ids: Sequence[str],
+        query_terms: Sequence[str] | str | None,
+        round_kind: str,
+    ) -> dict[str, Any]:
+        base: dict[str, Any] = {
+            "linked": False,
+            "reason": None,
+            "query_id": query_id,
+            "scene_id": scene_id,
+            "round_kind": round_kind,
+            "a_ids": list(a_ids),
+            "b_ids": [],
+            "pairs": 0,
+            "blocked_terms": [],
+            "p_result": None,
+        }
+        if round_kind in ("first", "simple"):
+            base["reason"] = "first_round_simple_no_p"
+            return base
+        if round_kind not in self._LINK_ROUNDS:
+            base["reason"] = "round_kind_not_linkable"
+            return base
+        if not a_ids:
+            base["reason"] = "no_deposited_node"
+            return base
+        if not isinstance(query_id, str) or not query_id.strip():
+            base["reason"] = "query_id_required"
+            return base
+        if not isinstance(scene_id, str) or not scene_id.strip():
+            base["reason"] = "scene_required"
+            return base
+        if isinstance(query_terms, str):
+            query_text = query_terms.strip()
+        else:
+            query_text = " ".join(
+                str(term).strip()
+                for term in (query_terms or ())
+                if isinstance(term, str) and term.strip()
+            )
+        if not query_text:
+            base["reason"] = "no_query_terms"
+            return base
+        b_ids, blocked = self._query_terms_for_nodes(
+            query_text, scene_id=scene_id, query_id=query_id
+        )
+        base["blocked_terms"] = blocked
+        a_set = set(a_ids)
+        b_ids = [item for item in b_ids if item not in a_set]
+        base["b_ids"] = b_ids
+        pairs: list[tuple[str, str]] = [
+            (a_id, b_id) for a_id in a_ids for b_id in b_ids if a_id != b_id
+        ]
+        base["pairs"] = len(pairs)
+        if not pairs:
+            base["reason"] = "no_pairs"
+            return base
+        result = self._apply_p_links(
+            query_id,
+            pairs,
+            query_round_id=f"{query_id}:{round_kind}",
+            result_node_ids=list(a_ids),
+            query_term_node_ids=list(b_ids),
+        )
+        base["p_result"] = result
+        base["linked"] = bool(
+            int(result.get("links_created", 0) or 0)
+            or int(result.get("links_strengthened", 0) or 0)
+        )
+        base["reason"] = None if base["linked"] else "no_p_link_applied"
+        return base
+
+    # ------------------------------------------------------------------ public API
+    def link_fragment(
+        self,
+        query_id: Any,
+        scene_id: Any,
+        pointer: Mapping[str, Any],
+        *,
+        query_text: str | None = None,
+        query_terms: Sequence[str] | None = None,
+        round_kind: str = "full",
+    ) -> dict[str, Any]:
+        """Link the deposited node(s) of an original fragment to query-side terms."""
+
+        try:
+            a_ids = self.deposited_nodes_for_pointer(pointer)
+        except RetrievalError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - store failure maps to retrieval_unavailable
+            raise RetrievalError(
+                "retrieval_unavailable",
+                "memory store is unavailable",
+                {"engine_code": type(exc).__name__},
+            ) from exc
+        terms: Sequence[str] | str | None = query_text if query_text is not None else query_terms
+        result = self._link(
+            query_id=query_id,
+            scene_id=scene_id,
+            a_ids=a_ids,
+            query_terms=terms,
+            round_kind=round_kind,
+        )
+        result["fragment_ref_id"] = build_original_index_ref(pointer)
+        return result
+
+    def link_existing_node(
+        self,
+        node_id: str,
+        query_id: Any,
+        scene_id: Any,
+        *,
+        query_terms: Sequence[str] | str | None = None,
+        round_kind: str = "full",
+    ) -> dict[str, Any]:
+        """Full-tier drill of an existing node: link only if it is a deposited A."""
+
+        base: dict[str, Any] = {
+            "linked": False,
+            "reason": None,
+            "query_id": query_id,
+            "scene_id": scene_id,
+            "round_kind": round_kind,
+            "a_ids": [],
+            "b_ids": [],
+            "pairs": 0,
+            "blocked_terms": [],
+            "p_result": None,
+        }
+        if round_kind in ("first", "simple"):
+            base["reason"] = "first_round_simple_no_p"
+            return base
+        try:
+            node = self._engine.nodes.get(node_id)
+        except Exception as exc:  # noqa: BLE001
+            raise RetrievalError(
+                "retrieval_unavailable",
+                "memory store is unavailable",
+                {"engine_code": type(exc).__name__},
+            ) from exc
+        if node is None or node.status != "active" or not node.reference_text:
+            base["reason"] = "no_deposited_node"
+            return base
+        return self._link(
+            query_id=query_id,
+            scene_id=scene_id,
+            a_ids=[node.id],
+            query_terms=query_terms,
+            round_kind=round_kind,
+        )
+
+    def link_from_request(self, request: Any) -> dict[str, Any]:
+        """Drop-in ``FullTierLinkPort.request_p_link`` implementation (full tier only)."""
+
+        return self.link_existing_node(
+            getattr(request, "source_text_node_id"),
+            getattr(request, "query_id"),
+            getattr(request, "scene_id"),
+            query_terms=getattr(request, "keyword_terms", ()) or (),
+            round_kind="full",
+        )
+
+
+class OriginalChainLinkPort:
+    """``RetrievalService(link_port=...)`` adapter over :class:`OriginalChainLinker`.
+
+    The service only calls ``request_p_link`` from the full-tier drill path; the
+    first-round simple query path never touches this port.
+    """
+
+    def __init__(self, linker: OriginalChainLinker) -> None:
+        self._linker = linker
+
+    def request_p_link(self, request: Any) -> Mapping[str, Any]:
+        return self._linker.link_from_request(request)

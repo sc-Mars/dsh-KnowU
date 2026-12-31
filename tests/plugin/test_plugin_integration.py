@@ -219,7 +219,7 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         state = {
             "plugin": "dsh-knowu",
-            "plugin_version": "5.0.1",
+            "plugin_version": "5.1.0",
             "host_instance_id": f"dsh-{os.getpid()}",
             "host_pid": os.getpid(),
             "instance": f"dsh-{os.getpid()}",
@@ -526,7 +526,11 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
             self.assertIsNotNone(default, "default plugin injection expected entries")
             titles = [entry["title"] for entry in default["entries"]]
             self.assertEqual(len(titles), len(set(titles)), titles)
-            self.assertEqual(default["count"], 5, titles)
+            # v5.1 same-title keep requires a distinguishable title, so both
+            # duplicate-title nodes are injectable under distinct normalized titles.
+            self.assertEqual(default["count"], 6, titles)
+            self.assertIn("注入验证重复标题", titles)
+            self.assertIn("注入验证重复标题（区分1）", titles)
             self.assertNotIn("注入验证推断条", titles)
             self.assertNotIn("注入验证重复标题", titles[titles.index("注入验证重复标题") + 1:] if "注入验证重复标题" in titles else [])
             self.assertTrue(all(cat in ("user_direct", "user_confirmed") for cat in [entry["source_category"] for entry in default["entries"]]))
@@ -535,7 +539,7 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
             self.assertEqual(lines[0], f"当前定位：{workspace}")
             self.assertEqual(len(lines), 1 + default["count"] + 1)
             self.assertTrue(lines[-1].startswith("按 id 显式取详情（钻取）｜rcpt: "))
-            self.assertEqual(default["deduped"], 1)
+            self.assertEqual(default["deduped"], 0)
 
             small = payload["small"]
             self.assertIsNotNone(small)
@@ -543,12 +547,12 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
             self.assertEqual(small["text"].splitlines()[0], f"当前定位：{workspace}")
 
             self.assertIsNone(payload["visible_off_step"])
-            self.assertEqual(payload["visible_off_line"], "记忆注入统计：注入标题 0 条｜来源门控跳过 1 条｜去重跳过 1 条")
+            self.assertEqual(payload["visible_off_line"], "记忆注入统计：注入标题 0 条｜来源门控跳过 2 条｜去重跳过 0 条")
             self.assertEqual(payload["visible_off_line_again"], payload["visible_off_line"])
             self.assertEqual(len(payload["visible_off_line"].splitlines()), 1)
             self.assertEqual(payload["hidden_counts"]["injected"], 0)
-            self.assertEqual(payload["hidden_counts"]["sourceSkipped"], 1)
-            self.assertEqual(payload["hidden_counts"]["dedupeSkipped"], 1)
+            self.assertEqual(payload["hidden_counts"]["sourceSkipped"], 2)
+            self.assertEqual(payload["hidden_counts"]["dedupeSkipped"], 0)
             self.assertIsNone(payload["summary_off_step"])
             self.assertIsNone(payload["summary_off_line"])
         finally:

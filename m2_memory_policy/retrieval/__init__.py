@@ -5,5 +5,21 @@ change_reason: 从 M2 统一参数源读取检索与参考原文策略值并构�
 """
 
 from .loader import load_retrieval_settings
+from ..anchor_policy import (
+    AnchorBindingStore,
+    AnchorPolicyError,
+    AnchorPolicyService,
+    StructuralEdgeError,
+    StructuralEdgeService,
+    register_anchor_policy_hooks,
+)
 
-__all__ = ["load_retrieval_settings"]
+__all__ = [
+    "AnchorBindingStore",
+    "AnchorPolicyError",
+    "AnchorPolicyService",
+    "StructuralEdgeError",
+    "StructuralEdgeService",
+    "load_retrieval_settings",
+    "register_anchor_policy_hooks",
+]

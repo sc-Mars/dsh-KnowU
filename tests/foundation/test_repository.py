@@ -146,7 +146,13 @@ class StaticRedlineTests(unittest.TestCase):
                     self.assertIn(top, ALLOWED_IMPORTS[importer_module] | {own_module}, f"{path}: {full}")
                     if top != own_module and full not in public_entries:
                         self.fail(f"cross-component import must hit a declared public entry: {path} -> {full}")
-                    self.assertNotIn("_", full.split(".")[-1], f"private symbol import in {path}: {full}")
+                    # Private import = leading-underscore module/package component.
+                    # Snake_case public packages (e.g. relation_ops) are valid
+                    # declared public entries and are not private imports.
+                    self.assertFalse(
+                        full.split(".")[-1].startswith("_"),
+                        f"private symbol import in {path}: {full}",
+                    )
 
     def test_common_has_no_business_imports(self):
         for path in (ROOT / "common").rglob("*.py"):

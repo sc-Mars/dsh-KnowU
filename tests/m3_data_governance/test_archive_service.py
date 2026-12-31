@@ -277,7 +277,8 @@ class ArchiveServiceTests(unittest.TestCase):
         archived = self._archive_user("node", [old.id], operation_id="op:arch-old", batch_id="b-old")
         self.assertEqual(archived.status, "archived")
         self.assertEqual(self.engine.nodes.get(old.id).status, "archived")
-        self.assertEqual(self.engine.nodes.effective_status(old.id), "superseded")
+        # v5.1 priority: explicit archived > derived superseded.
+        self.assertEqual(self.engine.nodes.effective_status(old.id), "archived")
         self.assertEqual(self.engine.nodes.get(new.id).status, "active")
         self.assertEqual(self.engine.edges.list(), edges_before)
         self.assertEqual(self.engine.edges.get(supersede.id).status, "active")

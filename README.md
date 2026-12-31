@@ -19,9 +19,27 @@ KnowU 的 v5 版本：面向 DeepSeek Harness（DSH）的**本地优先长期记
 | 磁盘 | 首次运行约需 1.35GB 运行时（归档约 258MiB / 270MB + 解压约 906MB + 256MiB 预留）与约 2.3GB 模型，建议预留约 3.5GB 以上空闲 |
 | 网络 | 首次安装/启动需要联网下载便携运行时与嵌入模型；之后仅按需访问白名单源 |
 
-> **发布状态**：**v5.0.1 尚未发布**（可用版本与 npm latest 以 npm registry 与 GitHub Release 为准；当前 npm latest 为 `dsh-knowu@5.0.0`，v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源）；v5.0.1 的 runtime manifest 主源已修正为 `scMars`。ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载）。**真实公网/无缓存首启验证已完成（v5.0.1 候选包 rc1/rc2、隔离环境）**：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞；rc2 从 ModelScope 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、完成后自动 `ready`（无需 retry）；selfcheck 三项 ok、工具 21。网页界面“下载中发送+停止按钮”未直接实测（由 headless 真实会话与自动化 abort/停止语义测试覆盖）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
+> **发布状态**：**v5.1.0 尚未发布**（当前 npm latest 为 `dsh-knowu@5.0.1`；GitHub Release v5.0.1 已上线；v5.1.0 的 npm 与 GitHub Release 状态以实际发布后核验为准）。v5.0.1 的 runtime manifest 主源已修正为 `scMars`；ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载），v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源。v5.1.0 沿用现有运行时归档 `knowu-runtime-5.0.0-win-x64.zip`（270,011,845B / SHA-256 `9979bced…4109` / 26,824 个文件，不重打）与未变的模型清单。**真实公网/无缓存首启验证已完成（v5.1.0 实现的工作树候选包、隔离环境）**：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞；从 ModelScope 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、完成后自动 `ready`（无需 retry）；selfcheck 三项 ok、工具 32；真实 dev Web 完成 3 个会话、30 次记忆工具调用与 3 次真实用户停止。网页界面“下载中发送+停止按钮”未直接实测（下载中首条消息由 headless 真实会话覆盖；干净首启 Web 已直接点击停止 3 次，均 aborted/user，并由自动化覆盖 abort/停止语义）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
+
+> **v5.1.0（尚未发布）**：实现集成与独立验收已完成（55 条验收矩阵 46 PASS / 9 PASS_WITH_EXCEPTION / 0 FAIL；版本定稿、制品重打与发布待后续流程）。工具面 44 个契约名（默认 `tools/list` 32 个：28 个规范工具 + 4 个兼容别名；仍未接线占位 12 个，默认隐藏）；唯一参数源 237 键全部 V1 生效（`wired=false` 仅 7 个 `engine.*` 预留）；新增只读 `log_search`（默认 `capture.log_layer=false` 时显式 degraded），接线 `label_pending/label_submit/label_confirm`、`consolidate`、`maintenance_preview/apply/rollback`、`memory_merge/memory_split`、`memory_duplicate_check`；反馈闭环 T1–T7 与静默归零/恢复、四类检索（关键词/语义/时间/结构）与相关边阻尼扩散/多路种子/替代链、锚点治理与层级摘要、词/概念与抽词回写、候选队列与巩固管道、日志层检索与四元出处溯源均已接入；详见 [CHANGELOG](CHANGELOG.md) 与 [用户指南](docs/user-guide.md)。
 
 > **5.0.0 对照**：npm 5.0.0 在默认 10 秒连接超时下首次公网下载可能失败；调大 `model.embedding.connect_timeout_ms` 后可经 GitHub Release 保底源完成首启（runtime 约 30 分钟、模型 ready、自检通过），但其主源旧 `sc-Mars` 地址 404、默认 10 秒超时过紧且仍会卡首条消息，建议升级 v5.0.1。
+
+**v5.1.0 已知限制（默认交付范围与验证边界）**
+
+- 真实宿主 `capture.log_layer=true` 与 DSH 原文读取器 / 原文回读未做端到端验证：`capture.log_layer` 默认 `false`，此时 `log_search` 明确返回 `degraded=true`、`log_layer_disabled` 且仅查记忆层；组件与适配器有测试，但开启后的真实日志索引/回读不属于默认交付范围，开启真实数据前须先补隔离 E2E。
+- 干净首启的隔离验证使用本地 OpenAI 兼容桩（已验证 DSH / 运行时 / 注入 / 停止链路），没有在隔离首启环境使用真实 LLM；真实模型对话在 dev Web 端到端验证中完成。真实 Web 未直接触发时间/结构/相关检索模式、负反馈静默/恢复、合并/拆分、维护 apply/rollback、`consolidate`、候选 reject、`capture.log_layer=true`；这些由独立后端/集成测试覆盖，不代表 Web 端到端通过。
+- 概念升格暂定 `concept.promote_edge_type="none"`：仅节点复用、阈值、证据与操作记录，不写连接边，属部分落实（5 项中 4 项）；待确定边型后再扩展枚举与写边。
+- 抽词回写默认 A：首轮检索即写词节点与普通 related 边（`retrieval.writeback_terms_enabled=true`、首轮开关默认开、无影子），首轮不写原文 P，钻取/完整档才写；同查询去重、P 累计 ≤0.3；词节点与原文之间的最终交叠策略待定。
+- 锚点分层上限 16/64/256、每日 50 次、`archive_lru` 为可校准暂定初值；旧仓 10 张同标题归档候选保持挂起，未静默归档或替代，需逐张确认后另案处理。
+- 默认阻尼参数 `search.related.max_iters=20`、`epsilon=1e-4` 下带环图常不收敛并降级到 L1（链式 A），不应宣传为默认 L0 稳定收敛；参数可热调。
+- 候选确认是两事务（先写节点、再置 confirmed；单进程 RLock，跨进程不保证原子）；第二步失败可能留下已写节点且候选仍为 submitted，需重试/对账，不应宣传为原子。
+- 维护工具 12 个 op 中仅 5 类真实处理（`duplicates`、`duplicate_review`、`structural`、`rollback`、`history_backfill`）；其余 7 类（`anchors`、`types`、`coretrieval`、`zombie_edges`、`evo`、`retitle`、`archive`）返回结构化错误，不伪成功、不半改库，不应宣传为 12 类都可执行。
+- 多指针出处仅按累计 span 切片比对，未校验 span 之和覆盖 `reference_text` 全文（当前单指针引用强制且不受影响）；启用多指针前须补全文/尾部覆盖校验与回归。
+- 长 CJK 无标点抽词边界：超过 8 个连续无标点字符的运行不产生词，可能因此没有词节点/原文 P。
+- 默认模型首启约 20m18s 才从 `warming` 转 `ready`；`.part` 曾在多个环境 0B 停留数分钟；ModelScope-only 下载约 91s；下载中执行 `model retry` 可能返回 `engine_unavailable timeout`（根因待查）；`plugin-engine.json` 是 ensureEngine 启动快照，实时 ready 后仍可能显示 warming/model_ready=false（实时 `/health` 与模型状态正确）；长句种子可能 0 命中导致该轮不注入。
+- 已知体验观察：默认抽词可能生成空正文词壳，与用户消息同名时可能拦截首次同标题保存（用显式 supersede/keep 处理）；词壳可能排在真实知识节点前；非法 evidence 的重复决策报错合并多种原因、诊断不精确；helped 后 U 边/账本/g_t 增长，但下一轮同卡分数可能不变，是否预期待确认。
+- 安全边界：`source`、`user_confirmed`、`confirmed_by`、确认令牌是模型声明的语义字段与流程令牌，不是宿主级认证；本版没有 UI 人工审批；自动注入只含标题/短标识/来源类别，不含正文。默认出网仅模型下载与运行时下载，不含版本检查/自动升级。
 
 ## 安装
 
@@ -43,7 +61,7 @@ github:sc-Mars/dsh-KnowU
 ```
 
 - 仓库根目录即插件本身，**不要**追加 `#path:` 子目录写法；
-- npm 包名 `dsh-knowu` 可直接填；当前 npm latest 为 `dsh-knowu@5.0.0`，v5.0.1 尚未发布（可用版本以 npm registry 为准）；也可使用上面的仓库地址。
+- npm 包名 `dsh-knowu` 可直接填；当前 npm latest 为 `dsh-knowu@5.0.1`，v5.1.0 尚未发布（可用版本以 npm registry 为准）；也可使用上面的仓库地址。
 
 ### 方式三：通过自定义插件索引发现
 
@@ -66,7 +84,7 @@ git+https://github.com/sc-Mars/dsh-KnowU.git
 npm pack
 
 # 用官方 CLI 安装到目标 profile（tgz 绝对路径、解包后的目录或 link:<目录> 均可）
-dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.0.1.tgz
+dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.1.0.tgz
 ```
 
 安装后确认该 profile 的 `package.json` 中 `dsh.profile.bundles` 包含 `dsh-knowu`，并在
@@ -99,11 +117,11 @@ Agent 应执行：
    `https://www.modelscope.cn/datasets/scMars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip`，
    失败后回退 GitHub Releases 资产
    `https://github.com/sc-Mars/dsh-KnowU/releases/download/v5.0.0/knowu-runtime-5.0.0-win-x64.zip`；
-   请求携带 `User-Agent: dsh-knowu/5.0.1`）。归档**仅含第三方运行环境**（嵌入式 Python 3.11.9 与 CPU
+   请求携带 `User-Agent: dsh-knowu/5.1.0`）。归档**仅含第三方运行环境**（嵌入式 Python 3.11.9 与 CPU
    torch / sentence-transformers / transformers 等第三方依赖，共 26,824 个文件，不含 KnowU 源码）；校验归档
    SHA-256 与逐文件清单后解压到 `{DSH_HOME}\knowu\runtime\<runtime-version>\`（当前版本号后缀 `-2`）；
 2. 解压校验通过后、启动引擎前，插件把**随包自带**的 Python 引擎源码（`common/`、`composition/`、
-    `m1_memory_core/`–`m6_experience/`，共 174 个文件：`.py`、参数注册表、迁移 SQL、`tool_specs.json`）同步到
+`m1_memory_core/`–`m6_experience/`，共 233 个文件：`.py`、参数注册表、迁移 SQL、`tool_specs.json`）同步到
    `{DSH_HOME}\knowu\runtime\<runtime-version>\engine_src\`，随后用该运行时的 `python.exe` 启动引擎。
    同步是幂等的：`engine_src/.knowu-engine-src.json` 记录源码摘要，命中且文件一致时直接跳过；插件升级后若引擎
    源码有变化，会在下一次引擎启动（或重启 DSH）时自动用新源码整体覆盖更新（旧引擎仍在运行时插件会先复用现有
@@ -113,15 +131,15 @@ Agent 应执行：
    （`model.embedding.sources` 可配置）。ModelScope 的直链是 `/models/{model_id}/resolve/master/{path}`，
    由清单的 `source_url_templates` / `source_revisions` 声明；其余源沿用 HF 布局。下载器只在 https 下
    跟随重定向（最多 5 跳），目标主机限配置源主机或同厂商许可 CDN（`*.huggingface.co`、`*.hf.co`、
-   `*.modelscope.cn`、`*.modelscope.ai`），请求统一带 `User-Agent: dsh-knowu/5.0.1`；
+   `*.modelscope.cn`、`*.modelscope.ai`），请求统一带 `User-Agent: dsh-knowu/5.1.0`；
 4. 模型不随 npm 包、wheel、便携运行时归档或数据集分发，只从上游源下载清单内文件，逐文件校验大小与 SHA-256；上游模型卡/元数据标注 MIT，提供方/版权方 BAAI（北京智源人工智能研究院），详见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
-> **验证状态**：已随 v5.0.1 候选包完成无缓存公网首启验证——模型从默认顺序的 hf-mirror 实际下载约 21 分钟、12/12 校验并自动 `ready`（`model-status` 在超过 5 分钟预热阈值时保持 `warming`）；其余模型源、CDN 重定向与 ModelScope 直链未逐一实测，目前只完成本地回环下载管线与各源文件元数据（size/sha256）核验。
+> **验证状态**：已随 v5.1.0 工作树候选包完成无缓存公网首启验证——模型从默认顺序的 hf-mirror 实际下载约 21 分钟、12/12 校验并自动 `ready`（`model-status` 在超过 5 分钟预热阈值时保持 `warming`）；其余模型源、CDN 重定向与 ModelScope 直链未逐一实测，目前只完成本地回环下载管线与各源文件元数据（size/sha256）核验。
 
 磁盘预检：运行时下载前要求可用空间 ≥ 归档大小 + 解压后文件总大小（约 906MB）+ 256MiB 预留（合计约 1.35GB）；
 加上模型约 2.3GB，建议整体预留约 3.5GB 以上空闲。插件包本身（含 JS 插件与 Python 引擎源码）约 2MB 量级。
 
-> **验证状态**：v5.0.1 候选包（rc2）已在隔离环境完成无缓存公网首启：runtime 从 ModelScope `scMars` 主源约 10 秒下载完成（270,011,845B、SHA-256 一致，26,824 文件校验、engine_src 174、引擎启动），模型下载超过 5 分钟后仍为 `warming`、最终自动 `ready`，selfcheck 三项 ok、工具 21，真实会话 save/query/inject 成功；GitHub Release 保底源在 5.0.0 公网首启中实际可用（约 30 分钟）。
+> **验证状态**：v5.1.0 工作树候选包（版本号仍为 5.0.1）已在隔离环境完成无缓存公网首启：runtime 从 ModelScope `scMars` 主源约 10 秒下载完成（270,011,845B、SHA-256 一致，26,824 文件校验、engine_src 233、引擎启动），模型下载超过 5 分钟后仍为 `warming`、最终自动 `ready`，selfcheck 三项 ok、工具 32，真实 Web 3 次停止均为用户中止、就绪后下一轮注入成功；GitHub Release 保底源在 5.0.0 公网首启中实际可用（约 30 分钟）。
 > 验证范围为候选包/隔离环境，不等同于最终 Release 制品在干净 VM 实测；本地回环下载 → 校验 → 解压 → 引擎导入冒烟与清单一致性验证均通过。
 
 **默认落位**：
@@ -221,7 +239,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
   不带 Cookie/鉴权。复用已就绪模型时不再下载。
 - **便携运行时首次引导**：仅首次安装/启动时按清单先从 ModelScope（国内）下载运行时归档，失败后回退 GitHub Releases 资产，并校验归档 SHA-256 与逐文件清单；运行时归档只含第三方运行环境，KnowU 引擎源码随插件包分发、不经网络额外下载，不碰记忆数据。
 
-v5.0.0 不包含版本检查与自动升级，本版不发起版本检查/升级外联。版本检查与自动升级规划在 v5.4.0 的受控出网白名单（KU-PRD-C-6005），本版不启用；规划包含开关、告知、版本元数据与升级包校验、失败回滚。
+本版（v5.1.0）不包含版本检查与自动升级，不发起版本检查/升级外联。版本检查与自动升级规划在 v5.4.0 的受控出网白名单（KU-PRD-C-6005），本版不启用；规划包含开关、告知、版本元数据与升级包校验、失败回滚。
 
 **降级**：模型未就绪（未下载、下载中或失败）不阻塞引擎启动、写入与关键词检索；语义检索按状态如实降级为
 关键词检索。关闭自动下载后，可在 DSH 会话执行包内 CLI 的 `model retry` 手动重试。运行时尚未就绪时插件如实报告

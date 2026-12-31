@@ -35,8 +35,30 @@ CONTRACTS = ROOT / "spec"
 CT1_PATH = CONTRACTS / "ct01_engine_mcp_tools.json"
 CT2_PATH = CONTRACTS / "ct02_internal_http.json"
 APPENDIX_PATH = CONTRACTS / "runtime-interface.appendix.json"
-FREEZE_VERSION = "v5.0.0-1"
-CONTRACT_VERSION = "KU-RT-CONTRACT-v5.0.0-rt1"
+FREEZE_VERSION = "v5.1.0-1"
+CONTRACT_VERSION = "KU-RT-CONTRACT-v5.1.0-rt1"
+
+_V5_1_WIRED_TOOLS = {
+    "consolidate": "v5.1 接线占位→真实实现：入队持久 consolidation_jobs 并处理（独立结论经写门/来源/查重成为节点；P≤0.3、A 带证据、不伪造 U），返回 job_id/status/pending/deduplicated/attempts/result/error；退出 hook 触发 on_exit drain/persist。",
+    "label_pending": "v5.1 接线占位→真实实现：只读候选队列（candidate_nodes），分页返回 items 与 queue/confirmable 计数、过期提示；不读取/修改正式节点。",
+    "label_submit": "v5.1 接线占位→真实实现：1..batch_submit_max 条候选写入标题/类型并提交为 submitted；逐项回执并追加候选审计。",
+    "label_confirm": "v5.1 接线占位→真实实现：新增 decision(confirm|reject) 与 reason；confirm 必须 user_confirmed=true 并经完整写门入 nodes；reject 留候选并追加审计；逐项回执。",
+    "maintenance_preview": "v5.1 接线占位→真实实现：op 枚举冻结 12 值（含 rollback/history_backfill）；duplicates/duplicate_review/rollback/history_backfill/structural 按已装配服务返回真实 preview/confirm_token/草稿；未装配 op 明确报能力错误。",
+    "maintenance_apply": "v5.1 接线占位→真实实现：op 同 preview 的 12 值枚举；必须 confirm=true + preview 签发的一次性 confirm_token + confirmed_by；执行 duplicate_review/rollback(RelationRollbackOp)/history_backfill/structural 并产出 manifest/rollback/报告；无/错 token 零变更。",
+    "maintenance_rollback": "v5.1 接线占位→真实实现：op 支持 12 值；apply_changes 默认 false=dry-run；按批 rollback jsonl/manifest 回滚 duplicate_review/rollback/history_backfill，零物理删除、行数不变。",
+    "memory_merge": "v5.1 占位→新契约实现（不兼容旧占位字段）：source_node_ids(2..10)+result{title,content,type?,source_refs?,evidence?}+basis+preview/confirm/confirm_token/confirmed_by；结果新节点、旧节点显式 archived、每旧→新各一条 supersede 边、来源/证据/原文不复制；见 CT1-BC-01。",
+    "memory_split": "v5.1 占位→新契约实现（不兼容旧占位字段）：source_node_id+parts(2..20)+basis+preview/confirm/confirm_token/confirmed_by；结果新节点、源节点显式 archived、每结果一条 supersede 边、不复制来源/证据/原文；见 CT1-BC-01。",
+    "memory_duplicate_check": "v5.1 接线占位→真实实现：只读同标题/近似标题查重（title/content/similarity/limit），返回结构化候选、推荐动作/动作含义/差异与阈值；与保存写门分类器同源，零副作用。",
+}
+
+_V5_1_ADDITIVE_NOTES = {
+    "query_memory": "v5.1 additive：入参 include_low_weight（true 时顶层返回 low_weight_edges 审计）；retrieval 增 modes_used（time/structural/related/supersede）、degraded_level L0-L3、assoc、scene_routing/seed_routing/query_opt/term_writeback/strongest_path_links 等；matches 增 source_layer/score_components/supersede_hops/supersede_path/structural_paths，hit_channels 枚举扩为 keyword/semantic/structural/related/supersede；顶层 low_weight_edges/hierarchy_summaries 为 additive。旧字段/类型保持。",
+    "read_memory": "v5.1 additive：输出增 provenance（source_refs/reference_pointers/original_index_refs/trace/readback_status）、reference_readback_status、term_writeback；旧字段保持。",
+    "list_memory": "v5.1 语义修正（effective 口径）：默认只列 effective active（排除 derived superseded/archived/rejected）；显式 status=superseded 返回派生替代旧节点、archived/rejected 返回显式状态；分面计数与列表同一 effective 快照；旧字段不变。",
+    "save_memory": "v5.1 additive/语义完善：write_state=proposed 写候选队列并返回 candidate_id/status=pending（不写 nodes）；duplicate_decision 增 keep_title/confirm/confirm_token/confirmed_by/preview/merge_basis（keep 自动生成可区分标题；merge 走 RelationOpsService preview→token→confirm，回执 status=preview/applied、result_node_id、operation_id、supersede_edges、archived_node_ids 等）；supersede 写 node_relation_ops 可回滚；新入参/出参不改变旧字段类型。",
+    "memory_status": "v5.1 additive/统计修正：card_count 改为 effective 非锚点普通节点数（排除 superseded/archived/rejected）且 card_count+anchor_count=active_total；新增 anchor_count（=旧 anchor_nodes 同值别名）、superseded_count、archived_count、edge_count、edge_states{active,archived,revoked}、candidate_count（真实 pending+submitted）、g_t、feedback_stats；旧字段保留。",
+    "update_memory": "v5.1 schema 文案修正：update_memory 仅原地修订，不接受 duplicate_decision（任何 action 均 invalid_argument + E_WRITE_REQUEST_INVALID，零变更）；同标题三选一改用 save_memory。输入输出字段集合不变。",
+}
 
 _V5_RENAMED_ALIASES = {
     "delete_memory": "archive_memory",
@@ -159,6 +181,30 @@ def build_ct1_snapshot() -> dict[str, Any]:
                     "name": name,
                     "disposition": "renamed-in-v5+new-canonical",
                     "note": f"由旧名 {old_name} 改名（旧名保留为 deprecated 兼容别名）：{note}",
+                }
+            )
+        elif name in _V5_1_WIRED_TOOLS:
+            entries.append(
+                {
+                    "name": name,
+                    "disposition": "wired-in-v5.1(replaces-placeholder)",
+                    "note": _V5_1_WIRED_TOOLS[name],
+                }
+            )
+        elif name == "log_search":
+            entries.append(
+                {
+                    "name": name,
+                    "disposition": "added-in-v5.1(new-read-only-tool)",
+                    "note": "v5.1 新增只读工具（registration=always）：双层统一查询 source_layer=all|memory|log、query/top_k/include_content；不签发 query_id、不写曝光、不触发 P 连边/抽词回写；capture.log_layer=false 时显式 degraded/degraded_reasons=['log_layer_disabled'] 而非隐藏或报错。",
+                }
+            )
+        elif name in _V5_1_ADDITIVE_NOTES:
+            entries.append(
+                {
+                    "name": name,
+                    "disposition": "retained+additive(v5.1)",
+                    "note": _V5_1_ADDITIVE_NOTES[name],
                 }
             )
         elif name in canonical_old:
@@ -341,6 +387,42 @@ def build_ct1_snapshot() -> dict[str, Any]:
             "tool": "save_memory, archive_memory, settings_set, settings_confirm",
             "change": "按开源安全评估 S-03/S-05 校准工具描述：source=user_direct/user_confirmed、confirmed_by、user_confirmed 事件证据都是模型调用时可声明的语义字段/流程字段，不是宿主密码学验证；危险操作保留 preview+一次性 token+调用者确认步骤，但调用者可能是模型；凭据检测按常见模式尽力拦截，不是完整 DLP；实际用户确认依赖宿主对话。不改变入参/出参 schema 与既有门禁行为。",
         },
+        {
+            "id": "CT1-D-24",
+            "kind": "v5.1-tool-surface+wiring",
+            "tool": "log_search + 10 个 v5.1 接线占位工具",
+            "change": "v5.1 工具面：新增只读 log_search；consolidate/label_pending/label_submit/label_confirm/maintenance_preview/maintenance_apply/maintenance_rollback/memory_merge/memory_split/memory_duplicate_check 由占位改为 registration=always、condition=null 并重写 schema/描述；未接线占位 22→12（仍由 mcp.tools.unwired.enabled=false 默认隐藏）；默认 tools/list 21→32、全目录 43→44。",
+        },
+        {
+            "id": "CT1-D-25",
+            "kind": "breaking-new-contract",
+            "tool": "memory_merge, memory_split",
+            "change": "v5.1 新契约（CT1-BC-01）：旧占位字段 keep_card_id/merge_card_ids/merged_content/merged_title/token/dry_run/source_card_id 移除且 invalid_argument 拒绝（旧占位从未接线、只会返回尚未接入）；新 schema/回执/确认流见各工具条目。除此显式例外，既有已接线工具继续 additive-only。",
+        },
+        {
+            "id": "CT1-D-26",
+            "kind": "v5.1-additive-input-output",
+            "tool": "query_memory",
+            "change": "v5.1 additive：入参 include_low_weight；retrieval 增 modes_used/degraded_level(L0-L3)/assoc/scene_routing/seed_routing/query_opt/supersede_search_enabled/truncated/term_writeback/strongest_path_links；matches 增 source_layer/score_components/supersede_hops/supersede_path/structural_paths，hit_channels 枚举扩为 keyword/semantic/structural/related/supersede；顶层 low_weight_edges/hierarchy_summaries；生产 query_memory 装配多路种子（keyword/semantic/alias 独立超时）、RelatedExpansionAdapter（阻尼/L0-L3）、T10 抽词端口与 5754 原文 P 端口；旧字段/类型保持。",
+        },
+        {
+            "id": "CT1-D-27",
+            "kind": "v5.1-additive-input-output",
+            "tool": "memory_feedback",
+            "change": "v5.1 additive：输入 tier(T1..T7)/tier_direction(+/-)，与 effect 至少一个（只传 tier 按 tier 默认 effect）；输出 tier/tier_direction/ledger_event_id/applied_edges[{edge_id,channel,direction,magnitude,before,after}]/correction_required/supersede_candidate_node_ids/warnings/forgetting；observe_only 恒 false；生产路径 write.apply_feedback 使用 ForgettingService（T1–T7 + 同事务静默归零/恢复），账本先行与持久幂等。",
+        },
+        {
+            "id": "CT1-D-28",
+            "kind": "v5.1-additive+semantic-fix",
+            "tool": "memory_status, list_memory, save_memory, update_memory, read_memory",
+            "change": "v5.1：memory_status 统计口径修正并 additive anchor_count/superseded_count/archived_count/edge_count/edge_states/candidate_count/g_t/feedback_stats（card_count+anchor_count=active_total）；list_memory effective 状态过滤；save_memory write_state=proposed 真实候选回执与 duplicate_decision merge 第二段确认/回执、keep_title、supersede 写操作记录；update_memory 明确拒绝任何 duplicate_decision；read_memory 输出 provenance/reference_readback_status/term_writeback additive。",
+        },
+        {
+            "id": "CT1-D-29",
+            "kind": "v5.1-maintenance-enum+errors",
+            "tool": "maintenance_preview, maintenance_apply, maintenance_rollback",
+            "change": "v5.1：维护三工具 op 显式 12 值枚举（anchors/duplicates/types/coretrieval/structural/zombie_edges/duplicate_review/evo/retitle/archive/rollback/history_backfill）；preview→一次性 token→apply；rollback(apply_changes=false dry-run)；真实处理器：duplicate_review/duplicates/relational rollback/history_backfill/structural；工具错误映射 confirmation_required/confirm_token_invalid/confirmation_conflict/invalid_argument。",
+        },
     ]
     instructions = catalog.instructions()
     snapshot = {
@@ -349,8 +431,8 @@ def build_ct1_snapshot() -> dict[str, Any]:
         "contract_version": CONTRACT_VERSION,
         "freeze_version": FREEZE_VERSION,
         "status": "FROZEN",
-        "freeze_date": "2026-12-30",
-        "release": "v5.0.0",
+        "freeze_date": "2027-01-01",
+        "release": "v5.1.0",
         "source": {
             "kind": "runtime_tool_catalog",
             "tool_specs": "m4_channels_hosts/mcp/tool_specs.json",
@@ -377,6 +459,13 @@ def build_ct1_snapshot() -> dict[str, Any]:
             "mcp.tools.unwired.enabled": False,
         },
         "tools": tools,
+        "breaking_changes": [
+            {
+                "id": "CT1-BC-01",
+                "tools": ["memory_merge", "memory_split"],
+                "summary": "v5.1 将从未接线的 memory_merge/memory_split 占位直接替换为新契约（旧占位字段移除且拒绝）；其余既有已接线工具保持 additive-only。",
+            }
+        ],
         "additive_delta": additive_delta,
         "changelog": {
             "from": "CT-1 v1.1 (2026-11-16, 29 canonical tool names; sha256 f6629d1b...)",
@@ -465,8 +554,8 @@ def build_ct2_snapshot() -> dict[str, Any]:
         "contract_version": CONTRACT_VERSION,
         "freeze_version": FREEZE_VERSION,
         "status": "FROZEN",
-        "freeze_date": "2026-12-30",
-        "release": "v5.0.0",
+        "freeze_date": "2027-01-01",
+        "release": "v5.1.0",
         "source": {
             "kind": "runtime_route_table",
             "route_table": "m4_channels_hosts.http.HttpApplication.route_table",
@@ -538,12 +627,18 @@ def build_ct2_snapshot() -> dict[str, Any]:
                 "path": "/mcp",
                 "change": "按开源安全评估 S-02：/mcp 的 initialize/tools/list/ping 保持匿名可发现，但 tools/call 必须携带有效的 x-knowu-internal 内部适配器 token（缺失 401 internal_auth_missing，错误 401 internal_auth_invalid）；settings_* 等非场景工具另需 x-knowu-caller-context 提供可信宿主调用上下文，否则工具结果为 E_SCENE_UNRESOLVED。插件工具桥、stdio 代理与自检均自动读取同一 token 文件；普通场景工具链路不变。",
             },
-            {
-                "id": "CT2-D-08",
+        {
+            "id": "CT2-D-08",
                 "kind": "health-additive+semantics",
                 "path": "/health",
-                "change": "按 U-12/U-06：engine_state 与模型 warmup 解耦——回环 HTTP 服务开始监听即 running（RuntimeServer.start 设置），模型 warming/ready/failed 仅由 warmup/model_ready 表达，set_warmup 不再改写 engine_state；停止服务时 engine_state=stopped。additive 增加 pid（引擎进程号，仅用于与 engine-runtime.json 做 stop/status 身份校验）；不返回 token/path/user config。",
-            },
+            "change": "按 U-12/U-06：engine_state 与模型 warmup 解耦——回环 HTTP 服务开始监听即 running（RuntimeServer.start 设置），模型 warming/ready/failed 仅由 warmup/model_ready 表达，set_warmup 不再改写 engine_state；停止服务时 engine_state=stopped。additive 增加 pid（引擎进程号，仅用于与 engine-runtime.json 做 stop/status 身份校验）；不返回 token/path/user config。",
+        },
+        {
+            "id": "CT2-D-09",
+            "kind": "v5.1-additive-response-fields",
+            "paths": ["/internal/retrieval/query", "/internal/feedback/record"],
+            "change": "v5.1 不新增 HTTP 路由（仍 8 条）：/internal/retrieval/query 响应透传 query_memory 的 additive 字段（modes_used/degraded_level/assoc/scene_routing/seed_routing/term_writeback/strongest_path_links 等与 matches 新字段）；/internal/feedback/record 透传 memory_feedback 的 tier/ledger_event_id/applied_edges/correction_required 等 additive 字段；旧字段保持。",
+        },
         ],
         "changelog": {
             "from": "CT-2 v1.1 (33 routes, EVOLVING; sha256 a330dbc...) / legacy source 43 routes",

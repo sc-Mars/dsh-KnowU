@@ -19,6 +19,6 @@
 
 - 便携运行时：`{DSH_HOME}/knowu/runtime/<runtime-version>/`（默认 `~/.dsh/knowu/runtime/`），由 `config/runtime_manifest.json` 描述版本、归档哈希与逐文件清单（仅第三方运行环境，26,824 个文件）；`<runtime-version>/engine_src/` 由插件启动前从包内引擎源码同步。
 - 嵌入模型：`{DSH_HOME}/knowu/runtime/BAAI__bge-m3/`，可由 `KNOWU_MODEL_INSTALL_ROOT` 覆盖；状态文件在 `runtime/.knowu-state/`。
-- 模型来源白名单：`model.embedding.sources`（默认 `https://hf-mirror.com` → `https://modelscope.cn`（魔搭）→ `https://huggingface.co`，按序自动回退）。ModelScope 的直链布局由 `model_manifest.json` 的 `source_url_templates` / `source_revisions` 声明（`/models/{model_id}/resolve/master/{path}`）。模型下载请求统一带 `User-Agent: dsh-knowu/5.0.1`；重定向只允许 https（或本机回环 http 测试源）、最多 5 跳、目标主机限配置源主机或同厂商许可 CDN（`policy.redirect_host_allowed`）。v5.0.1 候选包无缓存公网首启已验证：默认 hf-mirror 下载约 21 分钟、12/12 校验并自动 `ready`（下载超过 5 分钟预热阈值仍保持 `warming`）；其它源/CDN 未逐一实测。
+- 模型来源白名单：`model.embedding.sources`（默认 `https://hf-mirror.com` → `https://modelscope.cn`（魔搭）→ `https://huggingface.co`，按序自动回退）。ModelScope 的直链布局由 `model_manifest.json` 的 `source_url_templates` / `source_revisions` 声明（`/models/{model_id}/resolve/master/{path}`）。模型下载请求统一带 `User-Agent: dsh-knowu/5.1.0`；重定向只允许 https（或本机回环 http 测试源）、最多 5 跳、目标主机限配置源主机或同厂商许可 CDN（`policy.redirect_host_allowed`）。v5.1.0 工作树候选包无缓存公网首启已验证（模型清单未变）：默认 hf-mirror 下载约 21 分钟、12/12 校验并自动 `ready`（下载超过 5 分钟预热阈值仍保持 `warming`）；其它源/CDN 未逐一实测。
 
 `m5_platform/download/**` 是唯一允许引入网络客户端的生产路径；其余生产代码不得 import 网络客户端。

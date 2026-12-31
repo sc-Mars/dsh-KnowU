@@ -36,9 +36,9 @@ function makePackageRoot(root, { version = "5.0.0" } = {}) {
   put(root, "m5_platform/download/transfer.py", "VALUE = 1\n");
 }
 
-test("plugin package carries the full Python engine source set (174 files) and syncs byte-identical copies", () => {
+  test("plugin package carries the full Python engine source set (233 files) and syncs byte-identical copies", () => {
   const files = collectEngineFiles(REPO_ROOT);
-  assert.equal(files.length, 174);
+    assert.equal(files.length, 233);
   const rels = files.map((item) => item.rel);
   assert.ok(rels.includes("composition/engine_server.py"));
   assert.ok(rels.includes("m5_platform/download/transfer.py"));
@@ -58,7 +58,7 @@ test("plugin package carries the full Python engine source set (174 files) and s
     fs.writeFileSync(path.join(runtimeRoot, "runtime-install.json"), "{\"schema_version\":1}");
     const result = syncEngineSource({ packageRoot: REPO_ROOT, runtimeRoot });
     assert.equal(result.updated, true);
-  assert.equal(result.fileCount, 174);
+    assert.equal(result.fileCount, 233);
     const engineRoot = path.join(runtimeRoot, "engine_src");
     const synced = listFiles(engineRoot).filter((rel) => rel !== ENGINE_SRC_MARKER);
     assert.deepEqual(synced, rels);
@@ -165,11 +165,11 @@ test("sync serializes on the runtime version lock and threads package version in
     const packageRoot = path.join(dir, "package");
     const runtimeRoot = path.join(dir, "runtime-version");
     const lockPath = path.join(dir, "locks", "engine-src.5.0.0-test.lock");
-    makePackageRoot(packageRoot, { version: "5.0.1" });
+    makePackageRoot(packageRoot, { version: "5.1.0" });
     const result = syncEngineSource({ packageRoot, runtimeRoot, lockPath, lockTimeoutMs: 2000 });
     assert.equal(result.updated, true);
     const marker = JSON.parse(fs.readFileSync(path.join(runtimeRoot, "engine_src", ENGINE_SRC_MARKER), "utf8"));
-    assert.equal(marker.engine_version, "5.0.1");
+    assert.equal(marker.engine_version, "5.1.0");
     assert.ok(!fs.existsSync(lockPath), "lock must be released");
   } finally {
     rmrf(dir);

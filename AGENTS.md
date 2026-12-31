@@ -47,10 +47,12 @@ CI（`.github/workflows/quality-gates.yml` 的 `readme-sync` job）在 `push`（
 - **触发**：GitHub Release 以 `published` 发布且不是 draft/prerelease 时，`.github/workflows/publish.yml`
   自动运行；也可以从 `main` 手动 `workflow_dispatch` 补发，输入 `release_tag`（如 `v5.0.1`），要求该 tag
   已有一个已发布的正式 GitHub Release。draft / prerelease 不发布到 `latest`。
-- workflow 由默认分支 `main` 加载，随后 `actions/checkout` 按 release tag 检出源码；**tag 树不需要包含
-  `publish.yml`**（例如 v5.0.1 的 tag 早于本工作流）。发布前校验：tag 是附注 tag `vX.Y.Z`、检出提交等于
-  tag 指向的提交、`package.json` 的 `name` 为 `dsh-knowu`、非 `private`、`version` 等于 tag 去掉 `v`、
-  `repository.url` 与 `https://github.com/sc-Mars/dsh-KnowU` 大小写一致。
+- workflow 由默认分支 `main` 加载，随后 `actions/checkout` 按 release tag 检出源码。**发布硬门（用户硬清单）：
+  tag 树必须包含 `.github/workflows/publish.yml`**；打 tag 前确认待打提交树包含该文件，打 tag 后、推送前以
+  `git cat-file -e vX.Y.Z:.github/workflows/publish.yml` 验证存在，并核对 `git rev-parse vX.Y.Z:.github/workflows/publish.yml`
+  与 `git rev-parse main:.github/workflows/publish.yml` 相同（同一 blob）；缺失或不一致即停，不得打 tag/推送/发布。
+  发布前校验：tag 是附注 tag `vX.Y.Z`、检出提交等于 tag 指向的提交、`package.json` 的 `name` 为 `dsh-knowu`、
+  非 `private`、`version` 等于 tag 去掉 `v`、`repository.url` 与 `https://github.com/sc-Mars/dsh-KnowU` 大小写一致。
 - 认证走 **npm Trusted Publishing（GitHub OIDC）**：workflow 权限只有 `contents: read` 与
   `id-token: write`，不配置任何长期 npm 凭据；Node 24，安装固定 `npm@11.16.0`（需 ≥ 11.5.1），执行
   `npm publish --provenance --access public --tag latest`。只发布 npm 包，不创建/修改 GitHub Release
@@ -63,7 +65,8 @@ CI（`.github/workflows/quality-gates.yml` 的 `readme-sync` job）在 `push`（
   workflow 的 job 需设置同名 `environment`）；Allowed actions 勾选 `Allow npm publish` 即可（只用
   `npm publish --tag latest`，不调用 dist-tag 命令）。保存时 npm 不校验这些字段；新配置须在 2 天内完成
   首次成功发布，否则会过期需重建。
-- **发布顺序**：版本号提交与附注 tag 推送 → `main` 上已包含 `publish.yml` → 创建并发布正式 GitHub
+- **发布顺序**：版本号提交与附注 tag 创建 → 验证 tag 树包含 `publish.yml` 且与 `main` 同 blob（缺失/不一致即停，
+  不得推送）→ 推送 `main` 与附注 tag → 创建并发布正式 GitHub
   Release → workflow 自动发布 npm → 核对 Actions run 与 npm `latest`/tarball/provenance。失败时看
   Actions 日志（日志中不应出现凭据）；用同一 run 的 “Re-run jobs” 重跑即可，已存在的同版本会幂等跳过。
 - 本地测试：`python -m unittest tests.test_publish_workflow -v`（校验 YAML、权限、SHA pin，并用临时

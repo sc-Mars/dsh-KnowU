@@ -33,6 +33,7 @@ def _error_code(payload: dict) -> str:
 
 
 class SceneAutoWorkspaceTests(EngineWiringTestBase):
+    overrides = {"retrieval.writeback_terms_enabled": False}
     def _caller(self, workspace: Path, *, session: str | None = None, roots=None, current="__auto__"):
         return test_caller(
             workspace,
@@ -84,7 +85,7 @@ class SceneAutoWorkspaceTests(EngineWiringTestBase):
 
         is_error, feedback = self.rpc.call(
             "memory_feedback",
-            {"query_id": hit["query_id"], "used": [saved["card_id"]], "evidence": "场景自动识别"},
+            {"query_id": hit["query_id"], "used": [saved["card_id"]], "effect": "helped", "evidence": "场景自动识别"},
             caller=caller,
         )
         self.assertFalse(is_error, feedback)
@@ -253,8 +254,8 @@ class SceneAutoWorkspaceTests(EngineWiringTestBase):
             len(self.facade.engine.nodes.list(status="active", exclude_anchors=True)), count_before
         )
 
-        # current session workspace selects the write target; v5.0.0 reads stay equal-weight
-        # (cross_scene_weight_factor default null; current-scene weighting is v5.1.0)
+        # current session workspace selects the write target; reads still expect the loader
+        # (Phase 0 pre-lands the registry key only; loader wiring lands with v5.1 T-1831)
         multi_current_two = self._caller(
             ws_two, session="multi-write", roots=[ws_one, ws_two], current=ws_two
         )
@@ -314,58 +315,72 @@ class SceneAutoWorkspaceTests(EngineWiringTestBase):
         self.assertTrue(writing_override["scene_resolution"]["deprecated_override"])
         self.assertEqual(writing_override["scene_id"], scene_two)
 
-    def test_multi_workspace_default_null_is_equal_weight_without_hidden_penalty(self):
-        # v5.0.0: cross_scene_weight_factor stays pending_calibration / not active; default null.
-        # Multi-workspace reads cover all own scenes and merge equal-weight, regardless of current scene.
+    def test_multi_workspace_soft_routing_weights_after_v51_loader_wiring(self):
+        # v5.1 T-1831 wires scene.cross_scene_weight_factor=0.8 and the current-session weight 1.5.
         registry = json.loads(
             (Path(__file__).resolve().parents[2] / "m2_memory_policy" / "parameters" / "registry.json").read_text(
                 encoding="utf-8"
             )
         )
         weight_key = next(item for item in registry["keys"] if item["key"] == "scene.cross_scene_weight_factor")
-        self.assertEqual(weight_key["status"], "pending_calibration")
-        self.assertFalse(weight_key["v1_active"])
-        self.assertIsNone(weight_key["default"])
-        self.assertIsNone(self.facade.retrieval.settings.cross_scene_weight_factor)
-        ws_a = _new_workspace("auto-equal-a")
-        ws_b = _new_workspace("auto-equal-b")
+        self.assertEqual(weight_key["status"], "initial")
+        self.assertTrue(weight_key["v1_active"])
+        self.assertEqual(weight_key["default"], 0.8)
+        self.assertTrue(weight_key["overridable"])
+        self.assertTrue(weight_key["calibratable"])
+        self.assertEqual(self.facade.retrieval.settings.cross_scene_weight_factor, 0.8)
+        self.assertTrue(self.facade.retrieval.settings.scene_route_enabled)
+        self.assertEqual(self.facade.retrieval.settings.scene_route_current_session_weight, 1.5)
+        ws_a = _new_workspace("auto-route-a")
+        ws_b = _new_workspace("auto-route-b")
         self.addCleanup(shutil.rmtree, ws_a, True)
         self.addCleanup(shutil.rmtree, ws_b, True)
-        body = "等权检索测试词 zzequaltoken 的独立事实正文。" * 4
+        body = "软路由检索测试词 zzroutetoken 的独立事实正文。" * 4
         saved = []
-        for index, (workspace, title) in enumerate(((ws_a, "等权场景一"), (ws_b, "等权场景二")), start=1):
+        for index, (workspace, title) in enumerate(((ws_a, "路由场景一"), (ws_b, "路由场景二")), start=1):
             is_error, receipt = self.rpc.call(
                 "save_memory",
-                {"title": title, "content": body, "source_ref": f"ref:equal:{index}"},
+                {"title": title, "content": body, "source_ref": f"ref:route:{index}"},
                 caller=self._caller(workspace),
             )
             self.assertFalse(is_error, receipt)
             saved.append(receipt)
         expected_ids = {saved[0]["card_id"], saved[1]["card_id"]}
-        for current_workspace in (None, ws_b):
+        current_weight = self.app.parameters.get("scene.route.current_session_weight")
+        cross_factor = self.app.parameters.get("scene.cross_scene_weight_factor")
+        for current_workspace, primary_index in ((None, 0), (ws_b, 1)):
             with self.subTest(current=current_workspace):
                 multi = self._caller(
                     ws_a,
-                    session=f"equal-read-{uuid.uuid4().hex[:8]}",
+                    session=f"route-read-{uuid.uuid4().hex[:8]}",
                     roots=[ws_a, ws_b],
                     current=current_workspace,
                 )
                 is_error, hit = self.rpc.call(
-                    "query_memory", {"query": "zzequaltoken"}, caller=multi
+                    "query_memory", {"query": "zzroutetoken"}, caller=multi
                 )
                 self.assertFalse(is_error, hit)
                 self.assertEqual(set(hit["scene_ids"]), {saved[0]["scene_id"], saved[1]["scene_id"]})
                 self.assertEqual(len(hit["matches"]), 2)
                 self.assertEqual({match["card_id"] for match in hit["matches"]}, expected_ids)
                 scores = {match["card_id"]: match["score"] for match in hit["matches"]}
-                self.assertEqual(
-                    scores[saved[0]["card_id"]],
-                    scores[saved[1]["card_id"]],
-                    "default null must not apply uncalibrated cross-scene weighting",
+                primary_id = saved[primary_index]["card_id"]
+                other_id = saved[1 - primary_index]["card_id"]
+                # Current session scene is boosted by 1.5; the other fused scene is down-weighted by 0.8.
+                self.assertAlmostEqual(
+                    scores[primary_id] / scores[other_id],
+                    current_weight / cross_factor,
+                    places=6,
                 )
+                routing = hit["retrieval"]["scene_routing"]
+                self.assertTrue(routing["enabled"])
+                self.assertEqual(routing["fanout_scenes"], 2)
+                self.assertEqual(set(routing["fused_scene_ids"]), {saved[0]["scene_id"], saved[1]["scene_id"]})
+                self.assertAlmostEqual(routing["current_session_weight"], current_weight)
+                self.assertAlmostEqual(routing["cross_scene_weight_factor"], cross_factor)
                 ordered_scores = [match["score"] for match in hit["matches"]]
                 self.assertEqual(ordered_scores, sorted(ordered_scores, reverse=True))
-                self.assertEqual({match["title"] for match in hit["matches"]}, {"等权场景一", "等权场景二"})
+                self.assertEqual({match["title"] for match in hit["matches"]}, {"路由场景一", "路由场景二"})
 
     def test_concurrent_auto_create_yields_one_scene_row(self):
         workspace = _new_workspace("auto-concurrent")

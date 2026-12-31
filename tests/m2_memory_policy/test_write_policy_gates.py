@@ -72,7 +72,7 @@ class WriteGatePureTests(unittest.TestCase):
             {
                 "decision", "ok", "stage_reached", "findings", "warnings", "duplicate_candidates",
                 "requires_choice", "allowed_actions", "chosen_action", "existing_node_id", "node_id",
-                "error", "audit",
+                "error", "audit", "duplicate_summary", "needs_review", "same_title_count",
             },
         )
         warn = self.evaluate(base_request(title="笔记"))
@@ -338,6 +338,69 @@ class WriteGatePureTests(unittest.TestCase):
         self.assertEqual(receipt["decision"], "allowed")
         self.assertEqual(receipt["duplicate_candidates"], [])
 
+    def test_update_path_never_enters_same_title_three_choice(self):
+        existing = [
+            {"id": "node:A", "scene_id": "s1", "title": "标题甲", "body": "标题甲的独立断言正文内容。", "status": "active"},
+            {"id": "node:B", "scene_id": "s1", "title": "标题乙", "body": "标题乙的独立断言正文内容。", "status": "active"},
+        ]
+        renamed = base_request(
+            path="update",
+            id="node:B",
+            title="标题甲",
+            body="标题乙改后的独立断言正文内容。",
+        )
+        receipt = self.evaluate(renamed, existing)
+        self.assertIn(receipt["decision"], ("allowed", "allowed_with_warnings"))
+        self.assertFalse(receipt["requires_choice"])
+        self.assertEqual(receipt["allowed_actions"], [])
+        self.assertIsNone(receipt["chosen_action"])
+        self.assertNotIn("keep_title", receipt)
+
+        for action, extra in (
+            ("merge", {"confirm": True, "confirm_token": "fake", "confirmed_by": "user:alice"}),
+            ("keep", {"keep_title": "标题甲（区分1）"}),
+            ("supersede", {"evidence": [EVT]}),
+        ):
+            decision = {
+                "action": action,
+                "candidate_card_id": "node:A",
+                "reason": "update 不接受三选一",
+            }
+            decision.update(extra)
+            with self.subTest(action=action):
+                blocked = self.evaluate(dict(renamed, duplicate_decision=decision), existing)
+                self.assertEqual(blocked["decision"], "blocked")
+                self.assertEqual(
+                    blocked["error"]["details"]["reason_code"],
+                    "duplicate_decision_invalid",
+                )
+                self.assertEqual(blocked["error"]["details"]["field"], "duplicate_decision")
+                self.assertEqual(blocked["error"]["details"]["path"], "update")
+                self.assertEqual(blocked["error"]["details"]["action"], action)
+                self.assertEqual(blocked["error"]["details"]["suggested_tool"], "save_memory")
+                self.assertFalse(blocked["requires_choice"])
+                self.assertEqual(blocked["allowed_actions"], [])
+                self.assertIsNone(blocked["chosen_action"])
+                self.assertNotIn("keep_title", blocked)
+
+        # even when no same-title candidate exists, a non-save path never accepts the field
+        self_only = base_request(
+            path="update",
+            id="node:B",
+            title="标题乙",
+            body="标题乙改后的独立断言正文内容。",
+            duplicate_decision={
+                "action": "keep",
+                "candidate_card_id": "node:A",
+                "keep_title": "标题乙（区分1）",
+            },
+        )
+        blocked = self.evaluate(self_only, existing)
+        self.assertEqual(blocked["decision"], "blocked")
+        self.assertEqual(
+            blocked["error"]["details"]["reason_code"], "duplicate_decision_invalid"
+        )
+
     def test_same_title_block_candidates_and_three_choices(self):
         existing = [{"id": "node:B", "scene_id": "s1", "title": "标题甲", "body": "另一种完全不同的断言说明内容。", "status": "active"}]
         new_body = "新的独立断言内容，且与旧正文明显不同。"
@@ -362,6 +425,41 @@ class WriteGatePureTests(unittest.TestCase):
         self.assertEqual(keep["chosen_action"], "keep")
         self.assertFalse(keep["requires_choice"])
         self.assertEqual(keep["node_id"], "node:new")
+        self.assertEqual(keep["keep_title"], "标题甲（区分1）")
+        self.assertEqual(keep["same_title_count"], 1)
+        self.assertTrue(keep["needs_review"])
+        self.assertEqual(keep["duplicate_summary"]["same_title_count"], 1)
+        self.assertEqual(keep["duplicate_summary"]["actions"], ["merge", "supersede", "keep"])
+        explicit_keep = self.evaluate(
+            base_request(
+                id="node:new",
+                body=new_body,
+                duplicate_decision={"action": "keep", "candidate_card_id": "node:B", "keep_title": "标题甲·新版"},
+            ),
+            existing,
+        )
+        self.assertEqual(explicit_keep["decision"], "allowed")
+        self.assertEqual(explicit_keep["keep_title"], "标题甲·新版")
+        bad_keep_title = self.evaluate(
+            base_request(
+                id="node:new",
+                body=new_body,
+                duplicate_decision={"action": "keep", "candidate_card_id": "node:B", "keep_title": "标题甲"},
+            ),
+            existing,
+        )
+        self.assertEqual(bad_keep_title["decision"], "blocked")
+        self.assertEqual(bad_keep_title["error"]["details"]["reason_code"], "duplicate_decision_invalid")
+        self.assertEqual(bad_keep_title["error"]["details"]["field"], "keep_title")
+        collision = existing + [
+            {"id": "node:S1", "scene_id": "s1", "title": "标题甲（区分1）", "body": "另一个已经区分过的标题。", "status": "active"}
+        ]
+        auto2 = self.evaluate(
+            base_request(id="node:new", body=new_body, duplicate_decision={"action": "keep", "candidate_card_id": "node:B"}),
+            collision,
+        )
+        self.assertEqual(auto2["decision"], "allowed")
+        self.assertEqual(auto2["keep_title"], "标题甲（区分2）")
 
         supersede = self.evaluate(
             base_request(
@@ -378,10 +476,24 @@ class WriteGatePureTests(unittest.TestCase):
             base_request(id="node:new", body=new_body, duplicate_decision={"action": "merge", "candidate_card_id": "node:B"}),
             existing,
         )
-        self.assertEqual(merge["decision"], "blocked")
-        self.assertEqual(merge["error"]["details"]["reason_code"], "merge_not_available_in_v1")
-        self.assertIsNone(merge["chosen_action"])
-        self.assertIsNone(merge["node_id"])
+        self.assertEqual(merge["decision"], "allowed")
+        self.assertEqual(merge["chosen_action"], "merge")
+        self.assertEqual(merge["node_id"], "node:new")
+        legacy_merge = self.evaluate(
+            base_request(
+                id="node:new",
+                body=new_body,
+                duplicate_decision={
+                    "action": "merge",
+                    "candidate_card_id": "node:B",
+                    "keep_card_id": "node:B",
+                },
+            ),
+            existing,
+        )
+        self.assertEqual(legacy_merge["decision"], "blocked")
+        self.assertEqual(legacy_merge["error"]["details"]["reason_code"], "duplicate_decision_invalid")
+        self.assertIn("keep_card_id", legacy_merge["error"]["details"]["legacy_fields"])
 
         self.fixture.set({"gate.pre_write.same_title.level": "warn"})
         self.p = self.fixture.params()
@@ -389,8 +501,8 @@ class WriteGatePureTests(unittest.TestCase):
             base_request(id="node:new", body=new_body, duplicate_decision={"action": "merge", "candidate_card_id": "node:B"}),
             existing,
         )
-        self.assertEqual(merge_warn["decision"], "blocked")
-        self.assertEqual(merge_warn["error"]["details"]["reason_code"], "merge_not_available_in_v1")
+        self.assertIn(merge_warn["decision"], ("allowed", "allowed_with_warnings"))
+        self.assertEqual(merge_warn["chosen_action"], "merge")
         warn = self.evaluate(base_request(id="node:new", body=new_body), existing)
         self.assertEqual(warn["decision"], "allowed_with_warnings")
         self.assertFalse(warn["requires_choice"])
@@ -560,8 +672,16 @@ class WriteGatePureTests(unittest.TestCase):
         self.assertFalse(bad["ok"])
         self.assertEqual(bad["reason_code"], "duplicate_decision_invalid")
         merge = apply_duplicate_decision({"action": "merge", "candidate_card_id": "node:B"}, candidates, self.p)
-        self.assertFalse(merge["ok"])
-        self.assertEqual(merge["reason_code"], "merge_not_available_in_v1")
+        self.assertTrue(merge["ok"])
+        self.assertEqual(merge["chosen_action"], "merge")
+        legacy = apply_duplicate_decision(
+            {"action": "merge", "candidate_card_id": "node:B", "merge_card_ids": ["node:B"]},
+            candidates,
+            self.p,
+        )
+        self.assertFalse(legacy["ok"])
+        self.assertEqual(legacy["reason_code"], "duplicate_decision_invalid")
+        self.assertEqual(legacy["details"]["legacy_fields"], ["merge_card_ids"])
         public = compute_duplicate_candidates(
             base_request(body="新的独立断言内容。"),
             [{"id": "node:B", "scene_id": "s1", "title": "标题甲", "body": "另一种完全不同的断言说明内容。", "status": "active"}],

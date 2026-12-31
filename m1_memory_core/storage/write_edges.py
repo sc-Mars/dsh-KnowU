@@ -54,10 +54,21 @@ def _edge_draft(
 
 
 def _require_edge(conn: Any, edge_id: str) -> EdgeRecord:
-    row = conn.execute("SELECT * FROM edges WHERE id = ?", (edge_id,)).fetchone()
+    row = conn.execute(
+        "SELECT e.*, s.state AS state FROM edges e"
+        " JOIN edge_effective_state s ON s.edge_id = e.id WHERE e.id = ?",
+        (edge_id,),
+    ).fetchone()
     if row is None:
         raise StorageError("E_EDGE_NOT_FOUND", "边不存在", details={"edge_id": edge_id})
     return edge_from_row(row)
+
+
+def _effective_state(conn: Any, edge_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT state FROM edge_effective_state WHERE edge_id = ?", (edge_id,)
+    ).fetchone()
+    return None if row is None else str(row["state"])
 
 
 def _require_nodes_exist(conn: Any, *node_ids: str) -> None:
@@ -83,8 +94,8 @@ def _validated_edge_evidence(evidence: Any, *, require_non_empty: bool) -> list[
 
 def _insert_edge_row(env: TxEnv, edge: EdgeRecord) -> None:
     env.conn.execute(
-        "INSERT INTO edges(id, type, src_id, dst_id, evidence, created_by, created_at, updated_at, status)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO edges(id, type, src_id, dst_id, evidence, created_by, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
             edge.id,
             edge.type,
@@ -94,7 +105,6 @@ def _insert_edge_row(env: TxEnv, edge: EdgeRecord) -> None:
             edge.created_by,
             edge.created_at,
             edge.updated_at,
-            edge.status,
         ),
     )
 
@@ -237,6 +247,8 @@ def _append_related_delta(
             "related_delta requires a related edge",
             details={"edge_id": edge.id, "type": edge.type},
         )
+    if edge.revoked:
+        raise StorageError("E_EDGE_REVOKED", "已撤销边不可追加 related_delta", details={"edge_id": edge.id})
     if edge.status == "archived":
         raise StorageError("E_EDGE_ARCHIVED", "归档边不可追加 related_delta", details={"edge_id": edge.id})
     validated_evidence = _validated_edge_evidence(evidence, require_non_empty=False)
@@ -322,7 +334,10 @@ def handle_related_create(env: TxEnv, op: RelatedCreateOp) -> OpOutcome:
     _require_nodes_exist(env.conn, op.a_id, op.b_id)
     src_id, dst_id = (op.a_id, op.b_id) if op.a_id < op.b_id else (op.b_id, op.a_id)
     row = env.conn.execute(
-        "SELECT * FROM edges WHERE type = 'related' AND src_id = ? AND dst_id = ?", (src_id, dst_id)
+        "SELECT e.*, s.state AS state FROM edges e"
+        " JOIN edge_effective_state s ON s.edge_id = e.id"
+        " WHERE e.type = 'related' AND e.src_id = ? AND e.dst_id = ?",
+        (src_id, dst_id),
     ).fetchone()
     if row is not None:
         if op.require_new:
@@ -404,7 +419,9 @@ def handle_structural_create(env: TxEnv, op: StructuralCreateOp) -> OpOutcome:
     if not isinstance(op.created_by, str) or not op.created_by.strip():
         raise StorageError("E_EDGE_VALIDATION", "created_by must be non-empty", details={"field": "created_by"})
     row = env.conn.execute(
-        "SELECT * FROM edges WHERE type = 'structural' AND src_id = ? AND dst_id = ?",
+        "SELECT e.*, s.state AS state FROM edges e"
+        " JOIN edge_effective_state s ON s.edge_id = e.id"
+        " WHERE e.type = 'structural' AND e.src_id = ? AND e.dst_id = ?",
         (op.src_id, op.dst_id),
     ).fetchone()
     if row is not None:
@@ -447,9 +464,35 @@ def handle_structural_create(env: TxEnv, op: StructuralCreateOp) -> OpOutcome:
     return OpOutcome(value=edge, drafts=[draft])
 
 
+def ensure_structural_edge_in_tx(
+    env: TxEnv,
+    *,
+    src_id: str,
+    dst_id: str,
+    evidence: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    created_by: str = "program:anchor-policy",
+) -> tuple[EdgeRecord, list[StoreLogDraft]]:
+    """Public hook helper (5738): idempotently create a structural edge inside a write transaction.
+
+    Intended for scene-bind hooks registered via
+    ``MemoryEngine.register_scene_bind_hook``. Reuses the regular structural
+    handler (evidence required, no U/A/P channels, no edge_snapshot rows) and
+    returns ``(edge_record, drafts)``; callers should return ``drafts`` from the
+    hook so audit entries are committed with the surrounding transaction.
+    """
+
+    outcome = handle_structural_create(
+        env,
+        StructuralCreateOp(src_id=src_id, dst_id=dst_id, evidence=evidence, created_by=created_by),
+    )
+    return outcome.value, list(outcome.drafts)
+
+
 def _supersede_reaches(conn: Any, start: str, target: str) -> bool:
     rows = conn.execute(
-        "SELECT src_id, dst_id FROM edges WHERE type = 'supersede' AND status = 'active'"
+        "SELECT e.src_id, e.dst_id FROM edges e"
+        " JOIN edge_effective_state s ON s.edge_id = e.id"
+        " WHERE e.type = 'supersede' AND s.state = 'active'"
     ).fetchall()
     adjacency: dict[str, list[str]] = {}
     for row in rows:
@@ -479,11 +522,20 @@ def handle_supersede_create(env: TxEnv, op: SupersedeCreateOp) -> OpOutcome:
     if not isinstance(op.created_by, str) or not op.created_by.strip():
         raise StorageError("E_EDGE_VALIDATION", "created_by must be non-empty", details={"field": "created_by"})
     row = env.conn.execute(
-        "SELECT * FROM edges WHERE type = 'supersede' AND src_id = ? AND dst_id = ?",
+        "SELECT e.*, s.state AS state FROM edges e"
+        " JOIN edge_effective_state s ON s.edge_id = e.id"
+        " WHERE e.type = 'supersede' AND e.src_id = ? AND e.dst_id = ?",
         (op.old_id, op.new_id),
     ).fetchone()
     if row is not None:
-        return OpOutcome(value=edge_from_row(row))
+        existing = edge_from_row(row)
+        if existing.revoked:
+            raise StorageError(
+                "E_EDGE_REVOKED",
+                "该替代边已被撤销（永久失效），不可复用",
+                details={"edge_id": existing.id, "src_id": op.old_id, "dst_id": op.new_id},
+            )
+        return OpOutcome(value=existing)
     if _supersede_reaches(env.conn, op.new_id, op.old_id):
         raise StorageError(
             "E_SUPERSEDE_CYCLE",
@@ -593,6 +645,12 @@ def handle_edge_archive(env: TxEnv, op: EdgeArchiveOp) -> OpOutcome:
     evidence = _with_audit_evidence(
         _validated_edge_evidence(op.evidence, require_non_empty=True), audit
     )
+    if edge.revoked:
+        raise StorageError(
+            "E_EDGE_REVOKED",
+            "已撤销边为终态，不可归档",
+            details={"edge_id": edge.id},
+        )
     if edge.status == "archived":
         return OpOutcome(value=edge)
     previous_seq_row = env.conn.execute(
@@ -608,10 +666,7 @@ def handle_edge_archive(env: TxEnv, op: EdgeArchiveOp) -> OpOutcome:
         magnitude=0.0,
         evidence=evidence,
     )
-    env.conn.execute(
-        "UPDATE edges SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'",
-        (env.now, edge.id),
-    )
+    env.conn.execute("UPDATE edges SET updated_at = ? WHERE id = ?", (env.now, edge.id))
     if edge.type == "related":
         _write_snapshot(
             env,
@@ -648,6 +703,12 @@ def handle_edge_restore(env: TxEnv, op: EdgeRestoreOp) -> OpOutcome:
     evidence = _with_audit_evidence(
         _validated_edge_evidence(op.evidence, require_non_empty=True), audit
     )
+    if edge.revoked:
+        raise StorageError(
+            "E_EDGE_REVOKED",
+            "已撤销边为终态，不可恢复",
+            details={"edge_id": edge.id},
+        )
     if edge.status == "active":
         return OpOutcome(value=edge)
     previous_seq_row = env.conn.execute(
@@ -663,10 +724,7 @@ def handle_edge_restore(env: TxEnv, op: EdgeRestoreOp) -> OpOutcome:
         magnitude=0.0,
         evidence=evidence,
     )
-    env.conn.execute(
-        "UPDATE edges SET status = 'active', updated_at = ? WHERE id = ? AND status = 'archived'",
-        (env.now, edge.id),
-    )
+    env.conn.execute("UPDATE edges SET updated_at = ? WHERE id = ?", (env.now, edge.id))
     if edge.type == "related":
         state = fold_related_events(edge.id, _load_events(env.conn, edge.id), env.params)
         _write_snapshot(

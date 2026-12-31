@@ -172,6 +172,15 @@ class EdgeRecord:
     created_at: str
     updated_at: str
     status: str
+    revoked: bool = False
+
+    @property
+    def effective_state(self) -> str:
+        """Read-time derived lifecycle state (active / archived / revoked)."""
+
+        if self.revoked:
+            return "revoked"
+        return "active" if self.status == "active" else "archived"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -352,6 +361,121 @@ class ReplayReport:
 
 
 SnapshotRebuildReport = ReplayReport
+
+
+@dataclass(frozen=True)
+class NodeRelationOpRecord:
+    op_id: str
+    action: str
+    actor_id: str
+    created_at: str
+    operation_id: str
+    source_node_ids: tuple[str, ...]
+    target_node_ids: tuple[str, ...]
+    basis: str | None
+    reviewer_kind: str | None
+    reviewer: str | None
+    confidence: float | None
+    batch_id: str | None
+    manifest_ref: str | None
+    before_snapshot: dict[str, Any]
+    after_snapshot: dict[str, Any]
+    evidence: tuple[dict[str, Any], ...]
+    rollback_of_op_id: str | None
+    metadata: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "op_id": self.op_id,
+            "action": self.action,
+            "actor_id": self.actor_id,
+            "created_at": self.created_at,
+            "operation_id": self.operation_id,
+            "source_node_ids": list(self.source_node_ids),
+            "target_node_ids": list(self.target_node_ids),
+            "basis": self.basis,
+            "reviewer_kind": self.reviewer_kind,
+            "reviewer": self.reviewer,
+            "confidence": self.confidence,
+            "batch_id": self.batch_id,
+            "manifest_ref": self.manifest_ref,
+            "before_snapshot": dict(self.before_snapshot),
+            "after_snapshot": dict(self.after_snapshot),
+            "evidence": [dict(item) for item in self.evidence],
+            "rollback_of_op_id": self.rollback_of_op_id,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class EdgeRevocationRecord:
+    edge_id: str
+    created_by_op_id: str
+    rollback_op_id: str
+    actor_id: str
+    evidence: tuple[dict[str, Any], ...]
+    created_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "edge_id": self.edge_id,
+            "created_by_op_id": self.created_by_op_id,
+            "rollback_op_id": self.rollback_op_id,
+            "actor_id": self.actor_id,
+            "evidence": [dict(item) for item in self.evidence],
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True)
+class RelationApplyReceipt:
+    op_id: str
+    action: str
+    operation_id: str
+    created_at: str
+    source_node_ids: tuple[str, ...]
+    result_node_ids: tuple[str, ...]
+    archived_node_ids: tuple[str, ...]
+    supersede_edges: tuple[tuple[str, str, str], ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "op_id": self.op_id,
+            "action": self.action,
+            "operation_id": self.operation_id,
+            "created_at": self.created_at,
+            "source_node_ids": list(self.source_node_ids),
+            "result_node_ids": list(self.result_node_ids),
+            "archived_node_ids": list(self.archived_node_ids),
+            "supersede_edges": [
+                {"edge_id": edge_id, "from": src_id, "to": dst_id}
+                for edge_id, src_id, dst_id in self.supersede_edges
+            ],
+        }
+
+
+@dataclass(frozen=True)
+class RelationRollbackReceipt:
+    op_id: str
+    rollback_of_op_id: str
+    action: str
+    operation_id: str
+    created_at: str
+    archived_node_ids: tuple[str, ...]
+    restored_node_ids: tuple[str, ...]
+    revoked_edge_ids: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "op_id": self.op_id,
+            "rollback_of_op_id": self.rollback_of_op_id,
+            "action": self.action,
+            "operation_id": self.operation_id,
+            "created_at": self.created_at,
+            "archived_node_ids": list(self.archived_node_ids),
+            "restored_node_ids": list(self.restored_node_ids),
+            "revoked_edge_ids": list(self.revoked_edge_ids),
+        }
 
 
 @dataclass(frozen=True)

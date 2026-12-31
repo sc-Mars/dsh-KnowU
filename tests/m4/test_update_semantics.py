@@ -270,6 +270,73 @@ class UpdateSemanticsTests(EngineWiringTestBase):
         self.assertEqual(len(self.facade.engine.edges.list(edge_type="supersede", status="active")), 1)
         self.assertEqual(self.facade.engine.nodes.get(new_id).revision, 1)
 
+    def test_update_rejects_merge_keep_supersede_decisions_with_invalid_argument(self):
+        body_a = "RPC 三选一标题A的独立断言正文内容：不允许被 update 误合并或改题。"
+        body_b = "RPC 三选一标题B的独立断言正文内容：update 必须原样保留。"
+        body_b_new = "RPC 三选一标题B的改写正文内容：本次更新必须整体拒绝。"
+        a = self._save_node("RPC 三选一标题A", body_a)
+        b = self._save_node("RPC 三选一标题B", body_b)
+        a_id = a["card_id"]
+        b_id = b["card_id"]
+        decisions_path = self.facade.engine.logs_dir / "duplicate-decisions.jsonl"
+
+        def snapshot():
+            return (
+                tuple(
+                    (node.id, node.title, node.body, node.status, node.revision)
+                    for node in sorted(
+                        self.facade.engine.nodes.list(), key=lambda item: item.id
+                    )
+                ),
+                len(self.facade.engine.edges.list()),
+                len(self.facade.engine.ledger.read_events()),
+                len(self.facade.engine.relation_ops.list()),
+                len(list(self.facade.engine.store_log.read_all())),
+                decisions_path.read_text(encoding="utf-8")
+                if decisions_path.exists()
+                else None,
+            )
+
+        before = snapshot()
+        for action, extra in (
+            ("merge", {}),
+            ("keep", {}),
+            ("supersede", {"evidence": [{"kind": "event", "event_id": "rev:test"}]}),
+        ):
+            decision = {
+                "action": action,
+                "candidate_card_id": a_id,
+                "reason": "update 不接受 duplicate_decision",
+            }
+            decision.update(extra)
+            with self.subTest(action=action):
+                is_error, rejected = self._update(
+                    b_id,
+                    body_b_new,
+                    title="RPC 三选一标题A",
+                    duplicate_decision=decision,
+                )
+                self.assertTrue(is_error, rejected)
+                self.assertEqual(rejected["error"]["code"], "invalid_argument")
+                details = rejected["error"]["details"]
+                self.assertEqual(details["engine_code"], "E_WRITE_REQUEST_INVALID")
+                self.assertEqual(details["field"], "duplicate_decision")
+                self.assertEqual(details["action"], action)
+                self.assertEqual(details["suggested_tool"], "save_memory")
+                self.assertEqual(details["reason"], "update_is_in_place_revision_only")
+                self.assertEqual(snapshot(), before)
+
+        node_b = self.facade.engine.nodes.get(b_id)
+        self.assertEqual(node_b.title, "RPC 三选一标题B")
+        self.assertEqual(node_b.body, body_b)
+        self.assertEqual(node_b.revision, 1)
+        self.assertEqual(
+            [node.id for node in self.facade.engine.nodes.list() if node.title == "RPC 三选一标题A"],
+            [a_id],
+        )
+        self.assertEqual(self.facade.engine.relation_ops.list(), ())
+        self.assertFalse(decisions_path.exists())
+
 
 class UpdateSemanticsKeepPreviousBodyTests(EngineWiringTestBase):
     overrides = {"update.keep_previous_body": True}

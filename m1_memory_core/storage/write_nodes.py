@@ -573,6 +573,38 @@ def handle_scene_bind(env: TxEnv, op: SceneBindOp) -> OpOutcome:
     scene_record = scene_from_row(
         env.conn.execute("SELECT * FROM scenes WHERE scene_id = ?", (scene_id,)).fetchone()
     )
+    # N3 hook (5738): T-1826 anchor policy can create the automatic structural
+    # edge inside this same write transaction without editing this file. Each
+    # hook is isolated by a SAVEPOINT so a failing hook never blocks binding.
+    hooks = tuple(getattr(env.engine, "scene_bind_hooks", ()) or ())
+    for index, hook in enumerate(hooks):
+        savepoint = f"scene_bind_hook_{index}"
+        env.conn.execute(f"SAVEPOINT {savepoint}")
+        try:
+            hook_outcome = hook(env, scene_record, updated_anchor)
+            if hook_outcome:
+                drafts.extend(list(hook_outcome))
+            env.conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+        except Exception as exc:  # noqa: BLE001 - hook faults degrade, never block bind
+            try:
+                env.conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                env.conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            except Exception:  # noqa: BLE001 - savepoint cleanup is best effort
+                pass
+            drafts.append(
+                _draft(
+                    "scene_bind_hook_degraded",
+                    "scene",
+                    scene_id,
+                    before=None,
+                    after=None,
+                    extra={
+                        "hook": getattr(hook, "__qualname__", type(hook).__name__),
+                        "reason": type(exc).__name__,
+                        "error_code": getattr(exc, "code", None),
+                    },
+                )
+            )
 
     def _write_anchor_meta() -> PostCommitOutcome:
         from .sidecar import NodeMetaWrite

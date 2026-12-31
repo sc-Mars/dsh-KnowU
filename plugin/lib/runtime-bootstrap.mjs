@@ -209,7 +209,7 @@ function validateMemberSet(foundNames, expectedPaths) {
 // ---------- download ----------
 // Some CDNs (e.g. ModelScope) reject requests with no User-Agent (HTTP 403). Keep the
 // value in sync with m5_platform/download/policy.py DOWNLOAD_USER_AGENT.
-export const RUNTIME_DOWNLOAD_USER_AGENT = "dsh-knowu/5.0.1";
+export const RUNTIME_DOWNLOAD_USER_AGENT = "dsh-knowu/5.1.0";
 
 // Mirrors m5_platform/download/policy.py redirect families for the runtime's
 // two distribution vendors. A source may redirect only to itself, its manifest

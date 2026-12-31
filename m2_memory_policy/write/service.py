@@ -4,18 +4,14 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping, Sequence
 
-from m1_memory_core.storage import Actor, MemoryEngine, NodeCreate, NodePatch
+from m1_memory_core.storage import Actor, MemoryEngine, NodeCreate, NodePatch, TermUpsertOp
 
 from .audit import GateAuditLog
 from .edges import (
-    channel_evidence_ok,
     channel_step,
-    plan_feedback_edges,
-    retrieval_p_evidence,
     validate_creation_signals,
 )
 from .errors import (
-    CHANNEL_EVIDENCE_REQUIRED_CODE,
     EDGE_VALIDATION_CODE,
     GATE_BLOCKED_CODE,
     GATE_UNAVAILABLE_CODE,
@@ -25,7 +21,7 @@ from .errors import (
 )
 from .gates import evaluate_write
 from .params import PolicyParams, resolve_policy_params
-from .text import is_anchor_id, normalize_title
+from .relation_records import RelationOpRecorder, node_snapshot
 
 _UPDATE_PATCH_FIELDS = ("title", "body", "source_kind", "source_refs", "evidence", "type")
 
@@ -50,11 +46,15 @@ class WritePolicyService:
         *,
         evaluator: Callable[[Mapping[str, Any], Sequence[Any], PolicyParams], Mapping[str, Any]] | None = None,
         audit_log: GateAuditLog | None = None,
+        relation_ops: Any | None = None,
     ) -> None:
         self._engine = engine
         self._parameters = parameter_source
         self._evaluator = evaluator or evaluate_write
         self._audit = audit_log or GateAuditLog(engine.logs_dir, clock=engine.now_rfc3339)
+        self._relation_ops = relation_ops
+        self._relation_records = RelationOpRecorder(engine)
+        self._p_rounds: dict[tuple[str, str], set[tuple[str, str]]] = {}
 
     @property
     def engine(self) -> MemoryEngine:
@@ -63,6 +63,14 @@ class WritePolicyService:
     @property
     def audit_log(self) -> GateAuditLog:
         return self._audit
+
+    @property
+    def parameters(self) -> Any:
+        return self._parameters
+
+    @property
+    def relation_ops(self) -> Any | None:
+        return self._relation_ops
 
     def gate_health(self) -> dict[str, Any]:
         return self._audit.health()
@@ -359,6 +367,14 @@ class WritePolicyService:
             self._record_blocked(op_id, receipt)
             return receipt
 
+        decision = payload.get("duplicate_decision")
+        action = receipt.get("chosen_action")
+        if action == "merge":
+            return self._save_merge(payload, receipt, decision, actor, op_id)
+        if action == "keep" and receipt.get("keep_title"):
+            # KU-PRD-C-5746: the new node must carry the distinguishable keep title.
+            payload["title"] = receipt["keep_title"]
+
         signals: list[dict[str, Any]] = []
         if params.create_link_enabled and payload.get("edge_signals"):
             signals = validate_creation_signals(
@@ -370,22 +386,284 @@ class WritePolicyService:
 
         saved = self._engine.nodes.insert(self._node_create(payload), self._ctx(op_id, actor))
         receipt["node_id"] = saved.id
-        decision = payload.get("duplicate_decision")
-        if isinstance(decision, Mapping) and receipt.get("chosen_action") == "supersede":
+        if isinstance(decision, Mapping) and action == "supersede":
             evidence = decision.get("evidence") or payload.get("evidence") or []
-            self._engine.edges.create_supersede(
+            edge = self._engine.edges.create_supersede(
                 decision.get("candidate_card_id"),
                 saved.id,
                 list(evidence),
                 actor,
                 self._ctx(op_id, actor),
             )
+            receipt["supersede_edges"] = [
+                {"edge_id": edge.id, "from": decision.get("candidate_card_id"), "to": saved.id}
+            ]
+            receipt["relation_op_id"] = self._record_supersede_choice(decision, saved, edge, actor, op_id)
+        elif isinstance(decision, Mapping) and action == "keep":
+            receipt["relation_op_id"] = self._record_keep_choice(decision, saved, actor, op_id)
         if isinstance(decision, Mapping):
             self._record_choice(op_id, receipt, decision, actor)
         if signals:
             self._apply_creation_signals(saved.id, signals, params, actor=actor, operation_id=op_id)
         self._record_fail_open(op_id, receipt)
         return receipt
+
+    # -------------------------------------------------------------- duplicate choices (5745/5746)
+    @staticmethod
+    def _bounded_basis(value: Any, fallback: str) -> str:
+        text = value if isinstance(value, str) and value.strip() else fallback
+        return text.strip()[:500]
+
+    def _record_keep_choice(
+        self,
+        decision: Mapping[str, Any],
+        saved: Any,
+        actor: Actor,
+        operation_id: str,
+    ) -> str:
+        old = self._engine.nodes.get(str(decision.get("candidate_card_id")))
+        if old is None:
+            raise PolicyError(NODE_NOT_FOUND_CODE, "keep 的旧节点不存在", details={"candidate_card_id": decision.get("candidate_card_id")})
+        basis = self._bounded_basis(
+            decision.get("reason"),
+            f"显式保留：新标题《{saved.title}》与旧标题《{old.title}》区分并存",
+        )
+        old_snapshot = node_snapshot(old)
+        new_snapshot = node_snapshot(saved)
+        return self._relation_records.record(
+            action="keep",
+            actor_id=actor.id,
+            source_node_ids=[old.id],
+            target_node_ids=[saved.id],
+            before_snapshot={"nodes": {old.id: old_snapshot}, "edges": []},
+            after_snapshot={
+                "nodes": {old.id: old_snapshot, saved.id: new_snapshot},
+                "edges": [],
+                "kept": True,
+                "keep_title": saved.title,
+            },
+            operation_id=operation_id,
+            evidence=[{"kind": "event", "event_id": f"duplicate_keep:{operation_id}"}],
+            basis=basis,
+            metadata={
+                "chosen_action": "keep",
+                "old_title": old.title,
+                "keep_title": saved.title,
+                "scene_id": saved.scene_id,
+            },
+            actor=actor,
+        )
+
+    def _record_supersede_choice(
+        self,
+        decision: Mapping[str, Any],
+        saved: Any,
+        edge: Any,
+        actor: Actor,
+        operation_id: str,
+    ) -> str:
+        old = self._engine.nodes.get(str(decision.get("candidate_card_id")))
+        if old is None:
+            raise PolicyError(NODE_NOT_FOUND_CODE, "supersede 的旧节点不存在", details={"candidate_card_id": decision.get("candidate_card_id")})
+        basis = self._bounded_basis(
+            decision.get("reason"),
+            f"同标题显式替代：{old.title} -> {saved.title}",
+        )
+        return self._relation_records.record(
+            action="supersede",
+            actor_id=actor.id,
+            source_node_ids=[old.id],
+            target_node_ids=[saved.id],
+            before_snapshot={"nodes": {old.id: node_snapshot(old)}, "edges": []},
+            after_snapshot={
+                "nodes": {saved.id: node_snapshot(saved)},
+                "edges": [
+                    {
+                        "edge_id": edge.id,
+                        "src_id": old.id,
+                        "dst_id": saved.id,
+                        "type": "supersede",
+                        "state": "active",
+                    }
+                ],
+            },
+            operation_id=operation_id,
+            evidence=[{"kind": "event", "event_id": f"supersede_choice:{operation_id}"}],
+            basis=basis,
+            metadata={
+                "chosen_action": "supersede",
+                "old_title": old.title,
+                "new_title": saved.title,
+                "scene_id": saved.scene_id,
+            },
+            actor=actor,
+        )
+
+    def _merge_blocked(
+        self,
+        receipt: Mapping[str, Any],
+        reason_code: str,
+        message: str,
+        details: Mapping[str, Any] | None = None,
+        *,
+        stage: str = "pre_write_gate",
+    ) -> dict[str, Any]:
+        blocked = dict(receipt)
+        findings = list(blocked.get("findings") or [])
+        rule_id = "pre_write.same_title"
+        finding = {
+            "rule_id": rule_id,
+            "stage": "pre_write_gate",
+            "severity": "block",
+            "reason_code": reason_code,
+            "message": message,
+            "suggestion": {"action": "merge_preview", "hint": "以 duplicate_decision.action=merge 调用取得 preview 与一次性 confirm_token，再携带 confirm=true、confirm_token、confirmed_by=user:<id> 重试"},
+        }
+        if details:
+            finding["details"] = dict(details)
+        findings.append(finding)
+        blocked.update(
+            {
+                "decision": "blocked",
+                "ok": False,
+                "stage_reached": stage,
+                "findings": findings,
+                "node_id": None,
+                "chosen_action": None,
+                "error": {
+                    "code": GATE_BLOCKED_CODE,
+                    "message": message,
+                    "details": {
+                        "stage": stage,
+                        "reason_code": reason_code,
+                        "rule_id": rule_id,
+                        "findings": findings,
+                        **dict(details or {}),
+                    },
+                },
+                "audit": {
+                    "decision": "blocked",
+                    "rule_ids": [rule_id],
+                    "gate_error": None,
+                    "warning_count": 0,
+                },
+            }
+        )
+        return blocked
+
+    def _merge_failure_receipt(self, receipt: Mapping[str, Any], exc: BaseException) -> dict[str, Any]:
+        code = getattr(exc, "code", None)
+        message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
+        raw_details = getattr(exc, "details", None)
+        details = dict(raw_details) if isinstance(raw_details, Mapping) else {}
+        if code:
+            details["engine_code"] = code
+        mapping = {
+            "E_RELATION_CONFIRMATION_REQUIRED": ("confirmation_required", "confirmation"),
+            "E_RELATION_CONFIRM_TOKEN_INVALID": ("confirm_token_invalid", "confirmation"),
+            "E_RELATION_CONFIRMATION_INVALID": ("confirm_token_invalid", "confirmation"),
+            "E_RELATION_CONFIRMATION_CONFLICT": ("confirmation_conflict", "confirmation"),
+        }
+        reason_code, stage = mapping.get(str(code), ("merge_failed", "pre_write_gate"))
+        return self._merge_blocked(receipt, reason_code, str(message), details, stage=stage)
+
+    def _save_merge(
+        self,
+        payload: Mapping[str, Any],
+        receipt: Mapping[str, Any],
+        decision: Any,
+        actor: Actor,
+        operation_id: str,
+    ) -> dict[str, Any]:
+        """KU-PRD-C-5745/5747: save_memory merge goes through RelationOpsService only."""
+
+        if not isinstance(decision, Mapping):
+            return self._merge_blocked(receipt, "duplicate_decision_invalid", "merge 需要 duplicate_decision 对象")
+        relation_ops = self._relation_ops
+        if relation_ops is None:
+            return self._merge_blocked(
+                receipt,
+                "relation_ops_unavailable",
+                "merge 需要注入 RelationOpsService（T-1824 确认流）；未注入时零状态变更",
+                {"capability": "relation_ops"},
+            )
+        same_ids = [
+            str(candidate.get("card_id"))
+            for candidate in (receipt.get("duplicate_candidates") or ())
+            if candidate.get("reason") in ("same_title_body_similar", "same_title_body_differs")
+        ]
+        candidate_id = decision.get("candidate_card_id")
+        if candidate_id not in same_ids:
+            return self._merge_blocked(
+                receipt,
+                "duplicate_decision_invalid",
+                "merge 的 candidate_card_id 不属于本次同标题候选",
+                {"candidate_card_id": candidate_id, "same_title_ids": same_ids},
+            )
+        sources = same_ids
+        basis = self._bounded_basis(
+            decision.get("reason") or decision.get("merge_basis"),
+            f"save_memory 同标题合并：将 {len(sources)} 张旧卡合并为新结果节点",
+        )
+        result: dict[str, Any] = {
+            "title": payload.get("title") or "",
+            "content": payload.get("body") or "",
+        }
+        if payload.get("type"):
+            result["type"] = payload.get("type")
+        if payload.get("source_refs"):
+            result["source_refs"] = [dict(item) for item in payload.get("source_refs") or ()]
+        if payload.get("evidence"):
+            result["evidence"] = [dict(item) for item in payload.get("evidence") or ()]
+        confirm = decision.get("confirm") is True
+        token = decision.get("confirm_token")
+        has_token = isinstance(token, str) and bool(token.strip())
+        try:
+            if confirm and has_token:
+                out = relation_ops.apply_merge(
+                    sources,
+                    result,
+                    basis,
+                    confirm_token=token,
+                    confirm=True,
+                    confirmed_by=decision.get("confirmed_by"),
+                    actor=actor,
+                    scene_id=payload.get("scene_id"),
+                    allow_single_source=True,
+                )
+            elif confirm and not has_token:
+                return self._merge_blocked(
+                    receipt,
+                    "confirmation_required",
+                    "merge 需要 preview 返回的一次性 confirm_token；零状态变更",
+                    {"field": "confirm_token"},
+                    stage="confirmation",
+                )
+            else:
+                out = relation_ops.preview_merge(
+                    sources,
+                    result,
+                    basis,
+                    actor=actor,
+                    scene_id=payload.get("scene_id"),
+                    allow_single_source=True,
+                )
+        except Exception as exc:  # noqa: BLE001 - confirmation/storage errors become a zero-write receipt
+            return self._merge_failure_receipt(receipt, exc)
+
+        shaped = dict(receipt)
+        shaped.update(out)
+        shaped["decision"] = "allowed"
+        shaped["ok"] = True
+        shaped["node_id"] = None
+        shaped["chosen_action"] = "merge"
+        shaped["merge_sources"] = list(sources)
+        if out.get("status") == "preview":
+            shaped["requires_confirmation"] = True
+            shaped["persisted"] = False
+        else:
+            shaped["requires_confirmation"] = False
+        return shaped
 
     def update(
         self,
@@ -395,26 +673,32 @@ class WritePolicyService:
         expected_revision: int,
         actor: Actor,
         operation_id: str | None = None,
-        duplicate_decision: Mapping[str, Any] | None = None,
+        duplicate_decision: Any = None,
     ) -> dict[str, Any]:
-        op_id = operation_id or self._engine.id_factory.new("op")
-        if (
-            isinstance(duplicate_decision, Mapping)
-            and duplicate_decision.get("action") == "supersede"
-        ):
-            # KU-PRD-C-6002: update_memory is in-place revision only (same node id,
-            # no new node, no supersede edge, no archive). Supersede belongs to the
-            # save path / dedicated maintenance tools.
+        if duplicate_decision is not None:
+            action = (
+                duplicate_decision.get("action")
+                if isinstance(duplicate_decision, Mapping)
+                else None
+            )
+            # KU-PRD-C-5745: the same-title three-way choice (merge / supersede /
+            # keep) belongs to the active save path only. update_memory is in-place
+            # revision (same node id, no new node / supersede edge / archive) and
+            # must reject every duplicate_decision action with zero state change
+            # rather than accepting it and silently editing the node in place.
             raise PolicyError(
                 WRITE_REQUEST_INVALID_CODE,
-                "update_memory 是原地修订，不创建替代边；如需纠正/否定/替代旧结论，请用 save_memory 新建节点并提交 duplicate_decision.action=supersede",
+                "update_memory 仅做原地修订，不接受 duplicate_decision；"
+                "同标题三选一（merge/supersede/keep）仅用于 save_memory 存卡路径，"
+                "如需合并/替代/并存请用 save_memory 新建节点并提交 duplicate_decision",
                 details={
                     "field": "duplicate_decision",
-                    "action": "supersede",
+                    "action": action,
                     "suggested_tool": "save_memory",
                     "reason": "update_is_in_place_revision_only",
                 },
             )
+        op_id = operation_id or self._engine.id_factory.new("op")
         try:
             params = self._params()
             keep_previous_body = _read_keep_previous_body(self._parameters)
@@ -443,8 +727,6 @@ class WritePolicyService:
             "reference_text": current.reference_text,
             "type": patch_data.get("type", current.type),
         }
-        if duplicate_decision is not None:
-            payload["duplicate_decision"] = duplicate_decision
         existing = self._existing_views()
         receipt = self._run_gate(payload, params, existing)
         if receipt["decision"] == "blocked":
@@ -461,8 +743,6 @@ class WritePolicyService:
         receipt["node_id"] = updated.id
         receipt["revision"] = updated.revision
         receipt["changed"] = updated.revision != current.revision
-        if duplicate_decision is not None:
-            self._record_choice(op_id, receipt, duplicate_decision, actor)
         self._record_fail_open(op_id, receipt)
         return receipt
 
@@ -473,6 +753,30 @@ class WritePolicyService:
         actor: Actor,
         operation_id: str | None = None,
     ) -> dict[str, Any]:
+        """v5.1 compatibility entry: delegate term extraction to the terms service."""
+
+        from ..terms.service import TermExtractionService
+
+        service = TermExtractionService(self._engine, self._parameters, write_service=self)
+        return service.get_or_create_term_request(request, actor=actor, operation_id=operation_id)
+
+    def upsert_term_node(
+        self,
+        request: Mapping[str, Any],
+        *,
+        normalized_title: str,
+        preferred_node_id: str | None = None,
+        actor: Actor,
+        operation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Gate + atomic term_keys get-or-create through the M1 TermUpsertOp.
+
+        The gate keeps the retrieval path semantics (no three-choice duplicate
+        prompt for the same-scene/same-word reuse, empty body only legal with a
+        retrieval event source).  The actual lookup + insert happens inside the
+        single writer transaction so concurrent identical requests return one id.
+        """
+
         op_id = operation_id or self._engine.id_factory.new("op")
         payload = dict(request)
         payload["path"] = "retrieval_word_upsert"
@@ -489,33 +793,27 @@ class WritePolicyService:
         if receipt["decision"] == "blocked":
             self._record_blocked(op_id, receipt)
             return receipt
-        title_norm = normalize_title(payload.get("title"), params)
-        superseded = self._superseded_ids()
-        match = None
-        for node in self._engine.nodes.list(status="active", exclude_anchors=True):
-            if node.id in superseded or is_anchor_id(node.id):
-                continue
-            if node.scene_id != payload.get("scene_id"):
-                continue
-            if normalize_title(node.title, params) == title_norm:
-                match = node
-                break
-        if match is not None:
-            merged_refs = list(match.source_refs)
-            for ref in payload.get("source_refs") or ():
-                if ref not in merged_refs:
-                    merged_refs.append(dict(ref))
-            if len(merged_refs) != len(match.source_refs):
-                self._engine.nodes.update(
-                    match.id,
-                    NodePatch(source_refs=merged_refs),
-                    match.revision,
-                    self._ctx(op_id, actor),
-                )
-            receipt["node_id"] = match.id
-        else:
-            saved = self._engine.nodes.insert(self._node_create(payload), self._ctx(op_id, actor))
-            receipt["node_id"] = saved.id
+        scene_id = payload.get("scene_id")
+        op = TermUpsertOp(
+            scene_id="" if scene_id is None else str(scene_id),
+            normalized_title=normalized_title,
+            node=self._node_create(payload),
+            preferred_node_id=preferred_node_id,
+        )
+        result = self._engine.submit(op, self._ctx(op_id, actor)).first
+        receipt["node_id"] = result["node_id"]
+        receipt["created"] = bool(result["created"])
+        receipt["reused"] = bool(result["reused"])
+        receipt["normalized_title"] = result["normalized_title"]
+        receipt["term_key"] = result["term_key"]
+        receipt["source_refs_added"] = int(result["source_refs_added"])
+        receipt["term"] = {
+            "scene_id": result["scene_id"],
+            "normalized_title": result["normalized_title"],
+            "via": result["via"],
+            "created": bool(result["created"]),
+            "reused": bool(result["reused"]),
+        }
         self._record_fail_open(op_id, receipt)
         return receipt
 
@@ -527,88 +825,28 @@ class WritePolicyService:
         actor: Actor,
         operation_id: str | None = None,
     ) -> dict[str, Any]:
-        op_id = operation_id or self._engine.id_factory.new("op")
-        params = self._params()
-        edge_views = [
-            {
-                "id": edge.id,
-                "src_id": edge.src_id,
-                "dst_id": edge.dst_id,
-                "type": edge.type,
-                "status": edge.status,
-            }
-            for edge in self._engine.edges.list(edge_type="related", status="active")
-        ]
-        plan = plan_feedback_edges(feedback_event, edge_views, params)
-        strengthened: set[str] = set()
-        weakened: set[str] = set()
-        created: list[dict[str, Any]] = []
-        executed: list[dict[str, Any]] = []
-        for action in plan["actions"]:
-            channel = action["channel"]
-            direction = action["direction"]
-            evidence = action["evidence"]
-            if not channel_evidence_ok(channel, evidence):
-                raise PolicyError(
-                    CHANNEL_EVIDENCE_REQUIRED_CODE,
-                    "通道证据不满足该通道的证据规则",
-                    details={"channel": channel},
-                )
-            if action["create_edge"]:
-                edge = self._engine.edges.get_or_create_related(
-                    action["src_id"], action["dst_id"], actor, self._ctx(op_id, actor)
-                )
-                edge_id = edge.id
-                created.append(
-                    {
-                        "edge_id": edge_id,
-                        "src_id": action["src_id"],
-                        "dst_id": action["dst_id"],
-                        "channel": channel,
-                    }
-                )
-            else:
-                edge_id = action["edge_id"]
-            snapshot = self._engine.edges.get_snapshot(edge_id, self._engine.edge_params)
-            if snapshot is None:
-                continue
-            current = {"U": snapshot.u, "A": snapshot.a, "P": snapshot.p}[channel]
-            step = channel_step(channel, direction, current, params)
-            if step["noop"]:
-                continue
-            self._engine.edges.append_related_delta(
-                edge_id,
-                channel,
-                direction,
-                step["magnitude"],
-                evidence,
-                actor,
-                self._engine.edge_params,
-                self._ctx(op_id, actor),
-            )
-            if direction == "+":
-                strengthened.add(edge_id)
-            else:
-                weakened.add(edge_id)
-            executed.append(
-                {
-                    "edge_id": edge_id,
-                    "channel": channel,
-                    "direction": direction,
-                    "magnitude": step["magnitude"],
-                    "next": step["next"],
-                }
-            )
-        return {
-            "feedback_event_id": plan["feedback_event_id"],
-            "effect": plan["effect"],
-            "actions": executed,
-            "created_edges": created,
-            "edges_strengthened": len(strengthened),
-            "edges_weakened": len(weakened),
-            "nodes_touched": plan["nodes_touched"],
-            "sets": plan["sets"],
-        }
+        """v5.1: delegate to the ledger-first T1–T7 FeedbackPolicyService.
+
+        Kept as a compatibility entry for M2 callers / facade wiring; the returned dict
+        carries the legacy keys (actions/created_edges/edges_strengthened/edges_weakened/
+        nodes_touched/sets) plus the new tier/ledger/receipt fields.
+        """
+
+        from ..forgetting.service import ForgettingService
+
+        # v5.1 production path: the forgetting service extends the T1–T7
+        # feedback policy with the silent-zero conversion appended inside the
+        # same feedback transaction (KU-PRD-C-5706/5707).
+        service = ForgettingService(self._engine, self._parameters)
+        return service.apply_feedback(feedback_event, actor=actor, operation_id=operation_id)
+
+    def peek_feedback_duplicate(self, feedback_event: Mapping[str, Any]) -> dict[str, Any] | None:
+        """Read-only persistent idempotency lookup for M4 rate-limit ordering."""
+
+        from ..feedback.service import FeedbackPolicyService
+
+        service = FeedbackPolicyService(self._engine, self._parameters)
+        return service.peek_duplicate(feedback_event)
 
     def apply_retrieval_p_links(
         self,
@@ -617,10 +855,44 @@ class WritePolicyService:
         *,
         actor: Actor,
         operation_id: str | None = None,
+        source: str = "co_retrieval",
+        query_round_id: str | None = None,
+        result_node_ids: Sequence[str] | None = None,
+        query_term_node_ids: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         op_id = operation_id or self._engine.id_factory.new("op")
         params = self._params()
-        evidence = retrieval_p_evidence(query_id)
+        from ..feedback.p_links import P_SOURCE_DESCRIPTIONS, p_link_evidence
+
+        if source not in P_SOURCE_DESCRIPTIONS:
+            raise PolicyError(
+                EDGE_VALIDATION_CODE,
+                f"unknown P source: {source}",
+                details={"source": source, "allowed": sorted(P_SOURCE_DESCRIPTIONS)},
+            )
+        evidence = p_link_evidence(query_id, source=source, query_round_id=query_round_id)
+        result_set = set(result_node_ids or ())
+        term_set = set(query_term_node_ids) if query_term_node_ids is not None else None
+        if source in ("query_term_strongest_result", "damped_strongest_path_endpoints"):
+            if not result_set or not term_set:
+                raise PolicyError(
+                    EDGE_VALIDATION_CODE,
+                    f"P source {source} 需要 result_node_ids 与 query_term_node_ids（保证只连查询侧与最强结果/路径首尾，不出现结果互连）",
+                    details={
+                        "source": source,
+                        "reason": "p_source_requires_result_and_term_sets",
+                    },
+                )
+        round_key = (str(query_id), str(query_round_id)) if query_round_id else None
+        if round_key is not None:
+            if len(self._p_rounds) > 4096:
+                self._p_rounds.clear()
+            seen_round = self._p_rounds.setdefault(round_key, set())
+        else:
+            seen_round = set()
+        seen_this_call: set[tuple[str, str]] = set()
+        deduped = 0
+        skipped: list[dict[str, Any]] = []
         links_created = 0
         links_strengthened = 0
         noops = 0
@@ -634,6 +906,23 @@ class WritePolicyService:
                 raise PolicyError(EDGE_VALIDATION_CODE, "node ids must be non-empty strings")
             if a_id == b_id:
                 raise PolicyError(EDGE_VALIDATION_CODE, "self pair is not allowed")
+            canonical = (a_id, b_id) if a_id < b_id else (b_id, a_id)
+            if canonical in seen_this_call or canonical in seen_round:
+                deduped += 1
+                continue
+            if result_set and a_id in result_set and b_id in result_set:
+                skipped.append({"pair": [a_id, b_id], "reason": "result_nodes_not_interlinked"})
+                continue
+            if result_set and term_set is not None:
+                touches_result = a_id in result_set or b_id in result_set
+                if not touches_result:
+                    skipped.append({"pair": [a_id, b_id], "reason": "not_strongest_result_pair"})
+                    continue
+                if not ((a_id in term_set and b_id in result_set) or (b_id in term_set and a_id in result_set)):
+                    skipped.append({"pair": [a_id, b_id], "reason": "result_nodes_not_interlinked"})
+                    continue
+            seen_this_call.add(canonical)
+            seen_round.add(canonical)
             existing = self._engine.edges.get_related_between(a_id, b_id)
             if existing is None:
                 step = channel_step("P", "+", 0.0, params)
@@ -704,6 +993,10 @@ class WritePolicyService:
             "links_strengthened": links_strengthened,
             "noops": noops,
             "actions": executed,
+            "source": source,
+            "query_round_id": query_round_id,
+            "deduped": deduped,
+            "skipped": skipped,
         }
 
     def apply_p_link(

@@ -14,6 +14,7 @@ from m1_memory_core.storage import (
     StorageLimits,
 )
 from m2_memory_policy.parameters import ParameterStore
+from m2_memory_policy.relation_ops import RelationOpsService
 from m2_memory_policy.write import WritePolicyService, resolve_policy_params
 
 PTR = {
@@ -102,7 +103,10 @@ class BankFixture:
             node_limits=node_limits,
             edge_params=params.edge_compose_params(),
         )
-        self.service = WritePolicyService(self.engine, self.store)
+        self.relation_ops = RelationOpsService(self.engine, ttl_seconds=300)
+        self.service = WritePolicyService(
+            self.engine, self.store, relation_ops=self.relation_ops
+        )
 
     def set_params(self, overrides: dict[str, Any]) -> None:
         self.param_fixture.set(overrides)

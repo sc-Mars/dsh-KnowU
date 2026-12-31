@@ -1,4 +1,4 @@
-# KnowU v5.0.0 用户指南
+# KnowU v5.1.0 用户指南
 
 适用于 DSH 插件 `dsh-knowu`（显示名 `dsh-KnowU`）。安装、首次启动与回滚见[安装与回滚](install.md)。
 
@@ -8,7 +8,7 @@
 - 使用入口是 **DSH 对话**：你直接用自然语言提出需求，助手在需要时调用记忆工具完成查询、保存、修订与回写。V1 没有 KnowU 自己的设置页或面板。
 - 记忆内容以**节点**为单位保存；检索时先返回节点 id 与短标题，需要时再按 id **钻取**正文或查看**参考原文**。
 - 每轮对话会带上几条简短的「稳定规则」（当前默认参数下 1599 字符，上限 1600 字符），告诉助手何时该查记忆、怎么写、怎么回写；其中「主动记笔记」规则段由 `note_taking.*` 参数动态渲染，完整手册不常驻提示词，需要时按需查看。
-- KnowU 默认只在本机运行；v5.0.0 只有两类白名单出网（模型下载、首次运行时下载），详见 §3；版本检查与自动升级已规划于 v5.4.0（KU-PRD-C-6005），本版不包含、不发起相关外联。
+- KnowU 默认只在本机运行；只有两类白名单出网（模型下载、首次运行时下载），详见 §3；版本检查与自动升级已规划于 v5.4.0（KU-PRD-C-6005），本版（v5.1.0）不包含、不发起相关外联。
 
 ## 2. 安装与首次使用
 
@@ -26,12 +26,12 @@
 
 ## 3. 模型获取与联网例外
 
-### 3.1 v5.0.0 只有两类出网
+### 3.1 本版只有两类出网
 
-1. **嵌入模型下载（BAAI/bge-m3）**：只从配置的模型来源白名单获取（参数 `model.embedding.sources`，默认 `https://hf-mirror.com` → `https://modelscope.cn`（魔搭）→ `https://huggingface.co`，按顺序自动回退；ModelScope 使用清单声明的 `/models/.../resolve/master/...` 直链），且**只请求 `model_manifest.json` 清单内的 12 个文件，合计约 2.3GB（2,295,419,991 字节）**。每个文件按清单校验大小与 SHA-256。模型不随 npm 包、wheel、便携运行时归档或数据集分发；上游模型卡与元数据标注 MIT，提供方/版权方 BAAI（北京智源人工智能研究院），详见[第三方声明](../THIRD_PARTY_NOTICES.md)。请求不携带记忆内容、用户原文或查询，不带 Cookie / 鉴权，也不做版本检查或自动升级（v5.0.0 不含版本检查/自动升级；该能力已规划于 v5.4.0 的受控出网白名单 KU-PRD-C-6005，本版不启用、不发起相关外联）。**v5.0.1 候选包无缓存公网首启已验证：默认 hf-mirror 下载约 21 分钟（12/12 校验）并自动 `ready`；其余模型源/CDN 未逐一实测。**
-2. **便携运行时首次引导**：只在首次安装时按清单先从 ModelScope（魔搭，国内）公开数据集下载运行时归档（仅第三方运行环境：Python 解释器与依赖），失败后回退 GitHub Releases 资产，并校验归档 SHA-256 与逐文件清单。KnowU 自己的 Python 引擎源码随插件包分发，首次启动时由插件同步到运行时目录的 `engine_src/`，插件升级后新引擎源码在下次引擎启动 / 重启 DSH 后生效（旧引擎仍在运行时先复用现有进程），无需重下运行时；公开分发源与真实外网首次运行时下载已验证（v5.0.1 候选包/隔离环境）：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞，ModelScope `scMars` 主源 runtime 约 10 秒完成（270,011,845B、SHA-256 一致），模型约 21 分钟自动 `ready`（下载超过 5 分钟仍保持 `warming`）；v5.0.0 已发布清单仍是旧地址、回退 GitHub Release 保底源；网页界面“下载中发送+停止按钮”未直接实测（由 headless 真实会话与自动化 abort 覆盖），候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
+1. **嵌入模型下载（BAAI/bge-m3）**：只从配置的模型来源白名单获取（参数 `model.embedding.sources`，默认 `https://hf-mirror.com` → `https://modelscope.cn`（魔搭）→ `https://huggingface.co`，按顺序自动回退；ModelScope 使用清单声明的 `/models/.../resolve/master/...` 直链），且**只请求 `model_manifest.json` 清单内的 12 个文件，合计约 2.3GB（2,295,419,991 字节）**。每个文件按清单校验大小与 SHA-256。模型不随 npm 包、wheel、便携运行时归档或数据集分发；上游模型卡与元数据标注 MIT，提供方/版权方 BAAI（北京智源人工智能研究院），详见[第三方声明](../THIRD_PARTY_NOTICES.md)。请求不携带记忆内容、用户原文或查询，不带 Cookie / 鉴权，也不做版本检查或自动升级（本版（v5.1.0）不含版本检查/自动升级；该能力已规划于 v5.4.0 的受控出网白名单 KU-PRD-C-6005，本版不启用、不发起相关外联）。**v5.1.0 工作树候选包无缓存公网首启已验证：默认 hf-mirror 下载约 21 分钟（12/12 校验）并自动 `ready`；其余模型源/CDN 未逐一实测。**
+2. **便携运行时首次引导**：只在首次安装时按清单先从 ModelScope（魔搭，国内）公开数据集下载运行时归档（仅第三方运行环境：Python 解释器与依赖），失败后回退 GitHub Releases 资产，并校验归档 SHA-256 与逐文件清单。KnowU 自己的 Python 引擎源码随插件包分发，首次启动时由插件同步到运行时目录的 `engine_src/`，插件升级后新引擎源码在下次引擎启动 / 重启 DSH 后生效（旧引擎仍在运行时先复用现有进程），无需重下运行时；公开分发源与真实外网首次运行时下载已验证（v5.1.0 工作树候选包/隔离环境）：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞，ModelScope `scMars` 主源 runtime 约 10 秒完成（270,011,845B、SHA-256 一致），模型约 21 分钟自动 `ready`（下载超过 5 分钟仍保持 `warming`）；v5.0.0 已发布清单仍是旧地址、回退 GitHub Release 保底源；网页界面“下载中发送+停止按钮”未直接实测（下载中首条消息由 headless 真实会话覆盖；干净首启 Web 已直接点击停止 3 次，均由用户中止，另有自动化 abort 覆盖），候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
 
-复用已就绪模型时不再下载；其余本机回环通信不产生外部网络请求。v5.0.0 不包含版本检查与自动升级，版本检查/自动升级已规划于 v5.4.0 的受控出网白名单（KU-PRD-C-6005），不属于本版已启用能力。
+复用已就绪模型时不再下载；其余本机回环通信不产生外部网络请求。本版（v5.1.0）不包含版本检查与自动升级，版本检查/自动升级已规划于 v5.4.0 的受控出网白名单（KU-PRD-C-6005），不属于本版已启用能力。
 
 ### 3.2 首次联网提示与查看下载进度
 
@@ -116,11 +116,13 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 
 V1 用户侧只经 DSH 对话与记忆工具操作。助手执行前会按工具说明判断「何时该用 / 不该用」；对话中的状态与结果必须来自实际工具返回，失败时给出可读原因与下一步。
 
-工具契约共有 43 个名字：17 个已接线规范工具（查询/读取/保存/更新/归档/恢复/列表/状态/反馈/设置等）、
-4 个已接线兼容别名、22 个 v5.0.0 未接线占位。默认 `mcp.tools.unwired.enabled=false`，`tools/list`
-只向模型暴露 21 个可调用的已接线工具；22 个占位默认隐藏（调试时把该参数设为 `true` 才重新暴露，
+工具契约共有 44 个名字：28 个已接线规范工具（查询/读取/保存/更新/归档/恢复/列表/状态/反馈/设置/维护/合并拆分/候选/巩固/日志检索等）、
+4 个已接线兼容别名、12 个未接线占位。默认 `mcp.tools.unwired.enabled=false`，`tools/list`
+只向模型暴露 32 个可调用的已接线工具（28 规范 + 4 别名）；12 个占位默认隐藏（调试时把该参数设为 `true` 才重新暴露，
 该键 `reloadable=restart`，**需重启引擎/DSH 后生效**，`settings_set` 会返回 `restart_required=true`；
 调用仍返回「尚未接入」）。占位工具不是已交付功能，不要在说明里把它们当成可用能力。
+
+v5.1.0 新增并默认注册：`log_search`（只读双层统一查询；`capture.log_layer=false` 默认时显式返回 `degraded=true`/`log_layer_disabled`，只查记忆层）、`label_pending` / `label_submit` / `label_confirm`（候选队列打标与确认准入）、`consolidate`（会话轮巩固入队/处理）、`maintenance_preview` / `maintenance_apply` / `maintenance_rollback`（op 共 12 个枚举值，preview→一次性 token→apply/rollback；其中当前真实处理 5 类：`duplicates`、`duplicate_review`、`structural`、`rollback`、`history_backfill`，其余 7 类 `anchors`/`types`/`coretrieval`/`zombie_edges`/`evo`/`retitle`/`archive` 返回结构化错误，不伪成功、不半改库）、`memory_merge` / `memory_split`（新契约合并/拆分，旧占位字段不兼容）、`memory_duplicate_check`（只读同标题查重）。`memory_feedback` 支持 `tier=T1..T7` 与 `tier_direction`，`query_memory` 支持 `include_low_weight` 与四类检索/阻尼/替代链元数据。
 
 ### 5.1 查看状态与记忆健康
 
@@ -130,7 +132,7 @@ V1 用户侧只经 DSH 对话与记忆工具操作。助手执行前会按工具
 
 - 场景由系统从可信调用上下文（调用者 session 与工作区根路径）自动识别，无需先调用 `list_scenes`，也无需传 `scene_id`：一个场景=一个规范化绝对工作区路径，同一路径即同一场景，子目录不向上归并；新工作区首次调用会自动创建场景绑定。多工作区调用读取覆盖其场景集合，写入落在当前会话工作区；无唯一当前工作区的写入返回 `E_SCENE_AMBIGUOUS`，缺少可信上下文/路径不可解析/临时目录返回 `E_SCENE_UNRESOLVED`，不落到默认场景。兼容期旧客户端传 `scene_id`/`project_id` 时仅在与系统解析结果一致时接受并标记 deprecated，不一致返回 `E_SCENE_MISMATCH`。检索用 `query_memory`（默认最多返回 30 条；`include_content=false` 时 `matches[].content` 为简单档简短预览，按 `search.snippet.head_chars`/`tail_chars` 首尾截取，正文长度不超过两者之和（默认 80+80=160 码点）时预览即全文，不保证不下发全文；不默认强制下发完整正文；显式 `top_k` 正整数覆盖默认值，超过可配置安全上限会明确报错而非静默截断）；要确保取完整正文可传 `include_content=true`，或按返回的节点 id 调用 `read_memory` 钻取。
 - **自动注入块**只包含 `短id｜标题｜来源类别` 和 `rcpt`（可选一行当前工作区身份行），**严格不含正文或摘要**；需要正文时按注入里的节点 id 调 `read_memory`。`query_memory` 默认只返回标题与简单档简短预览（正文足够短时预览即全文），`include_content=true` 或按 id 调 `read_memory` 取完整正文。
-- V1 检索范围：关键词 + 语义两路节点召回与融合排序、按节点 id 钻取正文；时间、结构、相关边扩散、按替代边链式四类检索归 v5.1.0，本版不交付也不宣称已支持。
+- 检索范围（v5.1.0）：关键词 + 语义 + 时间 + 结构 + 相关边阻尼扩散（多路种子、L0–L3 降级预算、带重启阻尼）+ 替代边链式检索（`supersede_search.enabled` 开关，默认关闭），按节点 id 钻取正文与参考原文；锚点默认不进入召回内容（仍参与图传播）。
 - 长列表默认最多展开 `chat.list.preview_items` 条（默认 8 条），每条给节点 id、短标题与相关性说明，并说明还有多少条；需要时再按 id 逐条钻取。
 - 详情与参考原文一律按 id 钻取，不臆造；无命中时会明确说「未找到匹配记忆」（带本次查询标识），不会静默。
 
@@ -161,7 +163,7 @@ V1 用户侧只经 DSH 对话与记忆工具操作。助手执行前会按工具
 | `note_taking.min_confidence` | `0.6` | 主动写入置信度门槛（提供 `confidence` 时运行时校验） |
 | `note_taking.require_source` | `true` | 主动写入来源/证据必填；false 仅放宽 agent 主动写入 |
 | `note_taking.max_writes_per_turn` / `max_writes_per_session` | `3` / `20` | 成功主动写入限流；按可信 caller 的 session/turn 计数，用户明示保存不计入（设计意图；source 为模型声明字段，非宿主认证） |
-| `note_taking.default_retention` | `long_term` | 保留口径指引（`task_context` 可标 `session`）；v5.0.0 不做自动过期删除 |
+| `note_taking.default_retention` | `long_term` | 保留口径指引（`task_context` 可标 `session`）；本版（v5.1.0）不做自动过期删除 |
 | `note_taking.sensitive_capture` | `deny` | 仅支持 deny；常见凭据/密钥模式尽力检测并拒绝（非完整 DLP），请勿写入高敏信息 |
 | `note_taking.rule_version` | `1` | 规则版本整数；经 `settings_*` 修改其他 `note_taking.*` 参数时自动递增，也可显式回退 |
 | `note_taking.prompt_template_version` | `note-rules-v1` | 规则段模板版本标识，随模板变更更新 |
@@ -260,9 +262,9 @@ dsh plugin --profile <目标profile> remove dsh-knowu
 
 ### 8.1 「保留旧版可回溯 / 原地覆盖 / 来源过滤」分别在说什么？
 
-- **保留旧版可回溯**指「纠正、否定、过时」时走替代路径：用 `save_memory` 新建节点并提交 `duplicate_decision.action=supersede`，引擎创建「旧节点 → 新节点」的替代边，旧节点不删除、按归档/派生 `superseded` 保留，可回溯旧正文与来源（KU-PRD-C-6002；`m2_memory_policy/write/service.py` 的 `save` 分支 `create_supersede`）。沿替代边链式检索归 v5.1.0；v5.0.0 可以在列表/显式 `include_superseded=true` 查询里看到旧节点，但不是替代链检索。它不是自动注入的功能，自动注入不会保存任何版本。
+- **保留旧版可回溯**指「纠正、否定、过时」时走替代路径：用 `save_memory` 新建节点并提交 `duplicate_decision.action=supersede`，引擎创建「旧节点 → 新节点」的替代边，旧节点不删除、按归档/派生 `superseded` 保留，可回溯旧正文与来源（KU-PRD-C-6002；`m2_memory_policy/write/service.py` 的 `save` 分支 `create_supersede`）。沿替代边链式检索由 v5.1.0 的 `supersede_search.enabled` 开关控制（默认关闭；关闭时列表/显式 `include_superseded=true` 查询仍可看到旧节点，但不做链式遍历）。它不是自动注入的功能，自动注入不会保存任何版本。
 - **原地覆盖（原地修订）**指 `update_memory`：同一个节点 id 不变，当前标题/正文被新值替换，`revision` 递增；不新建节点、不建替代边、不归档（KU-PRD-C-6002）。默认旧正文**不**作为可检索版本或独立节点保留，只追加审计日志记操作 id、actor、时间、before/after sha256 与 revision；参数 `update.keep_previous_body=false` 默认关，改为 `true` 时旧正文只进入仅审计可读的追加日志，仍不参与检索/注入/列表。
-- **自动注入没有新旧版/覆盖**：自动注入是每步只读地从现有节点里选标题（见 8.2），不生成、不改写、不覆盖任何记忆；它只是「读当前有效的节点」。`update_memory` 之后检索与注入看到的是新正文；走替代边之后旧节点不再被默认检索/注入命中，除非显式查询旧节点（`include_superseded`）或走 v5.1.0 的替代链。
+- **自动注入没有新旧版/覆盖**：自动注入是每步只读地从现有节点里选标题（见 8.2），不生成、不改写、不覆盖任何记忆；它只是「读当前有效的节点」。`update_memory` 之后检索与注入看到的是新正文；走替代边之后旧节点不再被默认检索/注入命中，除非显式查询旧节点（`include_superseded`），或在开启 `supersede_search.enabled` 后沿替代链检索。
 - **来源过滤（来源门控）**：自动注入按节点的**产生来源类别**过滤，默认参数 `inject.source_allow=["user_direct","user_confirmed"]`（见 `m2_memory_policy/parameters/registry.json`；`docs/reference/parameters.md`）。四类来源与 PRD KU-PRD-C-5701 一致：①用户直接告知（`user_direct`）、②用户确认过（`user_confirmed`，保存时须带 `user_confirmed:` 事件证据）默认允许自动注入；③agent 推断（`agent_inferred`，旧 `model_save` 也映射到此类）、④外部导入（`external_import`）只标注 `source_category`，**默认不自动注入**，但用户/agent 主动调用 `query_memory` 仍可查到。可通过 `inject.source_allow` 显式调整（需用户确认）。该过滤只作用于自动注入的候选选择（`plugin/lib/injection.mjs` 的 `selectInjectable` / `m2_memory_policy/injection/selection.py`），不改变写入、归档或显式查询。
 
 ### 8.2 「不注入正文」是什么意思？
@@ -309,8 +311,25 @@ dsh plugin --profile <目标profile> remove dsh-knowu
 **Q：现在能直接对在役 profile 执行 apply 吗？**
 可以执行（幂等、写前备份、失败零写入），但宿主不会自动重载；如需生效请在安全窗口重启/重载 DSH。建议先在隔离 profile 上验证。
 
-**Q：V1 不做什么？**
-v4 → v5 旧库数据迁移不在 V1 必跑范围；完整两层动态提示词、快慢路、完整任务树种子、结构边向上三级、自有 GUI/面板、完整非 DSH 宿主适配、自进化/冷热分层等均不在 v5.0.0，不宣称已支持。
+**Q：本版不做什么？**
+v4 → v5 旧库数据迁移不在 V1 必跑范围；完整两层动态提示词、快慢路、完整任务树种子、结构边向上三级、自有 GUI/面板、完整非 DSH 宿主适配、自进化/冷热分层等均不在 v5.1.0，不宣称已支持。
+
+## 10. v5.1.0 已知限制与验证边界
+
+- **验证边界**：真实宿主 `capture.log_layer=true` 与 DSH 原文读取器 / 原文回读未做端到端验证。`capture.log_layer` 默认 `false`（开启真实数据须书面确认，不属于默认交付范围）；此时 `log_search` 明确 `degraded=true`、`log_layer_disabled` 且只查记忆层。组件/适配器测试存在，但不得宣称真实日志层已端到端通过。
+- **未在 Web 直接触发的功能**：时间/结构/相关检索模式、负反馈静默与恢复、合并/拆分、维护 apply/rollback、`consolidate`、候选 reject、`capture.log_layer=true` 均由后端/集成测试独立覆盖，真实 Web 端到端只直接覆盖了关键词+语义检索、正向反馈、候选确认等默认路径。
+- **干净首启验证**：隔离首启使用本地 OpenAI 兼容桩验证 DSH / 运行时 / 注入 / 停止链路，未在隔离首启环境使用真实 LLM（dev Web 端到端用真实模型完成）；真实 Web 已直接点击“停止生成”3 次且均由用户中止；运行时下载中的 Web 首条消息组合未直接点测（由 headless 真实会话覆盖）。
+- **概念升格部分落实**：暂定 `concept.promote_edge_type="none"`，仅节点复用、阈值、证据与操作记录，不写连接边（5 项中 4 项）；边型待确定。
+- **抽词回写默认 A**：首轮检索即写词节点与普通 related 边（`retrieval.writeback_terms_enabled=true`、首轮开关默认开、无影子），首轮不写原文 P，钻取/完整档才写；同查询去重、P 累计 ≤0.3；最终交叠策略待定。
+- **锚点初值待校准**：分层上限 16/64/256、每日 50 次、`archive_lru` 为暂定初值（可热调）；旧仓 10 张同标题归档候选保持挂起，未静默归档/替代，需逐张确认后另案处理。
+- **默认阻尼**：`search.related.max_iters=20`、`epsilon=1e-4` 下带环图常不收敛并落 L1（链式 A），不是默认 L0 稳定收敛。
+- **候选 confirm 两事务**：先写节点、再置 confirmed；单进程 RLock，跨进程不保证原子；第二步失败可能留下已写节点 + 候选 submitted，需重试/对账。
+- **维护 op 仅 5/12 真接**：仅 `duplicates`、`duplicate_review`、`structural`、`rollback`、`history_backfill` 真实处理；其余 7 类返回结构化 `internal_error`（带 capability/op），不伪成功。
+- **多指针出处尾校验**：多指针仅按累计 span 切片比对，未校验 span 之和覆盖 `reference_text` 全文；当前单指针引用强制且不受影响，启用多指针前须补充全文覆盖校验与回归。
+- **长 CJK 抽词边界**：超过 8 个连续无标点字符的运行不产生词，可能因此没有词节点/原文 P。
+- **默认模型首启与网络**：默认 hf-mirror 首启约 20m18s 才 `warming→ready`，ModelScope-only 约 91s；`.part` 曾在多个环境 0B 数分钟；下载中 `model retry` 可能返回 `engine_unavailable timeout`（根因待查）；`plugin-engine.json` 是 ensureEngine 启动快照，实时 ready 后仍可能显示 warming/model_ready=false（实时 `/health` 与模型状态正确）；长句种子可能 0 命中导致该轮不注入。
+- **体验观察**：默认抽词可能生成空正文词壳，与用户消息同名时可能拦截首次同标题保存（显式 supersede/keep 可处理）；词壳可能排在真实知识节点前；非法 evidence 的重复决策报错合并多种原因、诊断不精确；helped 后 U 边/账本/g_t 增长但下一轮同卡分数可能不变，是否预期待确认。
+- **安全边界**：`source`、`user_confirmed`、`confirmed_by`、确认令牌是模型声明的语义字段/流程令牌，不是宿主级认证；本版没有 UI 人工审批；自动注入只含标题/短标识/来源类别，不含正文。
 
 ---
 

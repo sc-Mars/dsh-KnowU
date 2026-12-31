@@ -70,13 +70,41 @@ class RetrievalSettingsLoaderTests(unittest.TestCase):
             "feedback_rate_limit_max_requests": "feedback.rate_limit.max_requests",
             "feedback_rate_limit_window_seconds": "feedback.rate_limit.window_seconds",
             "feedback_max_ids_per_request": "feedback.max_ids_per_request",
+            "cross_scene_weight_factor": "scene.cross_scene_weight_factor",
+            "keyword_enabled": "search.keyword.enabled",
+            "keyword_timeout_ms": "search.keyword.timeout_ms",
+            "time_enabled": "search.time.enabled",
+            "time_window_days": "search.time.window_days",
+            "time_decay_per_day": "search.time.decay_per_day",
+            "structural_enabled": "search.structural.enabled",
+            "structural_max_depth": "search.structural.max_depth",
+            "structural_max_display_paths": "search.structural.max_display_paths",
+            "structural_up_weight": "edge.structural.up_weight",
+            "structural_down_weight": "edge.structural.down_weight",
+            "time_weight": "search.fusion.time_weight",
+            "structural_weight": "search.fusion.structural_weight",
+            "supersede_search_enabled": "supersede_search.enabled",
+            "supersede_search_max_hops": "supersede_search.max_hops",
+            "scene_route_enabled": "scene.route.enabled",
+            "scene_route_max_fused_scenes": "scene.route.max_fused_scenes",
+            "scene_route_current_session_weight": "scene.route.current_session_weight",
+            "scene_route_cross_scene_enabled": "scene.route.cross_scene_enabled",
+            "query_opt_enabled": "search.query_opt.enabled",
+            "query_opt_observe": "search.query_opt.observe",
+            "query_opt_extract_enabled": "search.query_opt.extract_enabled",
+            "query_opt_max_rewrites": "search.query_opt.max_rewrites",
+            "query_opt_max_terms": "search.query_opt.max_terms",
+            "query_opt_per_term_top_k": "search.query_opt.per_term_top_k",
+            "rrf_k": "search.rrf.k",
         }
         for attribute, key in mapping.items():
             self.assertEqual(getattr(settings, attribute), store.get(key), attribute)
-        self.assertIsNone(settings.cross_scene_weight_factor)
-        with self.assertRaises(ParameterError) as ctx:
-            store.get("scene.cross_scene_weight_factor")
-        self.assertEqual(ctx.exception.code, "PARAM_NOT_V1_ACTIVE")
+        # v5.1 T-1831 wires scene.cross_scene_weight_factor (registry default 0.8).
+        self.assertEqual(store.get("scene.cross_scene_weight_factor"), 0.8)
+        self.assertEqual(settings.cross_scene_weight_factor, 0.8)
+        self.assertEqual(
+            settings.query_opt_task_fields, tuple(store.get("search.query_opt.task_fields"))
+        )
 
     def test_overrides_are_injected_into_settings(self) -> None:
         settings = self._load(
@@ -95,6 +123,32 @@ class RetrievalSettingsLoaderTests(unittest.TestCase):
                 "reference.readback.verify_host": False,
                 "inject.anchor_exclusion_enabled": False,
                 "feedback.rate_limit.max_requests": 9,
+                "search.keyword.enabled": False,
+                "search.time.enabled": False,
+                "search.time.window_days": 7,
+                "search.time.decay_per_day": 0.05,
+                "search.fusion.time_weight": 0.4,
+                "search.fusion.structural_weight": 0.2,
+                "search.structural.enabled": False,
+                "search.structural.max_depth": 2,
+                "search.structural.max_display_paths": 4,
+                "edge.structural.up_weight": 0.6,
+                "edge.structural.down_weight": 0.4,
+                "supersede_search.enabled": True,
+                "supersede_search.max_hops": 5,
+                "scene.route.enabled": False,
+                "scene.route.max_fused_scenes": 2,
+                "scene.route.current_session_weight": 0.5,
+                "scene.route.cross_scene_enabled": False,
+                "scene.cross_scene_weight_factor": 0.5,
+                "search.query_opt.enabled": True,
+                "search.query_opt.observe": False,
+                "search.query_opt.extract_enabled": False,
+                "search.query_opt.max_rewrites": 4,
+                "search.query_opt.max_terms": 6,
+                "search.query_opt.per_term_top_k": 5,
+                "search.query_opt.task_fields": ["意图", "对象"],
+                "search.rrf.k": 10,
             }
         )
         self.assertFalse(settings.semantic_enabled)
@@ -111,7 +165,32 @@ class RetrievalSettingsLoaderTests(unittest.TestCase):
         self.assertFalse(settings.verify_host)
         self.assertFalse(settings.anchor_exclusion_enabled)
         self.assertEqual(settings.feedback_rate_limit_max_requests, 9)
-        self.assertIsNone(settings.cross_scene_weight_factor)
+        self.assertEqual(settings.cross_scene_weight_factor, 0.5)
+        self.assertFalse(settings.keyword_enabled)
+        self.assertFalse(settings.time_enabled)
+        self.assertEqual(settings.time_window_days, 7)
+        self.assertEqual(settings.time_decay_per_day, 0.05)
+        self.assertEqual(settings.time_weight, 0.4)
+        self.assertEqual(settings.structural_weight, 0.2)
+        self.assertFalse(settings.structural_enabled)
+        self.assertEqual(settings.structural_max_depth, 2)
+        self.assertEqual(settings.structural_max_display_paths, 4)
+        self.assertEqual(settings.structural_up_weight, 0.6)
+        self.assertEqual(settings.structural_down_weight, 0.4)
+        self.assertTrue(settings.supersede_search_enabled)
+        self.assertEqual(settings.supersede_search_max_hops, 5)
+        self.assertFalse(settings.scene_route_enabled)
+        self.assertEqual(settings.scene_route_max_fused_scenes, 2)
+        self.assertEqual(settings.scene_route_current_session_weight, 0.5)
+        self.assertFalse(settings.scene_route_cross_scene_enabled)
+        self.assertTrue(settings.query_opt_enabled)
+        self.assertFalse(settings.query_opt_observe)
+        self.assertFalse(settings.query_opt_extract_enabled)
+        self.assertEqual(settings.query_opt_max_rewrites, 4)
+        self.assertEqual(settings.query_opt_max_terms, 6)
+        self.assertEqual(settings.query_opt_per_term_top_k, 5)
+        self.assertEqual(settings.query_opt_task_fields, ("意图", "对象"))
+        self.assertEqual(settings.rrf_k, 10)
 
     def test_cross_key_and_range_violations_fail_at_load(self) -> None:
         with self.assertRaises(ParameterError):

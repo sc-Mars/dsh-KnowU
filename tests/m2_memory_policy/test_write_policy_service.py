@@ -201,26 +201,126 @@ class WritePolicyServiceTests(unittest.TestCase):
         self.assertEqual(blocked["error"]["details"]["reason_code"], "same_title_decision_required")
         self.assertTrue(blocked["requires_choice"])
         self.assertEqual(blocked["allowed_actions"], ["merge", "supersede", "keep"])
+        self.assertTrue(blocked["needs_review"])
+        self.assertEqual(blocked["same_title_count"], 1)
+        self.assertEqual(blocked["duplicate_summary"]["same_title_count"], 1)
+        self.assertEqual(set(blocked["duplicate_summary"]["action_meanings"]), {"merge", "supersede", "keep"})
         self.assertEqual(self.engine.nodes.count(), before)
         self.assertEqual(self.engine.nodes.get(a_id).revision, 1)
         self.assertEqual(self.engine.edges.list(edge_type="supersede"), ())
+
+        merge_preview = self.service.save(
+            self.request(
+                title="标题甲",
+                body=b_body,
+                duplicate_decision={
+                    "action": "merge",
+                    "candidate_card_id": a_id,
+                    "reason": "同标题合并确认",
+                },
+            ),
+            actor=self.actor,
+        )
+        self.assertEqual(merge_preview["decision"], "allowed")
+        self.assertEqual(merge_preview["status"], "preview")
+        self.assertEqual(merge_preview["chosen_action"], "merge")
+        self.assertIsNone(merge_preview["node_id"])
+        self.assertTrue(merge_preview["confirm_token"])
+        self.assertEqual(self.engine.nodes.count(), before)
+        self.assertEqual(self.engine.edges.list(edge_type="supersede"), ())
+
+        missing_token = self.service.save(
+            self.request(
+                title="标题甲",
+                body=b_body,
+                duplicate_decision={
+                    "action": "merge",
+                    "candidate_card_id": a_id,
+                    "reason": "同标题合并确认",
+                    "confirm": True,
+                    "confirmed_by": "user:alice",
+                },
+            ),
+            actor=self.actor,
+        )
+        self.assertEqual(missing_token["decision"], "blocked")
+        self.assertEqual(missing_token["error"]["details"]["reason_code"], "confirmation_required")
+        self.assertEqual(self.engine.nodes.count(), before)
+
+        legacy = self.service.save(
+            self.request(
+                title="标题甲",
+                body=b_body,
+                duplicate_decision={
+                    "action": "merge",
+                    "candidate_card_id": a_id,
+                    "keep_card_id": a_id,
+                },
+            ),
+            actor=self.actor,
+        )
+        self.assertEqual(legacy["decision"], "blocked")
+        self.assertEqual(legacy["error"]["details"]["reason_code"], "duplicate_decision_invalid")
+        self.assertIn("keep_card_id", legacy["error"]["details"]["legacy_fields"])
+        self.assertEqual(self.engine.nodes.count(), before)
 
         merge = self.service.save(
             self.request(
                 title="标题甲",
                 body=b_body,
-                duplicate_decision={"action": "merge", "candidate_card_id": a_id},
+                duplicate_decision={
+                    "action": "merge",
+                    "candidate_card_id": a_id,
+                    "reason": "同标题合并确认",
+                    "confirm": True,
+                    "confirm_token": merge_preview["confirm_token"],
+                    "confirmed_by": "user:alice",
+                },
             ),
             actor=self.actor,
         )
-        self.assertEqual(merge["decision"], "blocked")
-        self.assertEqual(merge["error"]["details"]["reason_code"], "merge_not_available_in_v1")
-        self.assertEqual(self.engine.nodes.count(), before)
-        self.assertEqual(self.engine.edges.list(edge_type="supersede"), ())
+        self.assertEqual(merge["decision"], "allowed", merge)
+        self.assertEqual(merge["status"], "applied")
+        self.assertEqual(merge["chosen_action"], "merge")
+        result_id = merge["result_node_id"]
+        self.assertEqual(merge["archived_node_ids"], [a_id])
+        self.assertEqual(len(merge["supersede_edges"]), 1)
+        self.assertEqual(merge["supersede_edges"][0]["from"], a_id)
+        self.assertEqual(merge["supersede_edges"][0]["to"], result_id)
+        self.assertEqual(self.engine.nodes.count(), before + 1)
+        old_node = self.engine.nodes.get(a_id)
+        new_node = self.engine.nodes.get(result_id)
+        self.assertEqual(old_node.status, "archived")
+        self.assertEqual(new_node.status, "active")
+        self.assertEqual(new_node.source_kind, "user_confirmed")
+        self.assertEqual(new_node.title, "标题甲")
+        self.assertEqual(
+            list(new_node.source_refs),
+            [{"kind": "event", "event_id": f"relation_op:{merge['operation_id']}"}, PTR],
+        )
+        self.assertNotIn(PTR, list(new_node.evidence))
+        self.assertEqual(new_node.reference_text, None)
+        merge_record = self.engine.relation_ops.get(merge["operation_id"])
+        self.assertIsNotNone(merge_record)
+        self.assertEqual(merge_record.action, "merge")
+        self.assertEqual(merge_record.source_node_ids, (a_id,))
+        merge_rollback_preview = self.fx.relation_ops.preview_rollback(merge["operation_id"])
+        merged_rollback = self.fx.relation_ops.apply_rollback(
+            merge["operation_id"],
+            confirm_token=merge_rollback_preview["confirm_token"],
+            confirm=True,
+            confirmed_by="user:alice",
+        )
+        self.assertEqual(merged_rollback["status"], "applied")
+        self.assertEqual(self.engine.nodes.get(a_id).status, "active")
+        self.assertEqual(self.engine.nodes.get(result_id).status, "archived")
+        self.assertEqual(self.engine.edges.effective_state(merge["supersede_edges"][0]["edge_id"]), "revoked")
 
+        a2_id = self.save_ok("标题乙", body="第一种独立断言内容。")
+        before = self.engine.nodes.count()
         invalid = self.service.save(
             self.request(
-                title="标题甲",
+                title="标题乙",
                 body=b_body,
                 duplicate_decision={"action": "keep", "candidate_card_id": "node:missing"},
             ),
@@ -232,28 +332,56 @@ class WritePolicyServiceTests(unittest.TestCase):
 
         kept = self.service.save(
             self.request(
-                title="标题甲",
+                title="标题乙",
                 body=b_body,
-                duplicate_decision={"action": "keep", "candidate_card_id": a_id, "reason": "并存"},
+                duplicate_decision={"action": "keep", "candidate_card_id": a2_id, "reason": "并存"},
             ),
             actor=self.actor,
         )
         self.assertEqual(kept["decision"], "allowed")
         self.assertEqual(kept["chosen_action"], "keep")
+        self.assertEqual(kept["keep_title"], "标题乙（区分1）")
         keep_id = kept["node_id"]
-        self.assertNotEqual(keep_id, a_id)
+        self.assertNotEqual(keep_id, a2_id)
+        self.assertEqual(self.engine.nodes.get(keep_id).title, "标题乙（区分1）")
+        self.assertEqual(self.engine.nodes.get(a2_id).title, "标题乙")
         self.assertEqual(self.engine.nodes.count(), before + 1)
-        self.assertEqual(self.engine.edges.list(edge_type="supersede"), ())
-        self.assertEqual(self.engine.nodes.get(a_id).revision, 1)
+        self.assertEqual(self.engine.edges.list(edge_type="supersede", status="active"), ())
+        self.assertEqual(self.engine.nodes.get(a2_id).revision, 1)
+        self.assertEqual(self.engine.nodes.get(a2_id).status, "active")
+        self.assertEqual(self.engine.nodes.effective_status(keep_id), "active")
+        keep_ops = [op for op in self.engine.relation_ops.list(action="keep")]
+        self.assertEqual(len(keep_ops), 1)
+        self.assertEqual(keep_ops[0].op_id, kept["relation_op_id"])
+        self.assertEqual(keep_ops[0].basis, "并存")
+        self.assertEqual(list(keep_ops[0].source_node_ids), [a2_id])
+        self.assertEqual(list(keep_ops[0].target_node_ids), [keep_id])
+
+        bad_keep = self.service.save(
+            self.request(
+                title="标题乙",
+                body="第三种独立断言内容。",
+                duplicate_decision={
+                    "action": "keep",
+                    "candidate_card_id": a2_id,
+                    "keep_title": "标题乙",
+                },
+            ),
+            actor=self.actor,
+        )
+        self.assertEqual(bad_keep["decision"], "blocked")
+        self.assertEqual(bad_keep["error"]["details"]["reason_code"], "duplicate_decision_invalid")
+        self.assertEqual(bad_keep["error"]["details"]["field"], "keep_title")
+        self.assertEqual(self.engine.nodes.count(), before + 1)
 
         c_body = "第三种独立断言内容。"
         superseded = self.service.save(
             self.request(
-                title="标题甲",
+                title="标题乙",
                 body=c_body,
                 duplicate_decision={
                     "action": "supersede",
-                    "candidate_card_id": a_id,
+                    "candidate_card_id": a2_id,
                     "reason": "旧结论过时",
                     "evidence": [EVT],
                 },
@@ -264,26 +392,50 @@ class WritePolicyServiceTests(unittest.TestCase):
         self.assertEqual(superseded["chosen_action"], "supersede")
         new_id = superseded["node_id"]
         edges = self.engine.edges.list(edge_type="supersede", status="active")
-        self.assertEqual(len(edges), 1)
-        self.assertEqual(edges[0].src_id, a_id)
+        self.assertEqual(len([edge for edge in edges if edge.src_id == a2_id]), 1)
+        edges = [edge for edge in edges if edge.src_id == a2_id]
+        self.assertEqual(edges[0].src_id, a2_id)
         self.assertEqual(edges[0].dst_id, new_id)
-        self.assertEqual(self.engine.nodes.get(a_id).status, "active")
-        self.assertEqual(self.engine.nodes.get(a_id).revision, 1)
-        self.assertEqual(self.engine.nodes.effective_status(a_id), "superseded")
+        self.assertEqual(self.engine.nodes.get(a2_id).status, "active")
+        self.assertEqual(self.engine.nodes.get(a2_id).revision, 1)
+        self.assertEqual(self.engine.nodes.effective_status(a2_id), "superseded")
         self.assertEqual(self.engine.nodes.effective_status(new_id), "active")
+        self.assertEqual(superseded["supersede_edges"][0]["edge_id"], edges[0].id)
+        supersede_op = self.engine.relation_ops.get(superseded["relation_op_id"])
+        self.assertEqual(supersede_op.action, "supersede")
+        self.assertEqual(list(supersede_op.source_node_ids), [a2_id])
+        self.assertEqual(list(supersede_op.target_node_ids), [new_id])
+        self.assertEqual(supersede_op.after_snapshot["edges"][0]["edge_id"], edges[0].id)
+        self.assertIn("title", supersede_op.before_snapshot["nodes"][a2_id])
+        supersede_rollback_preview = self.fx.relation_ops.preview_rollback(superseded["relation_op_id"])
+        supersede_rollback = self.fx.relation_ops.apply_rollback(
+            superseded["relation_op_id"],
+            confirm_token=supersede_rollback_preview["confirm_token"],
+            confirm=True,
+            confirmed_by="user:alice",
+        )
+        self.assertEqual(supersede_rollback["status"], "applied")
+        self.assertEqual(self.engine.nodes.effective_status(a2_id), "active")
+        self.assertEqual(self.engine.nodes.get(new_id).status, "archived")
+        self.assertEqual(self.engine.edges.effective_state(edges[0].id), "revoked")
         decision_log = self.engine.logs_dir / "duplicate-decisions.jsonl"
         records = [json.loads(line) for line in decision_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual([item["action"] for item in records], ["keep", "supersede"])
-        self.assertEqual(records[0]["candidate_card_id"], a_id)
+        self.assertEqual(records[0]["candidate_card_id"], a2_id)
         self.assertEqual(records[0]["reason"], "并存")
         self.assertEqual(records[1]["reason"], "旧结论过时")
         self.assertEqual(records[1]["actor_id"], self.actor.id)
-        # derived superseded node is excluded from later candidate lists
-        later = self.service.save(self.request(title="标题甲", body="第四种独立断言内容。"), actor=self.actor)
-        self.assertEqual(later["decision"], "blocked")
-        candidate_ids = {item["card_id"] for item in later["duplicate_candidates"]}
-        self.assertNotIn(a_id, candidate_ids)
-        self.assertIn(keep_id, candidate_ids)
+        # exact duplicate still blocks after the governance flows
+        exact = self.service.save(
+            self.request(
+                title="标题乙",
+                body="第一种独立断言内容。",
+                duplicate_decision={"action": "keep", "candidate_card_id": a2_id},
+            ),
+            actor=self.actor,
+        )
+        self.assertEqual(exact["decision"], "blocked")
+        self.assertEqual(exact["error"]["details"]["reason_code"], "exact_duplicate")
 
     def test_source_missing_empty_shell_and_low_quality_zero_write(self):
         before = self.engine.nodes.count()
@@ -569,14 +721,32 @@ class WritePolicyServiceTests(unittest.TestCase):
                 "used": [node2, target_id],
                 "unused": [],
                 "rejected": [],
+                "evidence": "显式采纳证据",
+                "reason": "显式采纳（A 通道需证据）",
             },
             actor=self.actor,
         )
-        self.assertEqual(feedback["edges_strengthened"], 2)
-        self.assertEqual(len(feedback["created_edges"]), 1)
-        edge2 = self.engine.edges.get_related_between(node2, target_id)
-        self.assertIsNotNone(edge2)
-        self.assertLessEqual(abs(self.channel_value(edge2.id, "A") - 0.2), 1e-9)
+        # v5.1: feedback never creates pair edges between used nodes (5724); it only
+        # adjusts existing related edges (T4 A+0.02 with evidence).
+        self.assertEqual(feedback["created_edges"], [])
+        self.assertIsNone(self.engine.edges.get_related_between(node2, target_id))
+        ctx = self.engine.issue_context(operation_id="op:mkrel", actor=self.actor)
+        edge2 = self.engine.edges.get_or_create_related(node2, target_id, self.actor, ctx)
+        feedback2 = self.service.apply_feedback(
+            {
+                "feedback_event_id": "fb-link-2",
+                "effect": "referenced",
+                "used": [node2],
+                "unused": [],
+                "rejected": [],
+                "reason": "显式采纳",
+                "evidence": "显式采纳证据",
+            },
+            actor=self.actor,
+        )
+        self.assertEqual(feedback2["created_edges"], [])
+        self.assertEqual(feedback2["edges_strengthened"], 1)
+        self.assertLessEqual(abs(self.channel_value(edge2.id, "A") - 0.02), 1e-9)
 
     def test_retrieval_p_links_engine_seven_requests(self):
         a_id = self.save_ok("原文节点A")
@@ -633,28 +803,38 @@ class WritePolicyServiceTests(unittest.TestCase):
             },
             actor=self.actor,
         )
-        self.assertEqual(result["edges_strengthened"], 3)
+        # T2 U+0.06 on used A/B related edges; rejected C gets T1 strong negative U-0.10
+        # (existing non-zero channels only); edge A-C is chained: -0.10 then +0.06.
+        self.assertEqual(result["tier"], "T2")
+        self.assertEqual(result["edges_strengthened"], 4)
         self.assertEqual(result["edges_weakened"], 2)
-        self.assertEqual(result["nodes_touched"], 3)
+        self.assertEqual(result["nodes_touched"], 4)
         self.assertEqual(result["created_edges"], [])
         self.assertEqual(self.engine.nodes.count(), nodes_before)
-        self.assertLessEqual(abs(self.channel_value(e1.id, "U") - 0.5), 1e-9)
-        self.assertLessEqual(abs(self.channel_value(e2.id, "U") - 0.5), 1e-9)
-        self.assertLessEqual(abs(self.channel_value(e_ab.id, "U") - 0.5), 1e-9)
-        self.assertLessEqual(abs(self.channel_value(e3.id, "U") - 0.0), 1e-9)
-        self.assertLessEqual(abs(self.channel_value(e_ac.id, "U") - 0.0), 1e-9)
+        self.assertLessEqual(abs(self.channel_value(e1.id, "U") - 0.31), 1e-9)
+        self.assertLessEqual(abs(self.channel_value(e2.id, "U") - 0.31), 1e-9)
+        self.assertLessEqual(abs(self.channel_value(e_ab.id, "U") - 0.31), 1e-9)
+        self.assertLessEqual(abs(self.channel_value(e3.id, "U") - 0.15), 1e-9)
+        self.assertLessEqual(abs(self.channel_value(e_ac.id, "U") - 0.21), 1e-9)
         self.assertLessEqual(abs(self.channel_value(e4.id, "U") - 0.25), 1e-9)
-        # e_ac touched by positive A and negative C -> only one negative delta appended
+        # e_ac: rejected C negative first, then used A positive (two related_delta events)
         e_ac_deltas = [
             event for event in self.engine.ledger.read_events(e_ac.id) if event.kind == "related_delta"
         ]
-        self.assertEqual(len(e_ac_deltas), 2)
-        self.assertEqual([event.direction for event in e_ac_deltas], ["+", "-"])
+        self.assertEqual(len(e_ac_deltas), 3)
+        self.assertEqual([event.direction for event in e_ac_deltas], ["+", "-", "+"])
         self.assertEqual(e_ac_deltas[-1].evidence[0], {"kind": "event", "event_id": "fb-1"})
         self.assertEqual(e_ac_deltas[-1].actor_kind, "U")
-        # e4 (unused only) receives no delta
+        # e4 (unused only) receives no channel delta; it only gets an exposure counter +1
         e4_deltas = [event for event in self.engine.ledger.read_events(e4.id) if event.kind == "related_delta"]
         self.assertEqual(len(e4_deltas), 1)
+        exposure = {item["edge_id"]: item["consecutive_unadopted"] for item in self.engine.feedback.exposure_state()}
+        self.assertEqual(exposure[e4.id], 1)
+        self.assertEqual(exposure[e1.id], 0)
+        rows = self.engine.feedback.list()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["tier"], "T2")
+        self.assertEqual(rows[0]["effect"], "helped")
 
     def test_feedback_referenced_wrong_irrelevant_and_pair_creation(self):
         ids = {name: self.save_ok(f"节点{name}标题") for name in ("A", "B", "C", "D", "X", "Y", "Z", "W")}
@@ -675,11 +855,12 @@ class WritePolicyServiceTests(unittest.TestCase):
             },
             actor=self.actor,
         )
+        self.assertEqual(referenced["tier"], "T4")
         self.assertEqual(referenced["edges_strengthened"], 2)
         self.assertEqual(referenced["edges_weakened"], 0)
         self.assertEqual(referenced["nodes_touched"], 1)
-        self.assertLessEqual(abs(self.channel_value(e1.id, "A") - 0.2), 1e-9)
-        self.assertLessEqual(abs(self.channel_value(e_ac.id, "A") - 0.2), 1e-9)
+        self.assertLessEqual(abs(self.channel_value(e1.id, "A") - 0.02), 1e-9)
+        self.assertLessEqual(abs(self.channel_value(e_ac.id, "A") - 0.02), 1e-9)
         a_deltas = [event for event in self.engine.ledger.read_events(e1.id) if event.kind == "related_delta"]
         last = a_deltas[-1]
         self.assertEqual(last.actor_kind, "A")
@@ -687,7 +868,8 @@ class WritePolicyServiceTests(unittest.TestCase):
         self.assertEqual(last.evidence[0], {"kind": "event", "event_id": "fb-2"})
         self.assertTrue(any(item.get("kind") == "observation" and "用户采纳了该记忆" in item.get("note", "") for item in last.evidence))
 
-        # wrong: used A gets A- on its edges; rejected C gets U- on its edges
+        # wrong -> T1: used A and rejected C both get strong negative on all existing
+        # non-zero channels (0.10), never negative values; correction explicitly required.
         wrong = self.service.apply_feedback(
             {
                 "feedback_event_id": "fb-3",
@@ -698,12 +880,17 @@ class WritePolicyServiceTests(unittest.TestCase):
             },
             actor=self.actor,
         )
-        self.assertGreaterEqual(wrong["edges_weakened"], 2)
+        self.assertEqual(wrong["tier"], "T1")
+        self.assertGreaterEqual(wrong["edges_weakened"], 3)
         self.assertEqual(wrong["edges_strengthened"], 0)
+        self.assertTrue(wrong["correction_required"])
+        self.assertEqual(sorted(wrong["supersede_candidate_node_ids"]), sorted([ids["A"], ids["C"]]))
+        self.assertLessEqual(abs(self.channel_value(e1.id, "U") - 0.15), 1e-9)
+        self.assertLessEqual(abs(self.channel_value(e_ac.id, "U") - 0.15), 1e-9)
+        self.assertLessEqual(abs(self.channel_value(e3.id, "U") - 0.15), 1e-9)
         self.assertLessEqual(abs(self.channel_value(e1.id, "A") - 0.0), 1e-9)
-        self.assertLessEqual(abs(self.channel_value(e_ac.id, "A") - 0.0), 1e-9)
-        self.assertLessEqual(abs(self.channel_value(e_ac.id, "U") - 0.0), 1e-9)
-        self.assertLessEqual(abs(self.channel_value(e3.id, "U") - 0.0), 1e-9)
+        # T1 never auto-creates a supersede edge
+        self.assertEqual(self.engine.edges.list(edge_type="supersede"), ())
 
         irrelevant = self.service.apply_feedback(
             {
@@ -718,10 +905,14 @@ class WritePolicyServiceTests(unittest.TestCase):
         self.assertEqual(irrelevant["actions"], [])
         self.assertEqual(irrelevant["edges_strengthened"], 0)
         self.assertEqual(irrelevant["edges_weakened"], 0)
+        self.assertEqual(irrelevant["tier"], "T6")
         self.assertEqual(irrelevant["nodes_touched"], 1)
         self.assertLessEqual(abs(self.channel_value(e4.id, "U") - 0.25), 1e-9)
+        exposure = {item["edge_id"]: item["consecutive_unadopted"] for item in self.engine.feedback.exposure_state()}
+        # T6 is exposure-only: no channel write; used node's edges reset the counter
+        self.assertEqual(exposure[e4.id], 0)
 
-        # co-used pair with no existing edge creates one related edge and applies + once
+        # co-used pair with no existing edge: v5.1 never creates a pair edge (5724)
         e_id = self.save_ok("节点E标题")
         f_id = self.save_ok("节点F标题")
         created = self.service.apply_feedback(
@@ -734,11 +925,9 @@ class WritePolicyServiceTests(unittest.TestCase):
             },
             actor=self.actor,
         )
-        self.assertEqual(len(created["created_edges"]), 1)
-        self.assertEqual(created["edges_strengthened"], 1)
-        edge_ef = self.engine.edges.get_related_between(e_id, f_id)
-        self.assertIsNotNone(edge_ef)
-        self.assertLessEqual(abs(self.channel_value(edge_ef.id, "U") - 0.25), 1e-9)
+        self.assertEqual(created["created_edges"], [])
+        self.assertEqual(created["edges_strengthened"], 0)
+        self.assertIsNone(self.engine.edges.get_related_between(e_id, f_id))
         # single positive node with no related edges does not create an edge
         g_id = self.save_ok("节点G标题")
         single = self.service.apply_feedback(

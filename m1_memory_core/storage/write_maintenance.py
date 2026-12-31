@@ -30,7 +30,11 @@ from .write_common import OpOutcome, PostCommitOutcome, TxEnv
 
 
 def _related_edges(env: TxEnv) -> list[Any]:
-    rows = env.conn.execute("SELECT * FROM edges WHERE type = 'related' ORDER BY id").fetchall()
+    rows = env.conn.execute(
+        "SELECT e.*, s.state AS state FROM edges e"
+        " JOIN edge_effective_state s ON s.edge_id = e.id"
+        " WHERE e.type = 'related' ORDER BY e.id"
+    ).fetchall()
     return [edge_from_row(row) for row in rows]
 
 

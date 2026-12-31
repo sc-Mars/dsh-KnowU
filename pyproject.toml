@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dsh-knowu"
-version = "5.0.1"
+version = "5.1.0"
 description = "KnowU v5 rewrite: local-first personal memory and knowledge service"
 license = "AGPL-3.0-only"
 requires-python = ">=3.11"
@@ -26,9 +26,20 @@ packages = [
   "m2_memory_policy.retrieval",
   "m2_memory_policy.write",
   "m2_memory_policy.injection",
+  "m2_memory_policy.relation_ops",
+  "m2_memory_policy.feedback",
+  "m2_memory_policy.forgetting",
+  "m2_memory_policy.terms",
+  "m2_memory_policy.concepts",
+  "m2_memory_policy.candidates",
+  "m2_memory_policy.consolidation",
+  "m2_memory_policy.duplicates",
   "m3_data_governance",
   "m3_data_governance.archive",
+  "m3_data_governance.hierarchy",
   "m3_data_governance.migration",
+  "m3_data_governance.relation_chain",
+  "m3_data_governance.provenance",
   "m4_channels_hosts",
   "m4_channels_hosts.loopback",
   "m4_channels_hosts.runtime",

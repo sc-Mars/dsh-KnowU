@@ -10,7 +10,6 @@ from m1_memory_core.storage import EdgeComposeParams, compose_related_weight as 
 from .errors import (
     CHANNEL_EVIDENCE_REQUIRED_CODE,
     EDGE_VALIDATION_CODE,
-    FEEDBACK_EVENT_INVALID_CODE,
     PolicyError,
 )
 from .params import PolicyParams
@@ -148,18 +147,6 @@ def ensure_channel_evidence(actor_kind: str, evidence: Any, node: Any = None) ->
         )
 
 
-def _id_set(value: Any, field: str) -> set[str]:
-    if value is None:
-        return set()
-    if not isinstance(value, (list, tuple)) or not all(is_non_empty_str(item) for item in value):
-        raise PolicyError(
-            FEEDBACK_EVENT_INVALID_CODE,
-            f"feedback event {field} must be an array of non-empty node ids",
-            details={"field": field},
-        )
-    return set(value)
-
-
 def feedback_evidence(channel: str, feedback_event: Mapping[str, Any], feedback_event_id: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = [{"kind": "event", "event_id": feedback_event_id}]
     if channel == "A":
@@ -179,152 +166,24 @@ def plan_feedback_edges(
     edges: Sequence[Mapping[str, Any]],
     params: PolicyParams,
 ) -> dict[str, Any]:
-    """EG-13 pure planner: effect + used/unused/rejected -> channel actions on related edges."""
+    """Pure planner (v5.1): delegate to the T1–T7 feedback policy planner.
 
-    if not isinstance(feedback_event, Mapping):
-        raise PolicyError(FEEDBACK_EVENT_INVALID_CODE, "feedback event must be an object")
-    event_id = feedback_event.get("feedback_event_id")
-    if not is_non_empty_str(event_id):
-        raise PolicyError(FEEDBACK_EVENT_INVALID_CODE, "feedback_event_id is required")
-    effect = feedback_event.get("effect")
-    if effect not in ("helped", "referenced", "irrelevant", "wrong"):
-        raise PolicyError(
-            FEEDBACK_EVENT_INVALID_CODE,
-            "feedback effect must be helped|referenced|irrelevant|wrong",
-            details={"effect": effect},
-        )
-    rejected = _id_set(feedback_event.get("rejected"), "rejected")
-    used = _id_set(feedback_event.get("used"), "used") - rejected
-    unused = _id_set(feedback_event.get("unused"), "unused") - (used | rejected)
-    effective: list[dict[str, Any]] = []
-    for edge in edges or ():
-        if not isinstance(edge, Mapping):
-            continue
-        if edge.get("status") != "active":
-            continue
-        edge_type = edge.get("type")
-        if edge_type not in (None, "related"):
-            continue
-        effective.append(
-            {
-                "id": edge.get("id"),
-                "src_id": edge.get("src_id"),
-                "dst_id": edge.get("dst_id"),
-                "type": "related",
-                "status": "active",
-            }
-        )
+    Feedback never creates related edges between used nodes anymore (5724: result nodes
+    are not interlinked); it only adjusts existing active related edges' U/A/P channels,
+    exposure counters and returns the ledger-ready attribution. ``created_pairs`` is kept
+    as an always-empty compatibility key for older callers.
+    """
 
-    positive_channel = {"helped": "U", "referenced": "A"}.get(effect)
-    working_edges = list(effective)
-    new_edge_pairs: list[tuple[str, str]] = []
-    if positive_channel is not None:
-        positive_nodes = sorted(used)
-        for index, left in enumerate(positive_nodes):
-            for right in positive_nodes[index + 1 :]:
-                if left == right:
-                    continue
-                exists = any(
-                    {item.get("src_id"), item.get("dst_id")} == {left, right} for item in working_edges
-                )
-                if not exists:
-                    src_id, dst_id = (left, right) if left < right else (right, left)
-                    working_edges.append(
-                        {"id": None, "src_id": src_id, "dst_id": dst_id, "type": "related", "status": "active", "_new": True}
-                    )
-                    new_edge_pairs.append((src_id, dst_id))
+    from ..feedback.policy import plan_feedback
 
-    positive_actions: list[dict[str, Any]] = []
-    if positive_channel is not None:
-        evidence = feedback_evidence(positive_channel, feedback_event, event_id)
-        if not channel_evidence_ok(positive_channel, evidence):
-            raise PolicyError(
-                CHANNEL_EVIDENCE_REQUIRED_CODE,
-                "反馈证据不满足通道规则",
-                details={"channel": positive_channel},
-            )
-        positive_keys: set[tuple[Any, ...]] = set()
-        for edge in working_edges:
-            src_id = edge.get("src_id")
-            dst_id = edge.get("dst_id")
-            if src_id not in used and dst_id not in used:
-                continue
-            if edge.get("_new"):
-                key = ("new", src_id, dst_id)
-            else:
-                key = ("edge", edge.get("id"))
-            if key in positive_keys:
-                continue
-            positive_keys.add(key)
-            positive_actions.append(
-                {
-                    "edge_id": None if edge.get("_new") else edge.get("id"),
-                    "src_id": src_id,
-                    "dst_id": dst_id,
-                    "channel": positive_channel,
-                    "direction": "+",
-                    "create_edge": bool(edge.get("_new")),
-                    "evidence": evidence,
-                }
-            )
-
-    negative_specs: list[tuple[str, str]] = []
-    for node_id in sorted(rejected):
-        negative_specs.append((node_id, "U"))
-    if effect == "wrong":
-        for node_id in sorted(used):
-            negative_specs.append((node_id, "A"))
-    negative_actions: list[dict[str, Any]] = []
-    negative_keys: set[tuple[Any, ...]] = set()
-    negative_edge_ids: set[str] = set()
-    for node_id, channel in negative_specs:
-        evidence = feedback_evidence(channel, feedback_event, event_id)
-        if not channel_evidence_ok(channel, evidence):
-            raise PolicyError(
-                CHANNEL_EVIDENCE_REQUIRED_CODE,
-                "反馈证据不满足通道规则",
-                details={"channel": channel},
-            )
-        for edge in effective:
-            src_id = edge.get("src_id")
-            dst_id = edge.get("dst_id")
-            if node_id != src_id and node_id != dst_id:
-                continue
-            key = (edge.get("id"), channel, "-")
-            if key in negative_keys:
-                continue
-            negative_keys.add(key)
-            negative_edge_ids.add(edge.get("id"))
-            negative_actions.append(
-                {
-                    "edge_id": edge.get("id"),
-                    "src_id": src_id,
-                    "dst_id": dst_id,
-                    "channel": channel,
-                    "direction": "-",
-                    "create_edge": False,
-                    "evidence": evidence,
-                }
-            )
-    actions = [item for item in positive_actions if item.get("edge_id") not in negative_edge_ids]
-    actions.extend(negative_actions)
-    actions.sort(
-        key=lambda item: (
-            str(item.get("edge_id") or ""),
-            str(item.get("src_id") or ""),
-            str(item.get("dst_id") or ""),
-            str(item.get("channel")),
-            str(item.get("direction")),
-        )
+    plan = plan_feedback(
+        feedback_event,
+        edges,
+        params,
+        feedback_event_id=feedback_event.get("feedback_event_id"),
     )
-    return {
-        "feedback_event_id": event_id,
-        "effect": effect,
-        "actions": actions,
-        "created_pairs": new_edge_pairs,
-        "sets": {"U": sorted(used), "R": sorted(rejected), "N": sorted(unused)},
-        "nodes_touched": len(used | rejected),
-    }
+    plan["created_pairs"] = []
+    return plan
 
 
 def retrieval_p_evidence(query_id: Any) -> list[dict[str, Any]]:

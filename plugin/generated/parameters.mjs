@@ -1,6 +1,6 @@
 // AUTO-GENERATED from m2_memory_policy/parameters/registry.json — DO NOT EDIT.
 // Regenerate with: node scripts/generate_plugin_generated.mjs
-export const PARAMETER_REGISTRY_SHA256 = "2ac8fcb165f4ffbdee26fc806790b589d5d8ebe6a5ebcc00f0b461d35c445eea";
+export const PARAMETER_REGISTRY_SHA256 = "cfc1596af3c67ac11a602471ca579d3faf7d4efe49094a9db3c17b6b401ad383";
 export const PARAMETER_DEFAULTS = Object.freeze({
   "paths.port_file": "{data_root}/engine_port",
   "paths.internal_token_file": "{data_root}/internal_token",
@@ -176,7 +176,7 @@ export const PARAMETER_SPECS = Object.freeze({
       "min": 0,
       "max": 3
     },
-    "overridable": false
+    "overridable": true
   },
   "access.lock.timeout_ms": {
     "type": "integer",

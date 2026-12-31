@@ -14,7 +14,13 @@ from m3_data_governance.archive import ArchiveService
 from m4_channels_hosts.mcp import ToolError
 
 from .archive_tools import ArchiveTools
+from .candidate_tools import CandidateTools
+from .feedback_tools import FeedbackTools, HistoryBackfillTools
+from .forgetting_tools import ForgettingTools
+from .governance_tools import GovernanceTools
+from .log_tools import LogSearchTools, ProvenanceTools
 from .memory_tools import MemoryTools
+from .relation_tools import RelationTools
 from .retrieval_view import RetrievalView
 from .settings_channel import SettingsService
 
@@ -31,6 +37,11 @@ _FEEDBACK_EVENT_KEYS = (
     "reason",
     "confidence",
     "idempotency_key",
+    "tier",
+    "tier_direction",
+    "exposed_ids",
+    "attribution_paths",
+    "supersede_confirmed",
 )
 _UNSUPPORTED_HINT = (
     "已接线核心链路（query_memory/read_memory/memory_feedback/save_memory/update_memory/"
@@ -40,6 +51,42 @@ _UNSUPPORTED_HINT = (
 )
 
 ToolHandler = Callable[[Mapping[str, Any]], Mapping[str, Any]]
+
+
+class _StructuralMaintenanceAdapter:
+    """Thin maintenance-op adapter over T-1826 StructuralEdgeService (wiring only)."""
+
+    def __init__(self, service: Any) -> None:
+        self._service = service
+
+    @staticmethod
+    def _params(arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        params = arguments.get("params")
+        return params if isinstance(params, Mapping) else {}
+
+    def preview(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        params = self._params(arguments)
+        return dict(
+            self._service.preview_create(
+                params.get("src_id"),
+                params.get("dst_id"),
+                params.get("evidence"),
+                actor_id=arguments.get("confirmed_by") or params.get("actor_id"),
+                reason=params.get("reason"),
+            )
+        )
+
+    def apply(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        return dict(
+            self._service.apply_create(
+                arguments.get("confirm_token"),
+                confirm=arguments.get("confirm") is True,
+                confirmed_by=arguments.get("confirmed_by"),
+            )
+        )
+
+    def rollback(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        raise AttributeError("structural maintenance has no batch rollback handler")
 
 
 class EngineFacade:
@@ -61,16 +108,78 @@ class EngineFacade:
         data_root: str | Path,
         parameters: ParameterStore,
         model_controls: Any | None = None,
+        relation_ops: Any | None = None,
+        candidate_service: Any | None = None,
+        consolidation_service: Any | None = None,
+        forgetting_service: Any | None = None,
+        duplicate_review: Any | None = None,
+        history_backfill: Any | None = None,
+        structural_edges: Any | None = None,
+        log_search_service: Any | None = None,
+        provenance_service: Any | None = None,
+        anchor_policy: Any | None = None,
+        hierarchy_summary: Any | None = None,
+        hierarchy_migration: Any | None = None,
+        title_patrol: Any | None = None,
+        post_write_hook: Any | None = None,
+        op_handlers: Mapping[str, Any] | None = None,
     ) -> None:
         self._engine = engine
         self._retrieval = retrieval
         self._write = write_service
         self._actor = actor
-        self._retrieval_view = RetrievalView(engine, retrieval)
+        self._forgetting_service = forgetting_service
+        self._consolidation_service = consolidation_service
+        self._anchor_policy = anchor_policy
+        self._hierarchy_migration = hierarchy_migration
+        self._title_patrol = title_patrol
+        self._forgetting_tools = ForgettingTools(forgetting_service, actor)
+        self._feedback_tools = FeedbackTools(engine, write_service, actor)
+        self._log_tools = LogSearchTools(log_search_service)
+        self._provenance_tools = ProvenanceTools(provenance_service)
+        self._retrieval_view = RetrievalView(
+            engine,
+            retrieval,
+            forgetting_service=forgetting_service,
+            hierarchy_service=hierarchy_summary,
+            provenance_tools=self._provenance_tools,
+        )
         memory_tools = MemoryTools(
-            engine, write_service, actor, data_root, parameters, model_controls
+            engine,
+            write_service,
+            actor,
+            data_root,
+            parameters,
+            model_controls,
+            candidate_service=candidate_service,
+            post_write_hook=post_write_hook,
         )
         archive_tools = ArchiveTools(engine, archive, actor)
+        relation_tools = RelationTools(engine, relation_ops, actor)
+        candidate_tools = CandidateTools(
+            candidate_service, consolidation_service, actor
+        )
+        history_tools: Any | None = None
+        if history_backfill is not None:
+            if isinstance(history_backfill, HistoryBackfillTools):
+                history_tools = history_backfill
+            else:
+                history_tools = HistoryBackfillTools(history_backfill)
+        combined_handlers: dict[str, Any] = dict(op_handlers or {})
+        if structural_edges is not None:
+            combined_handlers.setdefault(
+                "structural", _StructuralMaintenanceAdapter(structural_edges)
+            )
+        governance_tools = GovernanceTools(
+            engine,
+            parameters,
+            actor,
+            duplicate_review=duplicate_review,
+            relation_ops=relation_ops,
+            history_backfill=history_tools,
+            op_handlers=combined_handlers,
+            data_root=data_root,
+        )
         self._handlers: dict[str, ToolHandler] = {
             "list_scenes": memory_tools.list_scenes,
             "create_scene": memory_tools.create_scene,
@@ -86,6 +195,17 @@ class EngineFacade:
             "update_memory": memory_tools.update_memory,
             "restore_memory": archive_tools.restore_memory,
             "archive_memory": archive_tools.archive_memory,
+            "memory_merge": relation_tools.memory_merge,
+            "memory_split": relation_tools.memory_split,
+            "memory_duplicate_check": governance_tools.memory_duplicate_check,
+            "maintenance_preview": governance_tools.maintenance_preview,
+            "maintenance_apply": governance_tools.maintenance_apply,
+            "maintenance_rollback": governance_tools.maintenance_rollback,
+            "label_pending": candidate_tools.label_pending,
+            "label_submit": candidate_tools.label_submit,
+            "label_confirm": candidate_tools.label_confirm,
+            "consolidate": candidate_tools.consolidate,
+            "log_search": self._log_tools.log_search,
         }
 
     @property
@@ -109,6 +229,18 @@ class EngineFacade:
         """Frozen tool names handled by this facade (explicit, no reflective lookup)."""
 
         return tuple(self._handlers)
+
+    @property
+    def forgetting_tools(self) -> Any:
+        return self._forgetting_tools
+
+    @property
+    def hierarchy_migration(self) -> Any:
+        return self._hierarchy_migration
+
+    @property
+    def title_patrol(self) -> Any:
+        return self._title_patrol
 
     # ------------------------------------------------------------------ workspace/scene binding
     def ensure_scene(self, workspace_path: str) -> Mapping[str, Any]:
@@ -158,6 +290,18 @@ class EngineFacade:
 
     # ------------------------------------------------------------------ MemoryEnginePort
     def query(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        session_id = arguments.get("__session_id")
+        scene_id = arguments.get("scene_id") or arguments.get("project_id")
+        if (
+            self._anchor_policy is not None
+            and isinstance(session_id, str)
+            and session_id.strip()
+            and isinstance(scene_id, str)
+            and scene_id.strip()
+        ):
+            self._anchor_policy.safe_ensure_session_anchor(
+                session_id, scene_id=scene_id, actor=self._actor
+            )
         return self._retrieval_view.query(arguments)
 
     def read(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -166,8 +310,7 @@ class EngineFacade:
     def record_feedback(self, event: Mapping[str, Any]) -> Mapping[str, Any]:
         """Apply an already-attributed feedback event through the write policy."""
 
-        payload = {key: event.get(key) for key in _FEEDBACK_EVENT_KEYS}
-        result = self._write.apply_feedback(payload, actor=self._actor)
+        result = self._feedback_tools.record_feedback(event)
         if not isinstance(result, Mapping):
             raise KnowUError("feedback_failed", "写入策略返回了非对象反馈结果")
         output = dict(result)
@@ -185,6 +328,54 @@ class EngineFacade:
         output.setdefault("observe_only", False)
         output.setdefault("duplicate", 0)
         return output
+
+    def drill_log(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Internal full-tier original-fragment drill (readback + optional 5754 P link)."""
+
+        return self._log_tools.drill(arguments)
+
+    def index_log_pointers(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Host-side hook: index verified stable pointers when capture.log_layer is on."""
+
+        service = getattr(self._log_tools, "service", None)
+        if service is None:
+            raise ToolError(
+                "internal_error",
+                "日志检索服务尚未接入（log_search service unavailable）",
+                details={"capability": "log_search"},
+            )
+        pointers = arguments.get("pointers")
+        if not isinstance(pointers, (list, tuple)):
+            raise ToolError(
+                "invalid_argument",
+                "index_log_pointers 需要 pointers 数组",
+                details={"field": "pointers"},
+            )
+        try:
+            return dict(
+                service.index_pointers(
+                    list(pointers),
+                    scene_id=arguments.get("scene_id"),
+                    ts=arguments.get("ts"),
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - stable envelope mapping
+            code = getattr(exc, "code", None) or "internal_error"
+            message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
+            details = dict(getattr(exc, "details", None) or {})
+            return {"ok": False, "error": {"code": code, "message": message, "details": details}}
+
+    def on_exit(self) -> Mapping[str, Any]:
+        """Shutdown hook: persist/drain consolidation jobs (configured on_exit)."""
+
+        hooks: list[Mapping[str, Any]] = []
+        consolidation = self._consolidation_service
+        if consolidation is not None and callable(getattr(consolidation, "on_exit", None)):
+            try:
+                hooks.append(dict(consolidation.on_exit()))
+            except Exception as exc:  # noqa: BLE001 - shutdown must not fail hard
+                hooks.append({"ok": False, "error": type(exc).__name__})
+        return {"ok": True, "hooks": hooks}
 
     def invoke(self, tool_name: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         handler = self._handlers.get(tool_name)

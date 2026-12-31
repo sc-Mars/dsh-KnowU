@@ -1,4 +1,12 @@
-"""Same-title duplicate classification and explicit duplicate-decision evaluation."""
+"""Same-title duplicate classification, suggestion engine and explicit three-way decision.
+
+v5.1 (KU-PRD-C-5745/5746):
+* same scene + same normalized title + different content -> explicit merge/supersede/keep;
+* exact same title+body still blocks (existing gate behaviour);
+* merge now runs through the T-1824 RelationOpsService confirmation flow;
+* keep requires a genuinely distinguishable new title (``keep_title`` or auto suffix);
+* the same suggestion engine feeds both the write gate and read-only duplicate checks.
+"""
 
 from __future__ import annotations
 
@@ -19,6 +27,47 @@ _CATEGORY_ORDER = ("exact", "same_title", "near_title")
 _SAME_TITLE_REASONS = ("same_title_body_similar", "same_title_body_differs")
 _ALLOWED_ACTIONS = ("merge", "supersede", "keep")
 _CANDIDATE_FIELDS = ("card_id", "title", "similarity", "recommended_action", "reason", "needs_review")
+_DECISION_KEYS = frozenset(
+    {
+        "action",
+        "candidate_card_id",
+        "reason",
+        "evidence",
+        "keep_title",
+        "confirm",
+        "confirm_token",
+        "confirmed_by",
+        "preview",
+        "merge_basis",
+    }
+)
+_LEGACY_DECISION_FIELDS = frozenset(
+    {
+        "keep_card_id",
+        "merge_card_ids",
+        "merged_content",
+        "merged_title",
+        "token",
+        "dry_run",
+        "source_card_id",
+    }
+)
+
+DUPLICATE_ACTION_MEANINGS: dict[str, str] = {
+    "merge": (
+        "显式确认后经 RelationOpsService 生成一个新结果节点，旧同标题节点全部 archived，"
+        "每个旧节点各一条 旧→新 替代边；不复制旧来源/证据/原文。需 preview→一次性 confirm_token→"
+        "confirm=true+confirmed_by=user:<id>。"
+    ),
+    "supersede": (
+        "保存新节点并建立恰一条 旧→新 替代边；旧节点保持 active 但读时派生 superseded（不删除，可沿边回溯）；"
+        "旧 source_refs/evidence 留在旧节点。需显式选择。"
+    ),
+    "keep": (
+        "显式并存：新节点使用可区分标题（keep_title 或自动“（区分N）”），两节点均 active、无替代边；"
+        "旧节点标题/正文/来源零改动；keep 留痕 basis。"
+    ),
+}
 
 
 def _candidate_key(entry: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -38,9 +87,12 @@ def _candidate(
     recommended_action: str,
     reason: str,
     needs_review: bool,
+    *,
+    body_score: float | None = None,
 ) -> dict[str, Any]:
     return {
         "_category": category,
+        "_body_similarity": body_score,
         "card_id": card_id,
         "title": title,
         "similarity": similarity,
@@ -83,7 +135,7 @@ def classify_candidates(req: Mapping[str, Any], existing: Sequence[Any], params:
         same_scene = scene_id == req_scene
         same_title = normalize_title(title, params) == req_title_norm
         if same_scene and same_title and normalize_body_exact(body) == req_body_norm:
-            found.append(_candidate("exact", card_id, title, 1.0, "update_existing", "exact_duplicate", False))
+            found.append(_candidate("exact", card_id, title, 1.0, "update_existing", "exact_duplicate", False, body_score=1.0))
             continue
         if same_scene and same_title:
             body_score = body_similarity(req_body_norm, body)
@@ -97,6 +149,7 @@ def classify_candidates(req: Mapping[str, Any], existing: Sequence[Any], params:
                         "merge",
                         "same_title_body_similar",
                         True,
+                        body_score=body_score,
                     )
                 )
             else:
@@ -109,6 +162,7 @@ def classify_candidates(req: Mapping[str, Any], existing: Sequence[Any], params:
                         "supersede",
                         "same_title_body_differs",
                         True,
+                        body_score=body_score,
                     )
                 )
             continue
@@ -148,6 +202,99 @@ def compute_duplicate_candidates(
     return [public_candidate(entry) for entry in classify_candidates(req, existing, params)]
 
 
+def _difference_summary(entry: Mapping[str, Any]) -> str:
+    category = entry.get("_category")
+    title = entry.get("title", "")
+    if category == "exact":
+        return f"同场景同标题《{title}》且正文完全一致（exact）：按门禁拦截，请改用 update_memory。"
+    if category == "same_title":
+        score = entry.get("_body_similarity")
+        score_text = "n/a" if score is None else f"{float(score):.4f}"
+        hint = "正文高度相似，建议合并" if entry.get("recommended_action") == "merge" else "正文明显不同，需显式选择替代/并存"
+        return f"同场景同标题《{title}》但正文不同（body_similarity={score_text}）：{hint}。"
+    return f"标题相近/同标题跨场景《{title}》（similarity={float(entry.get('similarity', 0.0)):.4f}）：仅提示复核，不触发三选一。"
+
+
+def build_duplicate_summary(request: Mapping[str, Any], internal: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Structured, receipt-safe duplicate summary shared by gate and duplicate_check."""
+
+    exact = [entry for entry in internal if entry.get("_category") == "exact"]
+    same = [entry for entry in internal if entry.get("_category") == "same_title"]
+    near = [entry for entry in internal if entry.get("_category") == "near_title"]
+    if exact:
+        match = "exact"
+        recommended = "update_existing"
+    elif same:
+        match = "same_title"
+        recommended = str(same[0].get("recommended_action") or "review")
+    elif near:
+        match = "near_title"
+        recommended = "keep"
+    else:
+        match = "none"
+        recommended = None
+    differences = [
+        {
+            "card_id": entry.get("card_id"),
+            "title": entry.get("title"),
+            "category": entry.get("_category"),
+            "body_similarity": entry.get("_body_similarity"),
+            "suggested_action": entry.get("recommended_action"),
+            "reason": entry.get("reason"),
+            "summary": _difference_summary(entry),
+        }
+        for entry in internal
+    ]
+    return {
+        "match": match,
+        "recommended_action": recommended,
+        "needs_review": bool(same or near),
+        "requires_choice": bool(same),
+        "same_title_count": len(same),
+        "same_title_candidate_ids": [entry.get("card_id") for entry in same],
+        "actions": list(_ALLOWED_ACTIONS) if same else [],
+        "action_meanings": dict(DUPLICATE_ACTION_MEANINGS),
+        "differences": differences,
+    }
+
+
+def duplicate_check_report(
+    request: Mapping[str, Any],
+    existing: Sequence[Any],
+    params: PolicyParams,
+    *,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """Read-only duplicate check payload (same classifier as the write gate)."""
+
+    internal = classify_candidates(request, existing, params)
+    if limit is not None and limit >= 0:
+        internal = internal[:limit]
+    summary = build_duplicate_summary(request, internal)
+    candidates = [public_candidate(entry) for entry in internal]
+    suggestions = [
+        {
+            "card_id": entry.get("card_id"),
+            "title": entry.get("title"),
+            "action": entry.get("recommended_action"),
+            "reason": entry.get("reason"),
+            "basis": _difference_summary(entry),
+            "needs_review": entry.get("needs_review"),
+        }
+        for entry in internal
+    ]
+    return {
+        "ok": True,
+        "read_only": True,
+        "title": request.get("title"),
+        "scene_id": request.get("scene_id"),
+        **summary,
+        "candidates": candidates,
+        "suggestions": suggestions,
+        "candidate_count": len(candidates),
+    }
+
+
 def apply_duplicate_decision(
     decision: Mapping[str, Any] | None,
     candidates: Sequence[Mapping[str, Any]],
@@ -160,7 +307,24 @@ def apply_duplicate_decision(
             "ok": False,
             "chosen_action": None,
             "reason_code": "duplicate_decision_invalid",
+            "details": {"reason": "decision_missing"},
             "suggestion": _choose_suggestion(),
+        }
+    unknown = sorted(str(key) for key in decision if key not in _DECISION_KEYS)
+    if unknown:
+        legacy = sorted(key for key in unknown if key in _LEGACY_DECISION_FIELDS)
+        hint = (
+            "merge 的旧占位字段（" + ", ".join(legacy) + "）已移除且不兼容；请改用 "
+            "action=candidate_card_id 语义 + preview/confirm/confirm_token/confirmed_by"
+            if legacy
+            else "duplicate_decision 含未支持字段：" + ", ".join(unknown)
+        )
+        return {
+            "ok": False,
+            "chosen_action": None,
+            "reason_code": "duplicate_decision_invalid",
+            "details": {"unknown_fields": unknown, "legacy_fields": legacy, "hint": hint},
+            "suggestion": {"action": "choose_duplicate_action", "hint": hint},
         }
     action = decision.get("action")
     candidate_id = decision.get("candidate_card_id")
@@ -170,6 +334,7 @@ def apply_duplicate_decision(
             "ok": False,
             "chosen_action": None,
             "reason_code": "duplicate_decision_invalid",
+            "details": {"action": action, "candidate_card_id": candidate_id, "same_title_ids": same_ids},
             "suggestion": _choose_suggestion(),
         }
     evidence = decision.get("evidence")
@@ -179,6 +344,7 @@ def apply_duplicate_decision(
                 "ok": False,
                 "chosen_action": None,
                 "reason_code": "duplicate_decision_invalid",
+                "details": {"field": "evidence"},
                 "suggestion": _choose_suggestion(),
             }
         if len(evidence) > 0 and not all(is_valid_evidence_item(item) for item in evidence):
@@ -186,23 +352,155 @@ def apply_duplicate_decision(
                 "ok": False,
                 "chosen_action": None,
                 "reason_code": "duplicate_decision_invalid",
+                "details": {"field": "evidence"},
                 "suggestion": _choose_suggestion(),
             }
-    if action == "merge":
+    reason = decision.get("reason")
+    if reason is not None and not isinstance(reason, str):
         return {
             "ok": False,
             "chosen_action": None,
-            "reason_code": "merge_not_available_in_v1",
-            "suggestion": {
-                "action": "update_existing",
-                "hint": "V1 不实现自动合并；请改用 update_memory 更新既有节点，或改选 keep / supersede",
-            },
+            "reason_code": "duplicate_decision_invalid",
+            "details": {"field": "reason"},
+            "suggestion": _choose_suggestion(),
         }
-    return {"ok": True, "chosen_action": action, "reason_code": None, "suggestion": None}
+    if action == "keep":
+        keep_title = decision.get("keep_title")
+        if keep_title is not None:
+            if not isinstance(keep_title, str) or not keep_title.strip() or len(keep_title.strip()) > params.title_max_chars:
+                return {
+                    "ok": False,
+                    "chosen_action": None,
+                    "reason_code": "duplicate_decision_invalid",
+                    "details": {
+                        "field": "keep_title",
+                        "keep_title_reason": "keep_title_invalid",
+                        "max_chars": params.title_max_chars,
+                    },
+                    "suggestion": {
+                        "action": "choose_duplicate_action",
+                        "hint": f"keep_title 必须是 1..{params.title_max_chars} 字的可区分新标题，或省略由系统自动生成“（区分N）”",
+                    },
+                }
+    if action == "merge":
+        for flag in ("confirm", "preview"):
+            if flag in decision and not isinstance(decision.get(flag), bool):
+                return {
+                    "ok": False,
+                    "chosen_action": None,
+                    "reason_code": "duplicate_decision_invalid",
+                    "details": {"field": flag},
+                    "suggestion": _choose_suggestion(),
+                }
+        token = decision.get("confirm_token")
+        if token is not None and (not isinstance(token, str) or not token.strip()):
+            return {
+                "ok": False,
+                "chosen_action": None,
+                "reason_code": "duplicate_decision_invalid",
+                "details": {"field": "confirm_token"},
+                "suggestion": _choose_suggestion(),
+            }
+        confirmed_by = decision.get("confirmed_by")
+        if confirmed_by is not None and not isinstance(confirmed_by, str):
+            return {
+                "ok": False,
+                "chosen_action": None,
+                "reason_code": "duplicate_decision_invalid",
+                "details": {"field": "confirmed_by"},
+                "suggestion": _choose_suggestion(),
+            }
+    return {"ok": True, "chosen_action": action, "reason_code": None, "details": {}, "suggestion": None}
+
+
+def resolve_keep_title(
+    title: Any,
+    existing: Sequence[Any],
+    params: PolicyParams,
+    *,
+    requested: Any = None,
+    scene_id: Any = None,
+) -> dict[str, Any]:
+    """Choose a distinguishable, in-bounds, collision-free title for the keep branch.
+
+    * ``requested`` wins when valid; it must differ from the old title and must not
+      collide (after normalisation) with any existing effective-active title in the scene.
+    * otherwise ``"{title}（区分N）"`` is generated with N increasing until unique, truncated
+      so the final title never exceeds ``node.title.max_chars``.
+    """
+
+    base_title = "" if title is None else str(title).strip()
+    old_norm = normalize_title(base_title, params)
+    max_chars = params.title_max_chars
+    reserved: set[str] = set()
+    for node in existing or ():
+        if node is None or view_get(node, "status") != "active":
+            continue
+        if view_get(node, "derived_status") == "superseded" or bool(view_get(node, "superseded")):
+            continue
+        card_id = view_get(node, "id")
+        if is_anchor_id(card_id):
+            continue
+        if scene_id is not None and view_get(node, "scene_id") != scene_id:
+            continue
+        reserved.add(normalize_title(view_get(node, "title", ""), params))
+
+    if requested is not None:
+        if not isinstance(requested, str):
+            return {"ok": False, "reason": "keep_title_invalid", "message": "keep_title 必须是字符串"}
+        candidate = requested.strip()
+        if not candidate:
+            return {"ok": False, "reason": "keep_title_invalid", "message": "keep_title 不能为空"}
+        if len(candidate) > max_chars:
+            return {
+                "ok": False,
+                "reason": "keep_title_invalid",
+                "message": f"keep_title 超过 {max_chars} 字上限",
+                "max_chars": max_chars,
+            }
+        candidate_norm = normalize_title(candidate, params)
+        if not candidate_norm or candidate_norm == old_norm:
+            return {
+                "ok": False,
+                "reason": "keep_title_invalid",
+                "message": "keep_title 必须与旧节点标题实质区分（不得与旧标题相同）",
+            }
+        if candidate_norm in reserved:
+            return {
+                "ok": False,
+                "reason": "keep_title_invalid",
+                "message": "keep_title 与同场景现有 active 标题冲突，请换一个标题",
+                "conflict": True,
+            }
+        return {"ok": True, "title": candidate, "source": "requested", "old_title": base_title}
+
+    for index in range(1, 10000):
+        suffix = f"（区分{index}）"
+        budget = max_chars - len(suffix)
+        if budget < 1:
+            return {
+                "ok": False,
+                "reason": "keep_title_required",
+                "message": f"标题上限 {max_chars} 字不足以为自动后缀预留空间，请显式传入 keep_title",
+                "max_chars": max_chars,
+            }
+        candidate = (base_title[:budget].rstrip() + suffix).strip()
+        if len(candidate) > max_chars:
+            continue
+        candidate_norm = normalize_title(candidate, params)
+        if candidate_norm and candidate_norm != old_norm and candidate_norm not in reserved:
+            return {"ok": True, "title": candidate, "source": "auto", "old_title": base_title, "index": index}
+    return {
+        "ok": False,
+        "reason": "keep_title_required",
+        "message": "无法生成不冲突的区分标题，请显式传入 keep_title",
+    }
 
 
 def _choose_suggestion() -> dict[str, Any]:
     return {
         "action": "choose_duplicate_action",
         "hint": "从本次回执候选中显式选择 merge / supersede / keep 后以 duplicate_decision 重试",
+        "actions": list(_ALLOWED_ACTIONS),
+        "meanings": dict(DUPLICATE_ACTION_MEANINGS),
     }

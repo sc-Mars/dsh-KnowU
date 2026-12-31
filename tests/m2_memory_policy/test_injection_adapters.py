@@ -16,8 +16,11 @@ class _StubNodes:
     def get(self, node_id):
         return self._nodes.get(node_id)
 
-    def list(self, *, status=None, **kwargs):
-        assert status == "active"
+    def list(self, *, status=None, effective_status=None, **kwargs):
+        if effective_status is not None:
+            assert effective_status == "active"
+        else:
+            assert status == "active"
         return self._active
 
 

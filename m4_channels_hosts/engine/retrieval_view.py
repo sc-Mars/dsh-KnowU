@@ -13,9 +13,20 @@ from m4_channels_hosts.mcp import ToolError
 class RetrievalView:
     """Decorates retrieval envelopes with the frozen public fields and provenance metadata."""
 
-    def __init__(self, engine: MemoryEngine, retrieval: RetrievalService) -> None:
+    def __init__(
+        self,
+        engine: MemoryEngine,
+        retrieval: RetrievalService,
+        *,
+        forgetting_service: Any | None = None,
+        hierarchy_service: Any | None = None,
+        provenance_tools: Any | None = None,
+    ) -> None:
         self._engine = engine
         self._retrieval = retrieval
+        self._forgetting = forgetting_service
+        self._hierarchy = hierarchy_service
+        self._provenance_tools = provenance_tools
 
     def query(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         scene_id = arguments.get("scene_id") or arguments.get("project_id")
@@ -33,6 +44,7 @@ class RetrievalView:
             top_k=arguments.get("top_k"),
             include_superseded=arguments.get("include_superseded"),
             scene_scope=arguments.get("__scene_scope"),
+            session_id=arguments.get("__session_id"),
         )
         matches: list[dict[str, Any]] = []
         for match in envelope.get("matches") or []:
@@ -65,6 +77,35 @@ class RetrievalView:
                     pass
             matches.append(item)
         envelope["matches"] = matches
+        if arguments.get("include_low_weight") is True and self._forgetting is not None:
+            try:
+                envelope["low_weight_edges"] = list(
+                    self._forgetting.query_low_weight_edges(scene_id=scene_id)
+                )
+            except Exception:  # noqa: BLE001 - additive audit field must not break retrieval
+                envelope["low_weight_edges"] = []
+                retrieval_meta = envelope.setdefault("retrieval", {})
+                if isinstance(retrieval_meta, dict):
+                    retrieval_meta["low_weight_degraded"] = True
+        if self._hierarchy is not None and matches:
+            parent_ids = [
+                str(item.get("node_id"))
+                for item in matches
+                if isinstance(item.get("node_id"), str)
+            ]
+            priorities = {
+                str(item.get("node_id")): float(item.get("score") or 0.0)
+                for item in matches
+                if isinstance(item.get("node_id"), str)
+            }
+            try:
+                summary = self._hierarchy.build_injection_summaries(
+                    parent_ids, priorities=priorities
+                )
+                if isinstance(summary, Mapping) and summary.get("count"):
+                    envelope["hierarchy_summaries"] = dict(summary)
+            except Exception:  # noqa: BLE001 - hierarchy summaries are additive
+                pass
         return envelope
 
     def read(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -93,5 +134,19 @@ class RetrievalView:
             try:
                 result["source_category"] = classify_provenance(node).value
             except Exception:  # noqa: BLE001
+                pass
+        if (
+            node is not None
+            and self._provenance_tools is not None
+            and isinstance(node_id, str)
+            and node_id
+        ):
+            try:
+                additive = self._provenance_tools.read_memory_additive(
+                    {"node_id": node_id}
+                )
+                if isinstance(additive, Mapping):
+                    result.update(additive)
+            except Exception:  # noqa: BLE001 - provenance never breaks the legacy read
                 pass
         return result

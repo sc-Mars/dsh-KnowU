@@ -73,7 +73,17 @@
         "m4_channels_hosts.bridge",
         "m1_memory_core.retrieval",
         "m2_memory_policy.retrieval",
-        "m2_memory_policy.injection"
+        "m2_memory_policy.injection",
+        "m2_memory_policy.relation_ops",
+        "m2_memory_policy.candidates",
+        "m2_memory_policy.consolidation",
+        "m2_memory_policy.feedback",
+        "m2_memory_policy.forgetting",
+        "m2_memory_policy.terms",
+        "m2_memory_policy.duplicates",
+        "m2_memory_policy.concepts",
+        "m3_data_governance.hierarchy",
+        "m3_data_governance.provenance"
       ],
       "external": []
     },
@@ -390,7 +400,9 @@
       "declared_dependencies": {
         "components": [
           "m1_memory_core.retrieval",
-          "m2_memory_policy.parameters"
+          "m2_memory_policy.parameters",
+          "common.diagnostics",
+          "m1_memory_core.storage"
         ],
         "external": []
       },
@@ -401,7 +413,8 @@
         ]
       },
       "source_globs": [
-        "m2_memory_policy/retrieval/**/*.py"
+        "m2_memory_policy/retrieval/**/*.py",
+        "m2_memory_policy/anchor_policy.py"
       ]
     },
     {
@@ -522,7 +535,8 @@
         "components": [
           "common.diagnostics",
           "m2_memory_policy.parameters",
-          "m4_channels_hosts.runtime"
+          "m4_channels_hosts.runtime",
+          "m2_memory_policy.write"
         ],
         "external": []
       },
@@ -612,8 +626,18 @@
           "m2_memory_policy.parameters",
           "m2_memory_policy.write",
           "m2_memory_policy.injection",
+          "m2_memory_policy.relation_ops",
           "m3_data_governance.archive",
-          "m4_channels_hosts.mcp"
+          "m4_channels_hosts.mcp",
+          "m2_memory_policy.duplicates",
+          "m2_memory_policy.candidates",
+          "m2_memory_policy.consolidation",
+          "m2_memory_policy.feedback",
+          "m2_memory_policy.forgetting",
+          "m2_memory_policy.terms",
+          "m2_memory_policy.concepts",
+          "m3_data_governance.hierarchy",
+          "m3_data_governance.provenance"
         ],
         "external": []
       },
@@ -650,6 +674,300 @@
       },
       "source_globs": [
         "m4_channels_hosts/bridge/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.relation_ops",
+      "module": "m2_memory_policy",
+      "change_reason": "编排替代关系 merge/split/rollback 的 preview→confirm→apply 流程、一次性确认token绑定与只读操作记录写入。",
+      "public_entry": {
+        "python": "m2_memory_policy.relation_ops",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "common.diagnostics",
+          "m1_memory_core.storage"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m1_memory_core.test_relation_ops tests.m4_channels_hosts.test_relation_tools",
+        "paths": [
+          "tests/m1_memory_core/test_relation_ops.py",
+          "tests/m4_channels_hosts/test_relation_tools.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/relation_ops/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m3_data_governance.relation_chain",
+      "module": "m3_data_governance",
+      "change_reason": "提供替代链双向只读视图（防环/max_hops/截断）与 append-only 关系操作记录追溯查询。",
+      "public_entry": {
+        "python": "m3_data_governance.relation_chain",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests.m3_data_governance.test_relation_ops_record",
+        "paths": [
+          "tests/m3_data_governance/test_relation_ops_record.py"
+        ]
+      },
+      "source_globs": [
+        "m3_data_governance/relation_chain/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.candidates",
+      "module": "m2_memory_policy",
+      "change_reason": "新增候选队列服务：pending→submitted→confirmed/rejected 状态机、pending 隔离、确认写门与 append-only 候选审计。",
+      "public_entry": {
+        "python": "m2_memory_policy.candidates",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests/m2_memory_policy/test_candidates.py",
+        "paths": [
+          "tests/m2_memory_policy/test_candidates.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/candidates/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.consolidation",
+      "module": "m2_memory_policy",
+      "change_reason": "新增巩固服务：持久队列、可重跑幂等、退出触发 drain、来源/去重写门与 P/A 通道边（不伪造 U）。",
+      "public_entry": {
+        "python": "m2_memory_policy.consolidation",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests/m2_memory_policy/test_consolidation.py",
+        "paths": [
+          "tests/m2_memory_policy/test_consolidation.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/consolidation/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.duplicates",
+      "module": "m2_memory_policy",
+      "change_reason": "承载存量同标题判读草稿、受控批治理（preview→token→apply）、manifest/rollback 与 read-only 扫描。",
+      "public_entry": {
+        "python": "m2_memory_policy.duplicates",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage",
+          "m2_memory_policy.parameters",
+          "m2_memory_policy.write",
+          "m2_memory_policy.relation_ops"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests/m2_memory_policy/test_duplicate_review.py tests/m2_memory_policy/test_same_title_governance.py tests/m2_memory_policy/test_title_patrol.py",
+        "paths": [
+          "tests/m2_memory_policy/test_duplicate_review.py",
+          "tests/m2_memory_policy/test_same_title_governance.py",
+          "tests/m2_memory_policy/test_title_patrol.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/duplicates/**/*.py",
+        "m2_memory_policy/patrol.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.feedback",
+      "module": "m2_memory_policy",
+      "change_reason": "承载 v5.1 反馈闭环：T1–T7 分级、U/A/P 统一策略、先账后改账本、确定性回放、P 六来源与历史弱 U 回填。",
+      "public_entry": {
+        "python": "m2_memory_policy.feedback",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage",
+          "m2_memory_policy.parameters",
+          "m2_memory_policy.write"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests/m2_memory_policy/test_feedback_tiers.py tests/m2_memory_policy/test_feedback_ledger_replay.py tests/m2_memory_policy/test_feedback_p_links.py tests/m2_memory_policy/test_history_backfill.py",
+        "paths": [
+          "tests/m2_memory_policy/test_feedback_tiers.py",
+          "tests/m2_memory_policy/test_feedback_ledger_replay.py",
+          "tests/m2_memory_policy/test_feedback_p_links.py",
+          "tests/m2_memory_policy/test_history_backfill.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/feedback/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.forgetting",
+      "module": "m2_memory_policy",
+      "change_reason": "承载 v5.1 遗忘与静默：弱化后静默置零、低权审计、正向恢复与同事务账本轨迹。",
+      "public_entry": {
+        "python": "m2_memory_policy.forgetting",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage",
+          "m2_memory_policy.parameters",
+          "m2_memory_policy.feedback"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests/m2_memory_policy/test_forgetting.py tests/m2_memory_policy/test_silent_zero.py",
+        "paths": [
+          "tests/m2_memory_policy/test_forgetting.py",
+          "tests/m2_memory_policy/test_silent_zero.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/forgetting/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.terms",
+      "module": "m2_memory_policy",
+      "change_reason": "承接抽词回写、同词原子复用与外部化规范化参数，向检索层提供 T10 端口。",
+      "public_entry": {
+        "python": "m2_memory_policy.terms",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage",
+          "m1_memory_core.retrieval",
+          "m2_memory_policy.parameters",
+          "m2_memory_policy.write",
+          "m2_memory_policy.feedback"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests/m2_memory_policy/test_term_upsert_concurrency.py tests/m2_memory_policy/test_term_writeback.py tests/m1_memory_core/test_term_text.py tests/m1_memory_core/test_term_upsert_storage.py",
+        "paths": [
+          "tests/m2_memory_policy/test_term_upsert_concurrency.py",
+          "tests/m2_memory_policy/test_term_writeback.py",
+          "tests/m1_memory_core/test_term_text.py",
+          "tests/m1_memory_core/test_term_upsert_storage.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/terms/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m2_memory_policy.concepts",
+      "module": "m2_memory_policy",
+      "change_reason": "承载概念升格：普通上位节点复用、阈值与证据、操作记录（不自动写边）。",
+      "public_entry": {
+        "python": "m2_memory_policy.concepts",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage",
+          "m2_memory_policy.parameters",
+          "m2_memory_policy.write",
+          "m2_memory_policy.terms"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests/m2_memory_policy/test_concept_promotion.py",
+        "paths": [
+          "tests/m2_memory_policy/test_concept_promotion.py"
+        ]
+      },
+      "source_globs": [
+        "m2_memory_policy/concepts/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m3_data_governance.hierarchy",
+      "module": "m3_data_governance",
+      "change_reason": "提供层级摘要派生视图与旧层级结构边一次性受控迁移（零删除、可回滚）。",
+      "public_entry": {
+        "python": "m3_data_governance.hierarchy",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage",
+          "m2_memory_policy.parameters"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests/m3_data_governance/test_hierarchy_summary.py tests/m3_data_governance/test_hierarchy_migration.py",
+        "paths": [
+          "tests/m3_data_governance/test_hierarchy_summary.py",
+          "tests/m3_data_governance/test_hierarchy_migration.py"
+        ]
+      },
+      "source_globs": [
+        "m3_data_governance/hierarchy/**/*.py"
+      ]
+    },
+    {
+      "component_id": "m3_data_governance.provenance",
+      "module": "m3_data_governance",
+      "change_reason": "提供只读四元出处溯源与参考原文回读状态，不改写任何源记录或关系账本。",
+      "public_entry": {
+        "python": "m3_data_governance.provenance",
+        "typescript": null
+      },
+      "declared_dependencies": {
+        "components": [
+          "m1_memory_core.storage",
+          "m1_memory_core.retrieval"
+        ],
+        "external": []
+      },
+      "tests": {
+        "command": "python -m unittest tests/m3_data_governance/test_provenance.py tests/m1_memory_core/test_original_log_p_links.py",
+        "paths": [
+          "tests/m3_data_governance/test_provenance.py",
+          "tests/m1_memory_core/test_original_log_p_links.py"
+        ]
+      },
+      "source_globs": [
+        "m3_data_governance/provenance/**/*.py"
       ]
     }
   ]

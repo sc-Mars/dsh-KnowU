@@ -55,6 +55,15 @@ def _has_user_confirmation(evidence: Any) -> bool:
     return False
 
 
+def _is_term_shell(node: Any) -> bool:
+    """Empty-body vocabulary shells written by term write-back are not knowledge."""
+
+    return (
+        str(getattr(node, "source_kind", "") or "") == "retrieval_event"
+        and not str(getattr(node, "body", "") or "").strip()
+    )
+
+
 class MemoryTools:
     """Read/write/list tool handlers over M1 storage and the M2 write policy."""
 
@@ -66,6 +75,9 @@ class MemoryTools:
         data_root: str | Path,
         parameters: ParameterStore,
         model_controls: Any | None = None,
+        *,
+        candidate_service: Any | None = None,
+        post_write_hook: Any | None = None,
     ) -> None:
         self._engine = engine
         self._write = write_service
@@ -73,6 +85,8 @@ class MemoryTools:
         self._data_root = Path(data_root)
         self._parameters = parameters
         self._model_controls = model_controls
+        self._candidate_service = candidate_service
+        self._post_write_hook = post_write_hook
         self._note_limiter = NoteWriteLimiter()
 
     # ------------------------------------------------------------------ note-taking gates
@@ -111,7 +125,15 @@ class MemoryTools:
         for scene in self._engine.scenes.list():
             if scope is not None and scene.scene_id not in scope:
                 continue
-            nodes = self._engine.nodes.list(status="active", scene_id=scene.scene_id, exclude_anchors=True)
+            nodes = [
+                node
+                for node in self._engine.nodes.list(
+                    effective_status="active",
+                    scene_id=scene.scene_id,
+                    exclude_anchors=True,
+                )
+                if not _is_term_shell(node)
+            ]
             projects.append(
                 {
                     "project_id": scene.scene_id,
@@ -198,18 +220,40 @@ class MemoryTools:
         # nodes; explicit status=archived is the only way to list archived nodes.
         # Explicit status values (active/superseded/archived/proposed/rejected) stay
         # exactly as requested.
+        # v5.1 effective status view: default lists effective-active nodes only
+        # (stored active and not superseded by an active supersede edge);
+        # explicit superseded/archived/rejected use the derived effective state.
+        effective_filter: str | None = "active"
+        raw_status: str | None = None
+        if status_filter in ("active", "superseded", "archived", "rejected"):
+            effective_filter = status_filter
+        elif status_filter is not None:
+            effective_filter = None
+            raw_status = status_filter
         gathered = []
         for scope_scene in scope:
-            gathered.extend(
-                self._engine.nodes.list(
-                    status=status_filter, scene_id=scope_scene, exclude_anchors=True
+            if effective_filter is not None:
+                gathered.extend(
+                    node
+                    for node in self._engine.nodes.list(
+                        effective_status=effective_filter,
+                        scene_id=scope_scene,
+                        exclude_anchors=True,
+                    )
+                    if not _is_term_shell(node)
                 )
-            )
+            else:
+                gathered.extend(
+                    node
+                    for node in self._engine.nodes.list(
+                        status=raw_status,
+                        scene_id=scope_scene,
+                        exclude_anchors=True,
+                    )
+                    if not _is_term_shell(node)
+                )
         matching = sorted(gathered, key=lambda node: (node.created_at, node.id))
-        if status_filter is None:
-            visible = [node for node in matching if node.status != "archived"]
-        else:
-            visible = list(matching)
+        visible = list(matching)
         # Facet counts share the same snapshot as the list (single storage read) and
         # aggregate over the scene/status scope ignoring the type filter itself.
         counts: dict[str, int] = {}
@@ -264,18 +308,43 @@ class MemoryTools:
         ] if isinstance(raw_scope, (list, tuple)) else []
         if scene_filter is not None and scene_filter not in scope:
             scope = [scene_filter]
-        active_all = []
         if scope:
-            for scope_scene in scope:
-                active_all.extend(
-                    self._engine.nodes.list(status="active", scene_id=scope_scene)
-                )
+            stat_scenes: list[str] = sorted(set(scope))
         elif scene_filter is not None:
-            active_all = list(self._engine.nodes.list(status="active", scene_id=scene_filter))
+            stat_scenes = [scene_filter]
         else:
             # Direct facade use without trusted context keeps the global view;
             # the MCP dispatcher always resolves a caller scene scope first.
-            active_all = list(self._engine.nodes.list(status="active"))
+            stat_scenes = [scene.scene_id for scene in self._engine.scenes.list()]
+        active_all = []
+        superseded_count = 0
+        archived_count = 0
+        for scope_scene in stat_scenes:
+            active_all.extend(
+                node
+                for node in self._engine.nodes.list(
+                    effective_status="active", scene_id=scope_scene
+                )
+                if not _is_term_shell(node)
+            )
+            superseded_count += len(
+                [
+                    node
+                    for node in self._engine.nodes.list(
+                        effective_status="superseded", scene_id=scope_scene
+                    )
+                    if not _is_term_shell(node)
+                ]
+            )
+            archived_count += len(
+                [
+                    node
+                    for node in self._engine.nodes.list(
+                        effective_status="archived", scene_id=scope_scene
+                    )
+                    if not _is_term_shell(node)
+                ]
+            )
         anchor_nodes = sum(1 for node in active_all if str(node.id).startswith(_ANCHOR_ID_PREFIX))
         active_total = len(active_all)
         knowledge = [
@@ -286,17 +355,59 @@ class MemoryTools:
         for node in knowledge:
             bucket = _type_bucket(node.type)
             type_counts[bucket] = type_counts.get(bucket, 0) + 1
+        edge_states = {"active": 0, "archived": 0, "revoked": 0}
+        edge_count = 0
+        try:
+            for edge in self._engine.edges.list():
+                edge_count += 1
+                state = getattr(edge, "effective_state", None) or getattr(edge, "status", "active")
+                if bool(getattr(edge, "revoked", False)) and state != "revoked":
+                    state = "revoked"
+                if state not in edge_states:
+                    state = "active"
+                edge_states[state] += 1
+        except Exception:  # noqa: BLE001 - additive edge stats never break status
+            pass
+        candidate_count = 0
+        if self._candidate_service is not None:
+            try:
+                if stat_scenes:
+                    candidate_count = sum(
+                        int(self._candidate_service.candidate_count(scene_id=scope_scene))
+                        for scope_scene in stat_scenes
+                    )
+                else:
+                    candidate_count = int(self._candidate_service.candidate_count())
+            except Exception:  # noqa: BLE001
+                candidate_count = 0
+        g_t: dict[str, Any] = {}
+        feedback_stats_payload: dict[str, Any] = {}
+        stats_scene = stat_scenes[0] if len(stat_scenes) == 1 else None
+        try:
+            from m2_memory_policy.feedback import compute_g_t, feedback_stats
+
+            g_t = dict(compute_g_t(self._engine, scene_id=stats_scene))
+            feedback_stats_payload = dict(feedback_stats(self._engine, scene_id=stats_scene))
+        except Exception:  # noqa: BLE001 - additive observability only
+            pass
         result = {
             "card_count": knowledge_nodes,
             "knowledge_nodes": knowledge_nodes,
             "anchor_nodes": anchor_nodes,
+            "anchor_count": anchor_nodes,
             "active_total": active_total,
+            "superseded_count": superseded_count,
+            "archived_count": archived_count,
+            "edge_count": edge_count,
+            "edge_states": edge_states,
             "type_counts": {key: type_counts[key] for key in sorted(type_counts)},
             "project_count": len(scope)
             if scope
             else len(self._engine.scenes.list()),
             "conflict_count": 0,
-            "candidate_count": 0,
+            "candidate_count": candidate_count,
+            "g_t": g_t,
+            "feedback_stats": feedback_stats_payload,
             "storage_state": "ok",
         }
         controls = self._model_controls
@@ -312,12 +423,7 @@ class MemoryTools:
 
     # ------------------------------------------------------------------ writes
     def save_memory(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
-        if str(arguments.get("write_state") or "confirmed") == "proposed":
-            raise ToolError(
-                "internal_error",
-                "write_state=proposed 尚未接入候选确认管线（V1 写入策略仅持久化 active 节点）",
-                details={"capability": "write_state.proposed"},
-            )
+        proposed = str(arguments.get("write_state") or "confirmed") == "proposed"
         scene = arguments.get("scene_id") or arguments.get("project_id")
         if not isinstance(scene, str) or not scene.strip():
             raise ToolError("invalid_argument", "save_memory 需要 scene_id（或兼容键 project_id）")
@@ -367,6 +473,27 @@ class MemoryTools:
             request["type"] = raw_type.strip()
         if isinstance(arguments.get("duplicate_decision"), Mapping):
             request["duplicate_decision"] = dict(arguments["duplicate_decision"])
+        if proposed:
+            if self._candidate_service is None:
+                raise ToolError(
+                    "internal_error",
+                    "候选服务尚未装配（write_state=proposed 需要 CandidateService）",
+                    details={"capability": "candidate_service"},
+                )
+            receipt = self._candidate_service.capture_from_write_request(
+                request,
+                actor=self._actor,
+                scene_id=scene,
+                session_id=arguments.get("__session_id"),
+            )
+            result = dict(receipt)
+            result.setdefault("ok", True)
+            result.setdefault("status", "pending")
+            result.setdefault("write_state", "proposed")
+            result.setdefault("title", request["title"])
+            result.setdefault("node_id", None)
+            result.setdefault("card_id", None)
+            return result
         proactive = source_kind == "agent"
         note_settings = None
         if proactive:
@@ -445,6 +572,11 @@ class MemoryTools:
                 session_id=arguments.get("__session_id"),
                 turn_id=arguments.get("__turn_id"),
             )
+        if self._post_write_hook is not None:
+            try:
+                self._post_write_hook(arguments, request, result)
+            except Exception:  # noqa: BLE001 - post-write consolidation never blocks the write
+                _LOGGER.warning("post-write consolidation hook failed", exc_info=False)
         return result
 
     def update_memory(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -496,7 +628,7 @@ class MemoryTools:
             patch,
             expected_revision=expected_revision,
             actor=self._actor,
-            duplicate_decision=dict(decision) if isinstance(decision, Mapping) else None,
+            duplicate_decision=decision,
         )
         return self._write_output(receipt, legacy={"card_id": node_id})
 

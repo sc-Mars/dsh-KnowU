@@ -108,29 +108,33 @@ class V5DocsAlignmentTests(unittest.TestCase):
         unwired = {
             "add_relation",
             "clear_memory",
-            "consolidate",
             "delete_scene",
             "export_memory",
             "import_memory",
-            "label_confirm",
-            "label_pending",
-            "label_submit",
             "promote_memory",
             "reject_memory",
             "rename_scene",
             "set_scene_archived",
-            "maintenance_preview",
-            "maintenance_apply",
-            "maintenance_rollback",
-            "memory_merge",
-            "memory_split",
-            "memory_duplicate_check",
             "rename_project",
             "delete_project",
             "set_project_archived",
         }
         for name in unwired:
             self.assertIn("未接线占位", self.catalog.get(name).description, name)
+        for name in (
+            "consolidate",
+            "label_confirm",
+            "label_pending",
+            "label_submit",
+            "maintenance_preview",
+            "maintenance_apply",
+            "maintenance_rollback",
+            "memory_merge",
+            "memory_split",
+            "memory_duplicate_check",
+            "log_search",
+        ):
+            self.assertNotIn("未接线占位", self.catalog.get(name).description, name)
 
     def test_public_docs_have_no_legacy_promises_or_stale_defaults(self) -> None:
         doc_paths = [
@@ -164,28 +168,35 @@ class V5DocsAlignmentTests(unittest.TestCase):
     def test_release_status_matches_public_release_and_verified_first_run(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for needle in (
-            "**v5.0.1 尚未发布**",
-            "当前 npm latest 为 `dsh-knowu@5.0.0`",
+            "**v5.1.0 尚未发布**",
+            "当前 npm latest 为 `dsh-knowu@5.0.1`",
             "ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传",
             "v5.0.1 的 runtime manifest 主源已修正为 `scMars`",
             "v5.0.0 已发布清单仍是旧地址",
             "GitHub Release 保底源",
-            "真实公网/无缓存首启验证已完成（v5.0.1 候选包 rc1/rc2、隔离环境）",
+            "真实公网/无缓存首启验证已完成（v5.1.0 实现的工作树候选包、隔离环境）",
             "首条真实 headless 会话消息在 runtime 尚未下载时即时回复",
             "约 10 秒",
             "约 21 分钟",
             "超过 5 分钟预热阈值仍保持 `warming`",
             "网页界面“下载中发送+停止按钮”未直接实测",
             "候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测",
+            "工具 32",
+            "真实 dev Web 完成 3 个会话、30 次记忆工具调用与 3 次真实用户停止",
             "5.0.0 对照",
             "npm 包名 `dsh-knowu` 可直接填",
+            "v5.1.0 已知限制",
         ):
             self.assertIn(needle, readme, needle)
         for stale in (
             "真实公网安装与干净机首次启动尚未验证",
+            "v5.0.1 尚未发布",
+            "v5.1.0 已发布",
+            "v5.1.0 为当前版本",
             "v5.0.1 已发布",
             "v5.0.1 为当前补丁版本",
             "`dsh-knowu@5.0.0` 已发布到 npm（latest）",
+            "当前 npm latest 为 `dsh-knowu@5.0.0`",
             "插件尚未发布到 npm",
             "当前请使用上面的仓库地址",
             "本次未更新",
@@ -193,10 +204,26 @@ class V5DocsAlignmentTests(unittest.TestCase):
         ):
             self.assertNotIn(stale, readme, stale)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertRegex(changelog, re.compile(r"^## 5\.1\.0 – 2027-01-01$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.0\.1 – 2026-12-31$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.0\.0 – 2026-12-31$", re.M))
+        self.assertLess(changelog.index("## 5.1.0"), changelog.index("## 5.0.1"))
         self.assertLess(changelog.index("## 5.0.1"), changelog.index("## 5.0.0"))
         for needle in (
+            "V2 完整记忆范围",
+            "替代（supersede）",
+            "原子回滚",
+            "零删除",
+            "反馈账本",
+            "T1–T7",
+            "静默归零/恢复",
+            "候选队列与持久巩固",
+            "四类检索",
+            "L0–L3",
+            "已知限制与验证边界",
+            "46 PASS / 9 PASS_WITH_EXCEPTION / 0 FAIL",
+            "973 项 OK（skipped=1）",
+            "295 个成员",
             "首条真实 headless 会话消息即时回复",
             "约 10 秒",
             "约 21 分钟",
@@ -206,20 +233,23 @@ class V5DocsAlignmentTests(unittest.TestCase):
         ):
             self.assertIn(needle, changelog, needle)
         self.assertNotIn("真实无缓存首次启动 E2E 尚未完成", changelog)
+        self.assertNotIn("## 5.1.0 – 未发布", changelog)
         common_status = (
-            "**v5.0.1 尚未发布**",
-            "当前 npm latest 为 `dsh-knowu@5.0.0`",
+            "**v5.1.0 尚未发布**",
+            "当前 npm latest 为 `dsh-knowu@5.0.1`",
             "ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传",
             "v5.0.1 的 runtime manifest 主源已修正为 `scMars`",
             "v5.0.0 已发布清单仍是旧地址",
             "GitHub Release 保底源",
-            "真实公网/无缓存首启验证已完成（v5.0.1 候选包 rc1/rc2、隔离环境）",
+            "真实公网/无缓存首启验证已完成（v5.1.0 实现的工作树候选包、隔离环境）",
             "首条真实 headless 会话消息在 runtime 尚未下载时即时回复",
             "约 10 秒",
             "约 21 分钟",
             "超过 5 分钟预热阈值仍保持 `warming`",
             "网页界面“下载中发送+停止按钮”未直接实测",
             "候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测",
+            "工具 32",
+            "真实 dev Web 完成 3 个会话、30 次记忆工具调用与 3 次真实用户停止",
         )
         for rel in ("README.md", "docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
@@ -227,11 +257,15 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 self.assertIn(needle, text, f"{rel}: {needle}")
         for rel in ("docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("当前 npm latest 为 `dsh-knowu@5.0.0`", text, rel)
+            self.assertIn("当前 npm latest 为 `dsh-knowu@5.0.1`", text, rel)
+            self.assertIn("v5.1.0 尚未发布", text, rel)
             for stale in (
                 "真实公网安装与干净机首次启动尚未验证",
+                "v5.0.1 尚未发布",
+                "v5.1.0 已发布",
                 "v5.0.1 为当前补丁版本",
                 "v5.0.1 已发布",
+                "当前 npm latest 为 `dsh-knowu@5.0.0`",
                 "npm 尚未发布",
                 "npm 包尚未发布",
                 "插件尚未发布到 npm",
@@ -251,6 +285,9 @@ class V5DocsAlignmentTests(unittest.TestCase):
             for stale in (
                 "待发布后验证",
                 "待发布上传后验证",
+                "v5.0.1 尚未发布",
+                "v5.1.0 已发布",
+                "当前 npm latest 为 `dsh-knowu@5.0.0`",
                 "npm 尚未发布",
                 "npm 包尚未发布",
                 "插件尚未发布到 npm",
@@ -274,6 +311,20 @@ class V5DocsAlignmentTests(unittest.TestCase):
             self.assertIn(needle, m5_readme, needle)
         notice = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
         self.assertNotIn("before any public distribution", notice)
+        for rel in ("README.md", "CHANGELOG.md", "docs/user-guide.md", "plugin/user-guide.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            for needle in (
+                "capture.log_layer=true",
+                "合并/拆分",
+                "L1",
+                "两事务",
+                "多指针",
+                "8 个连续无标点",
+            ):
+                self.assertIn(needle, text, f"{rel}: {needle}")
+        for rel in ("README.md", "docs/user-guide.md", "plugin/user-guide.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("5 类", text, rel)
 
     def test_modelscope_runtime_namespace_is_scmars_and_github_owner_is_unchanged(self) -> None:
         manifest = json.loads((ROOT / "config" / "runtime_manifest.json").read_text(encoding="utf-8"))
@@ -387,7 +438,7 @@ class V5DocsAlignmentTests(unittest.TestCase):
 
     def test_public_docs_engine_source_count_matches_bundled_files(self) -> None:
         count = len(bundled_engine_files())
-        self.assertEqual(count, 174)
+        self.assertEqual(count, 233)
         for rel in ("README.md", "docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn(f"{count} 个文件", text, rel)
