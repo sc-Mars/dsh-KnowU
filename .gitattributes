@@ -1,0 +1,4 @@
+# Frozen SQL contracts (migration catalog and reference DDL) are hashed
+# byte-for-byte against LF content. Force LF checkout so Windows checkouts
+# with core.autocrlf=true match Linux/macOS.
+*.sql text eol=lf

@@ -165,6 +165,24 @@ class SchemaMigrationTests(unittest.TestCase):
             migrated.close()
             reference.close()
 
+    def test_frozen_sql_contracts_use_lf_line_endings(self):
+        # Migration checksums are SHA-256 over exact LF bytes (FROZEN_CHECKSUMS).
+        # Root .gitattributes keeps these SQL contracts LF even on Windows
+        # checkouts where core.autocrlf=true; CRLF here means that contract broke.
+        paths = [
+            *sorted((ROOT / "m1_memory_core" / "storage" / "migrations").glob("*.sql")),
+            ROOT / "spec" / "archive-governance.segments.sql",
+            ROOT / "spec" / "memory-storage.ddl.sql",
+        ]
+        self.assertEqual(len(paths), 7)
+        for path in paths:
+            raw = path.read_bytes()
+            self.assertEqual(
+                raw.count(b"\r"),
+                0,
+                f"{path.relative_to(ROOT).as_posix()} must use LF line endings; check .gitattributes",
+            )
+
     def test_fresh_bank_runs_0001_to_0005_with_backup_report_and_idempotent_reopen(self):
         report = self.migrator().migrate()
         self.assertEqual(report.status, "success")
