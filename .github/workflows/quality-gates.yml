@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: quality-gates-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   quality-gates:
     runs-on: ubuntu-latest
@@ -15,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -40,6 +46,30 @@ jobs:
       - name: Build Python wheel
         run: uv build --out-dir ci-dist
 
+      - name: Wheel install and import smoke
+        run: |
+          set -euo pipefail
+          WHEEL_VENV="$(mktemp -d "${RUNNER_TEMP:-/tmp}/knowu-wheel-venv.XXXXXX")"
+          trap 'rm -rf "$WHEEL_VENV"' EXIT
+          python -m venv "$WHEEL_VENV"
+          "$WHEEL_VENV/bin/python" -m pip install --disable-pip-version-check --no-deps --no-index ci-dist/*.whl
+          "$WHEEL_VENV/bin/python" - <<'PY'
+          from m2_memory_policy.parameters import ParameterStore
+          from m4_channels_hosts.mcp import ToolCatalog
+          import composition
+          import m1_memory_core.storage
+          import m3_data_governance.archive
+          import m4_channels_hosts.http
+          import m5_platform.runtime
+          params = ParameterStore()
+          try:
+              names = ToolCatalog.load(params).names()
+              assert names, 'empty tool catalog loaded from installed wheel'
+              print(f'installed wheel smoke ok: {len(names)} tool names')
+          finally:
+              params.close()
+          PY
+
       - name: Python unit tests
         run: python -m unittest discover -s tests -t .
 
@@ -47,22 +77,37 @@ jobs:
         run: node scripts/generate_plugin_generated.mjs --check
 
       - name: Plugin Node tests
-        run: node --test "tests/plugin/*.test.mjs"
+        run: node --test --test-timeout=60000 tests/plugin/*.test.mjs
 
       - name: Package member check
         run: |
           npm pack --dry-run --json > pack.json
-          node -e "
+          node - <<'NODE'
           const fs = require('node:fs');
+          const path = require('node:path');
           const p = JSON.parse(fs.readFileSync('pack.json', 'utf8'))[0];
           const files = p.files.map(f => f.path);
           const required = ['package.json','index.mjs','bin/knowu-mcp.mjs','bin/dsh-knowu-access.mjs','plugin/generated/stable-core.mjs','plugin/generated/parameters.mjs','plugin/lib/runtime-bootstrap.mjs','plugin/user-guide.md','cordis.patch.yml','config/runtime_manifest.json','model_manifest.json','docs/install.md','docs/user-guide.md','README.md'];
           const missing = required.filter(f => !files.includes(f));
           if (missing.length) { console.error('missing package members:', missing); process.exit(1); }
-          const forbidden = files.filter(f => /(^|\/)(evidence|release)\//.test(f) || /(^|\/)(docs\/(architecture|reports|gates|contracts|verification|acceptance))/.test(f));
+          const forbidden = files.filter(f => /(^|\/)(evidence|release)\//.test(f) || /(^|\/)(docs\/(architecture|reports|gates|contracts|verification|acceptance))/.test(f) || /(^|\/)(tests|__pycache__)\//.test(f) || /\.(pyc|pyo)$/.test(f));
           if (forbidden.length) { console.error('forbidden package members:', forbidden); process.exit(1); }
-          console.log('package members ok:', files.length, 'files,', p.size, 'bytes packed');
-          "
+          const engineRoots = ['common', 'composition', 'm1_memory_core', 'm2_memory_policy', 'm3_data_governance', 'm4_channels_hosts', 'm5_platform'];
+          const engineFiles = [];
+          function walk(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (['__pycache__', 'node_modules', '.venv'].includes(entry.name)) continue;
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) { walk(full); continue; }
+              if (/\.(py|sql)$/.test(entry.name)) engineFiles.push(full.split(path.sep).join('/'));
+            }
+          }
+          for (const root of engineRoots) walk(root);
+          engineFiles.push('m2_memory_policy/parameters/registry.json', 'm4_channels_hosts/mcp/tool_specs.json');
+          const missingEngine = engineFiles.filter(f => !files.includes(f));
+          if (missingEngine.length) { console.error('missing engine package members:', missingEngine); process.exit(1); }
+          console.log('package members ok:', files.length, 'files,', p.size, 'bytes packed,', engineFiles.length, 'engine files');
+          NODE
 
   readme-sync:
     name: README / docs sync
@@ -98,3 +143,41 @@ jobs:
           else
             python scripts/check_readme_sync.py --static-only
           fi
+
+  windows-python311:
+    name: Windows / Python 3.11 regression
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Show toolchain
+        shell: bash
+        run: |
+          python --version
+          node --version
+
+      - name: Python unit tests
+        shell: bash
+        run: python -m unittest discover -s tests -t .
+
+      - name: Generated plugin modules are fresh
+        shell: bash
+        run: node scripts/generate_plugin_generated.mjs --check
+
+      - name: Plugin Node tests
+        shell: bash
+        run: node --test --test-timeout=60000 tests/plugin/*.test.mjs

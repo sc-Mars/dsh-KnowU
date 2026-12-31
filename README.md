@@ -274,6 +274,8 @@ python -m scripts.generate_parameter_reference  # registry.json -> docs/referenc
 
 只读冷启动冒烟：`python -m composition --config config/app.example.json --selfcheck`。
 
+CI（`.github/workflows/quality-gates.yml`）在 Linux（Python 3.12）与 Windows（Python 3.11，接近便携运行时版本）各跑一遍全量 Python/Node 测试与生成物检查；Linux 另校验依赖 lock、wheel 安装导入冒烟与 npm 包成员（含引擎源码/数据）。同一分支上的旧 PR 运行会被自动取消，`main` 上的验证运行不互相取消。
+
 ### 文档同步检查（改代码前先看）
 
 改到**用户可见面**（`index.mjs`、`plugin/`、`bin/`、`config/`、`cordis.patch.yml`、`locale/`、引擎包
