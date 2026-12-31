@@ -68,7 +68,12 @@ class RuntimeProvisionerTests(unittest.TestCase):
         provisioner = self._provisioner()
         installation = provisioner.ensure_installed()
         self.assertEqual(installation.root, self.install_root / "3.12.7-1")
-        self.assertEqual(installation.python_executable, installation.root / "python" / "python.exe")
+        # ArtifactVerifier resolves paths (on Windows this expands 8.3 short
+        # names such as RUNNER~1), so compare the resolved interpreter path.
+        self.assertEqual(
+            installation.python_executable,
+            (installation.root / "python" / "python.exe").resolve(),
+        )
         self.assertEqual(installation.python_executable.read_bytes(), self.files["python/python.exe"])
         self.assertEqual((installation.root / "lib" / "site.py").read_bytes(), self.files["lib/site.py"])
         self.assertEqual(installation.platform, PLATFORM)

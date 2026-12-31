@@ -103,7 +103,9 @@ def _sha256_text(text: str) -> str:
 
 
 def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    # Hash LF-normalized text so snapshots are identical on Windows checkouts
+    # (core.autocrlf=true checks out CRLF) and Linux/macOS checkouts (LF).
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def _utc_now_iso() -> str:

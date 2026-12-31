@@ -85,7 +85,9 @@ def render_from_ct03(document: dict[str, Any], params: Any = None) -> str:
 
 
 def build_module_source() -> str:
-    raw = CT03_PATH.read_bytes()
+    # Hash LF-normalized source bytes so SOURCE_CT03_SHA256 is identical on
+    # Windows checkouts (core.autocrlf=true => CRLF) and Linux/macOS (LF).
+    raw = CT03_PATH.read_bytes().replace(b"\r\n", b"\n")
     document = json.loads(raw.decode("utf-8"))
     stable = document["stable_core"]
     sections = _static_sections(document)
