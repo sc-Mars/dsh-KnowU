@@ -150,6 +150,36 @@ test("injection controller requests search.result.top_k (not max_titles) so gati
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("injection controller deferCommit leaves dedupe/counters untouched until commit()", async () => {
+  const dir = path.join(process.env.TEMP || process.env.TMP || ".", `knowu-inj-defer-${process.pid}-${Date.now()}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const paramsPath = path.join(dir, "params.json");
+  fs.writeFileSync(paramsPath, JSON.stringify({ schema_version: 1, overrides: {} }));
+  const params = createParams({ overridesFile: paramsPath });
+  const controller = createInjectionController({
+    paths: { portFile: "unused", tokenFile: "unused", serverSessionId: "dsh-test" },
+    params,
+    dependencies: {
+      callInternalRetrievalQuery: async () => ({
+        query_id: "qid_defer",
+        matches: [{ node_id: "node:1", title: "部署规范", source_category: "user_direct", score: 9 }],
+      }),
+    },
+  });
+  const first = await controller.injectForStep({ sessionId: "s-defer", workspacePath: "C:\\Work\\Demo", seed: "查询", turn: 1, deferCommit: true });
+  assert.ok(first && typeof first.commit === "function", "deferred result carries a commit callback");
+  assert.deepEqual(controller.sessionCounts("s-defer"), { injected: 0, sourceSkipped: 0, dedupeSkipped: 0 });
+  // Not committed yet: the same title is still selectable (a skipped/aborted
+  // step must not suppress it on the next turn).
+  const retry = await controller.injectForStep({ sessionId: "s-defer", workspacePath: "C:\\Work\\Demo", seed: "查询", turn: 1, deferCommit: true });
+  assert.ok(retry && retry.entries.length === 1);
+  first.commit();
+  assert.deepEqual(controller.sessionCounts("s-defer"), { injected: 1, sourceSkipped: 0, dedupeSkipped: 0 });
+  const deduped = await controller.injectForStep({ sessionId: "s-defer", workspacePath: "C:\\Work\\Demo", seed: "查询", turn: 2, deferCommit: true });
+  assert.equal(deduped, null, "committed titles are deduped for later turns");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("injection controller → engine query exposure → memory_feedback attribution bridge (MCP session shared)", async () => {
   const overrides = {
     "inject.source_allow": ["user_direct", "user_confirmed", "agent_inferred"],

@@ -1,6 +1,6 @@
 {
   "name": "dsh-knowu",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "description": "KnowU v5 DSH plugin: local-first memory engine bundle (managed prompt block, MCP stdio proxy, single-instance reuse)",
   "license": "AGPL-3.0-only",
   "author": "KnowU contributors",

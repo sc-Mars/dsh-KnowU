@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dsh-knowu"
-version = "5.0.0"
+version = "5.0.1"
 description = "KnowU v5 rewrite: local-first personal memory and knowledge service"
 license = "AGPL-3.0-only"
 requires-python = ">=3.11"

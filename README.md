@@ -19,7 +19,9 @@ KnowU 的 v5 版本：面向 DeepSeek Harness（DSH）的**本地优先长期记
 | 磁盘 | 首次运行约需 1.35GB 运行时（归档约 258MiB / 270MB + 解压约 906MB + 256MiB 预留）与约 2.3GB 模型，建议预留约 3.5GB 以上空闲 |
 | 网络 | 首次安装/启动需要联网下载便携运行时与嵌入模型；之后仅按需访问白名单源 |
 
-> **v5.0.0 发布状态**：`dsh-knowu@5.0.0` 已发布到 npm（latest）；GitHub Release v5.0.0 已上线（含运行时 zip 等资产）。ModelScope 运行时数据集（`sc-Mars/knowu-runtime`）尚未上传，runtime manifest 主源待就绪，当前首次运行时会回退 GitHub Release 保底源。真实公网安装与干净机首次启动尚未验证。
+> **发布状态**：**v5.0.1 尚未发布**（可用版本与 npm latest 以 npm registry 与 GitHub Release 为准；当前 npm latest 为 `dsh-knowu@5.0.0`，v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源）；v5.0.1 的 runtime manifest 主源已修正为 `scMars`。ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载）。**真实公网/无缓存首启验证已完成（v5.0.1 候选包 rc1/rc2、隔离环境）**：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞；rc2 从 ModelScope 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、完成后自动 `ready`（无需 retry）；selfcheck 三项 ok、工具 21。网页界面“下载中发送+停止按钮”未直接实测（由 headless 真实会话与自动化 abort/停止语义测试覆盖）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
+
+> **5.0.0 对照**：npm 5.0.0 在默认 10 秒连接超时下首次公网下载可能失败；调大 `model.embedding.connect_timeout_ms` 后可经 GitHub Release 保底源完成首启（runtime 约 30 分钟、模型 ready、自检通过），但其主源旧 `sc-Mars` 地址 404、默认 10 秒超时过紧且仍会卡首条消息，建议升级 v5.0.1。
 
 ## 安装
 
@@ -41,7 +43,7 @@ github:sc-Mars/dsh-KnowU
 ```
 
 - 仓库根目录即插件本身，**不要**追加 `#path:` 子目录写法；
-- npm 包 `dsh-knowu@5.0.0`（latest）已发布，可直接填包名 `dsh-knowu`；也可使用上面的仓库地址。
+- npm 包名 `dsh-knowu` 可直接填；当前 npm latest 为 `dsh-knowu@5.0.0`，v5.0.1 尚未发布（可用版本以 npm registry 为准）；也可使用上面的仓库地址。
 
 ### 方式三：通过自定义插件索引发现
 
@@ -53,7 +55,7 @@ git+https://github.com/sc-Mars/dsh-KnowU.git
 
 这是 DSH 插件市场支持的 Git 索引源写法（读取默认分支根目录 `index.json`）；也可填直接索引 JSON 地址
 `https://raw.githubusercontent.com/sc-Mars/dsh-KnowU/main/index.json`。仓库首页 `https://github.com/sc-Mars/dsh-KnowU`
-是 HTML 页面、不是有效索引源。`index.json` 随仓库提供，其中 v5.0.0 条目的 `source.commit`/`publishTimestamp` 以仓库当前文件为准。
+是 HTML 页面、不是有效索引源。`index.json` 随仓库提供，其中各版本条目的 `source.commit`/`publishTimestamp` 以仓库当前文件为准。
 
 ### 本地 / 开发安装
 
@@ -64,7 +66,7 @@ git+https://github.com/sc-Mars/dsh-KnowU.git
 npm pack
 
 # 用官方 CLI 安装到目标 profile（tgz 绝对路径、解包后的目录或 link:<目录> 均可）
-dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.0.0.tgz
+dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.0.1.tgz
 ```
 
 安装后确认该 profile 的 `package.json` 中 `dsh.profile.bundles` 包含 `dsh-knowu`，并在
@@ -94,10 +96,10 @@ Agent 应执行：
 插件加载后会自动确保引擎运行；首次启动会按 `config/runtime_manifest.json` 校验大小、SHA-256 与逐文件清单后：
 
 1. 从插件清单配置的公网 HTTPS 源下载 **约 258MiB（270MB）** 的便携运行时归档（按序回退：主源为 ModelScope 公开数据集
-   `https://www.modelscope.cn/datasets/sc-Mars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip`，
+   `https://www.modelscope.cn/datasets/scMars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip`，
    失败后回退 GitHub Releases 资产
    `https://github.com/sc-Mars/dsh-KnowU/releases/download/v5.0.0/knowu-runtime-5.0.0-win-x64.zip`；
-   请求携带 `User-Agent: dsh-knowu/5.0.0`）。归档**仅含第三方运行环境**（嵌入式 Python 3.11.9 与 CPU
+   请求携带 `User-Agent: dsh-knowu/5.0.1`）。归档**仅含第三方运行环境**（嵌入式 Python 3.11.9 与 CPU
    torch / sentence-transformers / transformers 等第三方依赖，共 26,824 个文件，不含 KnowU 源码）；校验归档
    SHA-256 与逐文件清单后解压到 `{DSH_HOME}\knowu\runtime\<runtime-version>\`（当前版本号后缀 `-2`）；
 2. 解压校验通过后、启动引擎前，插件把**随包自带**的 Python 引擎源码（`common/`、`composition/`、
@@ -111,16 +113,16 @@ Agent 应执行：
    （`model.embedding.sources` 可配置）。ModelScope 的直链是 `/models/{model_id}/resolve/master/{path}`，
    由清单的 `source_url_templates` / `source_revisions` 声明；其余源沿用 HF 布局。下载器只在 https 下
    跟随重定向（最多 5 跳），目标主机限配置源主机或同厂商许可 CDN（`*.huggingface.co`、`*.hf.co`、
-   `*.modelscope.cn`、`*.modelscope.ai`），请求统一带 `User-Agent: dsh-knowu/5.0.0`；
-4. 模型不随插件包或运行时归档分发，只下载清单内文件，逐文件校验大小与 SHA-256。
+   `*.modelscope.cn`、`*.modelscope.ai`），请求统一带 `User-Agent: dsh-knowu/5.0.1`；
+4. 模型不随 npm 包、wheel、便携运行时归档或数据集分发，只从上游源下载清单内文件，逐文件校验大小与 SHA-256；上游模型卡/元数据标注 MIT，提供方/版权方 BAAI（北京智源人工智能研究院），详见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
-> **验证状态**：默认三源、CDN 重定向与 ModelScope 直链的真实外网下载尚未实测（待完成真实公网下载验证后更新）；目前只完成本地回环下载管线与各源文件元数据（size/sha256）核验。
+> **验证状态**：已随 v5.0.1 候选包完成无缓存公网首启验证——模型从默认顺序的 hf-mirror 实际下载约 21 分钟、12/12 校验并自动 `ready`（`model-status` 在超过 5 分钟预热阈值时保持 `warming`）；其余模型源、CDN 重定向与 ModelScope 直链未逐一实测，目前只完成本地回环下载管线与各源文件元数据（size/sha256）核验。
 
 磁盘预检：运行时下载前要求可用空间 ≥ 归档大小 + 解压后文件总大小（约 906MB）+ 256MiB 预留（合计约 1.35GB）；
 加上模型约 2.3GB，建议整体预留约 3.5GB 以上空闲。插件包本身（含 JS 插件与 Python 引擎源码）约 2MB 量级。
 
-> **验证状态**：公开分发（ModelScope 主源 + GitHub 保底）与真实外网的首次运行时下载尚未实测（待完成真实公网/干净机首次运行时下载验证后更新）；
-> 当前已完成本地回环下载 → 校验 → 解压 → 引擎导入冒烟与清单一致性验证。
+> **验证状态**：v5.0.1 候选包（rc2）已在隔离环境完成无缓存公网首启：runtime 从 ModelScope `scMars` 主源约 10 秒下载完成（270,011,845B、SHA-256 一致，26,824 文件校验、engine_src 174、引擎启动），模型下载超过 5 分钟后仍为 `warming`、最终自动 `ready`，selfcheck 三项 ok、工具 21，真实会话 save/query/inject 成功；GitHub Release 保底源在 5.0.0 公网首启中实际可用（约 30 分钟）。
+> 验证范围为候选包/隔离环境，不等同于最终 Release 制品在干净 VM 实测；本地回环下载 → 校验 → 解压 → 引擎导入冒烟与清单一致性验证均通过。
 
 **默认落位**：
 
@@ -243,9 +245,11 @@ DSH 保持响应，但引擎启动/语义检索就绪可能需要等待；模型
 - [参数参考](docs/reference/parameters.md)：由参数注册表自动生成的完整参数表。
 - [机器可读契约](spec/README.md)：MCP 工具面、内部 HTTP 路由、提示词块与运行时接口契约快照。
 - [更新日志](CHANGELOG.md)
-- 随包手册：`plugin/user-guide.md`（模型获取与联网例外）。
+- 随包手册：[plugin/user-guide.md](plugin/user-guide.md)（模型获取与联网例外）。
 
 ## 本地开发
+
+在本仓库动手的 Agent 请先读 [AGENTS.md](AGENTS.md)。用户与安装说明以本 README 与 `docs/` 为准。
 
 环境：Python ≥ 3.11（便携运行时为 3.11.9）、Node ≥ 24、uv 与 npm。
 
@@ -270,6 +274,31 @@ python -m scripts.generate_parameter_reference  # registry.json -> docs/referenc
 
 只读冷启动冒烟：`python -m composition --config config/app.example.json --selfcheck`。
 
+### 文档同步检查（改代码前先看）
+
+改到**用户可见面**（`index.mjs`、`plugin/`、`bin/`、`config/`、`cordis.patch.yml`、`locale/`、引擎包
+`common/`+`composition/`+`m1_memory_core/`–`m6_experience/`、`m4_channels_hosts/mcp/tool_specs.json`、
+`m2_memory_policy/parameters/registry.json`、`spec/`、`package.json`、`pyproject.toml`、`model_manifest.json`、
+`components.json`、`index.json`）时，**同一个提交/PR 必须同步更新至少一份公开文档**：`README.md`、
+`CHANGELOG.md`、`docs/**/*.md`、`plugin/user-guide.md`、`spec/README.md` 或 `THIRD_PARTY_NOTICES.md`
+（`docs/` 下图片等非 Markdown 资源不算）。只改 `.github/`、`tests/`、`scripts/`、锁文件/许可证或仅改文档不需要同步文档；
+改名按旧、新路径两侧计入（改名进 `tests/` 等豁免目录同样会触发）。确无文档影响（纯重构/格式化等）时，在**最终进入 main 的提交信息**里写一行
+`Docs-Impact: none — 具体原因`（整行格式，原因至少 4 个字，不照抄占位符；PR 说明不算）。正常推送看本次 head 提交；PR 看 PR 的 head 提交；
+merge/squash 合并时须把该行保留在最终合并/压缩提交信息里，否则合并后的 push 检查会失败。
+
+CI 的 `readme-sync` job 与本地检查跑同一个脚本：
+
+```powershell
+python scripts/check_readme_sync.py                                # 本地：工作区 vs HEAD
+python scripts/check_readme_sync.py --base origin/main --head HEAD # 分支/提交区间（按 merge-base）
+python scripts/check_readme_sync.py --static-only                  # 只查 README 文档索引与相对链接
+python -m unittest tests.test_readme_sync                          # 脚本单测
+```
+
+脚本还会静态校验：README「文档」索引必须覆盖 `docs/**/*.md`、`CHANGELOG.md`、`spec/README.md`、
+`plugin/user-guide.md`，且 README 中的相对链接必须指向存在的文件。失败时会列出触发的路径分组、
+需要核对的文档章节，以及豁免写法。
+
 ## 目录与组件
 
 - `m1_memory_core/`：稳定记忆对象、存储、检索与嵌入端口。
@@ -285,5 +314,5 @@ python -m scripts.generate_parameter_reference  # registry.json -> docs/referenc
 ## 许可
 
 [AGPL-3.0-only](LICENSE)（KnowU 自有 JS 插件与随插件包分发的 Python 引擎源码均为 AGPL-3.0-only）。第三方组件与随运行时归档分发的第三方软件许可见 [NOTICE](NOTICE)、
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 `licenses/`；完整机器可读第三方清单随 Release 资产分发
-（bge-m3 许可再分发口径仍待用户确认）。
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 `licenses/`；完整机器可读第三方清单已随 Release 资产分发。
+BAAI/bge-m3 模型不随 npm 包、wheel、便携运行时归档或数据集分发，由引擎按 `model_manifest.json` 从 hf-mirror、ModelScope、Hugging Face 等上游源下载并校验 12 个文件的大小与 SHA-256；上游模型卡与元数据标注 MIT，提供方/版权方为 BAAI（北京智源人工智能研究院），上游链接见 [Hugging Face](https://huggingface.co/BAAI/bge-m3) 与 [ModelScope](https://www.modelscope.cn/models/BAAI/bge-m3)；若以后随包分发，需保留 MIT 许可与版权声明。

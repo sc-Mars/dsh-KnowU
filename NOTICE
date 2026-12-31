@@ -1,4 +1,4 @@
-KnowU v5.0.0 (DSH plugin package: dsh-knowu)
+KnowU v5.0.1 (DSH plugin package: dsh-knowu)
 Copyright (c) 2026 KnowU contributors
 
 This project is licensed under the GNU Affero General Public License v3.0
@@ -17,8 +17,13 @@ licenses are reproduced in THIRD_PARTY_NOTICES.md and the licenses/ directory:
 - DeepSeek Harness host API compatibility target (MIT, not redistributed;
   license text reproduced in licenses/dsh.LICENSE.txt for attribution)
 
-The BAAI/bge-m3 embedding model is NOT bundled in the plugin package or the
-portable runtime archive. It is downloaded separately by the plugin from the
-configured model sources using model_manifest.json. Its local model-card
-README declares "license: mit"; see THIRD_PARTY_NOTICES.md for the evidence and
-the remaining verification boundary.
+The BAAI/bge-m3 embedding model is NOT bundled in the plugin package, Python
+wheel, portable runtime archive, or any dataset. It is downloaded separately by
+the engine from configured upstream sources (hf-mirror, ModelScope, Hugging Face)
+using model_manifest.json and verified per file (12 files, size and SHA-256).
+Upstream model metadata and the model card declare the MIT license; the
+provider/copyright holder is BAAI (Beijing Academy of Artificial Intelligence,
+北京智源人工智能研究院). Upstream: https://huggingface.co/BAAI/bge-m3 and
+https://www.modelscope.cn/models/BAAI/bge-m3 . If the model is later
+redistributed with a package, preserve the MIT license and copyright notice.
+See THIRD_PARTY_NOTICES.md for details.

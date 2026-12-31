@@ -2,7 +2,7 @@
 
 本文给 DSH Agent 使用：按步骤为用户安装 `dsh-KnowU` 插件并完成接入与自检。任何一步失败都如实报告，不伪造成功。
 
-> **v5.0.0 发布状态**：`dsh-knowu@5.0.0` 已发布到 npm（latest）；GitHub Release v5.0.0 已上线（含运行时 zip 等资产）。ModelScope 运行时数据集尚未上传，runtime manifest 主源待就绪，当前首次运行时会回退 GitHub Release 保底源；真实公网/干净机首启尚未验证。
+> **发布状态**：**v5.0.1 尚未发布**（可用版本与 npm latest 以 npm registry 与 GitHub Release 为准；当前 npm latest 为 `dsh-knowu@5.0.0`，v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源）；v5.0.1 的 runtime manifest 主源已修正为 `scMars`。ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载）。**真实公网/无缓存首启验证已完成（v5.0.1 候选包 rc1/rc2、隔离环境）**：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞；rc2 从 ModelScope 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、完成后自动 `ready`（无需 retry）；selfcheck 三项 ok、工具 21。网页界面“下载中发送+停止按钮”未直接实测（由 headless 真实会话与自动化 abort/停止语义测试覆盖）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
 
 ## 1. 前置检查
 
@@ -21,7 +21,7 @@ github:sc-Mars/dsh-KnowU
 
 - 仓库根目录即插件本身，**不要**追加 `#path:` 子目录；
 - 安装过程需要用户授权时按宿主正常审批流程处理；被拒则停止并报告；
-- 若用户改用 GUI：让用户在「插件 → 添加插件」中填 `github:sc-Mars/dsh-KnowU`，或已发布的 npm 包名 `dsh-knowu`（`dsh-knowu@5.0.0`，latest）；
+- 若用户改用 GUI：让用户在「插件 → 添加插件」中填 `github:sc-Mars/dsh-KnowU`，或 npm 包名 `dsh-knowu`（当前 npm latest 为 `dsh-knowu@5.0.0`，v5.0.1 尚未发布；可用版本以 npm registry 为准）；
 - 也可由用户开启内置实验性「自定义插件索引」并添加索引源 `git+https://github.com/sc-Mars/dsh-KnowU.git`（或直接 JSON 地址 `https://raw.githubusercontent.com/sc-Mars/dsh-KnowU/main/index.json`；仓库首页 URL 不是有效索引源）。
 
 安装完成后确认目标 profile 已加载 `dsh-knowu` 插件（宿主插件管理器生效；必要时由用户重载/重启目标 profile）。

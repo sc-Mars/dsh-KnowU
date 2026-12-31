@@ -458,7 +458,7 @@ class RuntimeManifestValidationTests(unittest.TestCase):
         self.assertEqual(
             target.archive.urls,
             (
-                "https://www.modelscope.cn/datasets/sc-Mars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip",
+                "https://www.modelscope.cn/datasets/scMars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip",
                 "https://github.com/sc-Mars/dsh-KnowU/releases/download/v5.0.0/knowu-runtime-5.0.0-win-x64.zip",
             ),
         )

@@ -184,7 +184,7 @@ export function createInjectionController({ paths, params, dependencies = {} }) 
     return sessions.get(sessionId);
   }
 
-  async function injectForStep({ sessionId, workspacePath, seed, turn }) {
+  async function injectForStep({ sessionId, workspacePath, seed, turn, deferCommit = false }) {
     const policy = policyFromParams(params);
     if (!seed || !String(seed).trim()) return null;
     const normalizedWorkspace = normalizeWorkspacePath(workspacePath);
@@ -225,14 +225,32 @@ export function createInjectionController({ paths, params, dependencies = {} }) 
     }
     const matches = Array.isArray(envelope?.matches) ? envelope.matches : [];
     const selection = selectInjectable(matches, policy, state, turn);
-    state.counts.sourceSkipped += selection.sourceFiltered;
-    state.counts.dedupeSkipped += selection.deduped;
-    if (!policy.visibleEnabled) return null;
+    const commitCounts = () => {
+      state.counts.sourceSkipped += selection.sourceFiltered;
+      state.counts.dedupeSkipped += selection.deduped;
+    };
+    if (!policy.visibleEnabled) {
+      // Hidden mode only feeds the end-of-session summary; there is no visible
+      // injection whose dedupe state could leak into a later turn.
+      commitCounts();
+      return null;
+    }
     const rcpt = envelope?.query_id;
-    if (!rcpt || selection.selected.length === 0) return null;
-    recordInjected(state, selection.selected, turn, policy.maxSeenIds, policy.titleNormalize);
-    state.counts.injected += selection.selected.length;
+    if (!rcpt || selection.selected.length === 0) {
+      if (!deferCommit) commitCounts();
+      return null;
+    }
     const selected = selection.selected;
+    // Session dedupe + counters are the "this step really showed these titles"
+    // commit. With deferCommit the caller invokes commit() only after it has
+    // accepted the result inside its wait/abort budget; a late response that
+    // timed out or was cancelled must never suppress titles in later turns.
+    const commit = () => {
+      commitCounts();
+      recordInjected(state, selected, turn, policy.maxSeenIds, policy.titleNormalize);
+      state.counts.injected += selected.length;
+    };
+    if (!deferCommit) commit();
     const blockText = renderInjectionBlock({ entries: selected, rcpt });
     const binding = normalizedWorkspace;
     const identityLine = binding ? `当前定位：${binding}` : null;
@@ -249,6 +267,7 @@ export function createInjectionController({ paths, params, dependencies = {} }) 
       deduped: selection.deduped,
       truncated_by_budget: selection.truncated,
       retrieval: envelope.retrieval ?? null,
+      ...(deferCommit ? { commit } : {}),
     };
   }
 

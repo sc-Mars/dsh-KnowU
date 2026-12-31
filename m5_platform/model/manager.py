@@ -60,13 +60,23 @@ _PREFERENCES_FILE_NAME = "preferences.json"
 
 
 class _RunHandle:
-    """Per-attempt run marker so a timed-out worker can never overwrite newer state."""
+    """Per-attempt run marker so a timed-out worker can never overwrite newer state.
 
-    __slots__ = ("cancelled", "epoch")
+    ``warmup_started`` separates the unbounded-by-warmup-timeout verification/
+    download phase from the load+probe warmup phase; ``timeout_requested``
+    records that the caller already returned while preparation was still
+    running, so the worker arms the warmup timeout when warmup really starts.
+    """
+
+    __slots__ = ("cancelled", "epoch", "warmup_started", "warmup_started_at", "timeout_requested", "timer")
 
     def __init__(self) -> None:
         self.cancelled = threading.Event()
         self.epoch: int | None = None
+        self.warmup_started = threading.Event()
+        self.warmup_started_at: float | None = None
+        self.timeout_requested = False
+        self.timer: threading.Timer | None = None
 
 
 def _model_slug(model_id: str) -> str:
@@ -345,10 +355,41 @@ class ModelManager:
 
         thread = threading.Thread(target=worker, name="knowu-model-warmup", daemon=True)
         thread.start()
-        thread.join(timeout=timedelta(milliseconds=timeout_ms).total_seconds())
+        timeout_s = timedelta(milliseconds=timeout_ms).total_seconds()
+        # Phase 1: verification + download. First-time download of the 2.3GB
+        # model may legitimately exceed the warmup budget; download requests
+        # already have their own bounded connect/read timeouts and retries, so
+        # the warmup timeout must not turn an active download into a permanent
+        # "failed" state. If preparation exceeds the budget, keep the worker
+        # running and arm the warmup timeout when load/probe actually starts.
+        prepare_deadline = time.monotonic() + timeout_s
+        deferred = False
+        while thread.is_alive() and not run.warmup_started.is_set():
+            remaining = prepare_deadline - time.monotonic()
+            if remaining <= 0:
+                with self._state_lock:
+                    if not run.warmup_started.is_set():
+                        run.timeout_requested = True
+                        deferred = True
+                break
+            run.warmup_started.wait(timeout=min(0.05, remaining))
+        if deferred:
+            # Truthful snapshot: warmup is still in progress (or already
+            # finished); a real failed/ready result will be persisted by the
+            # worker. No cancel, no epoch bump, no manual retry required.
+            return self.status()
+        # Phase 2: load + inference probe. Warmup timeout starts when this phase
+        # starts, using the full budget instead of time already spent preparing.
         if thread.is_alive():
-            run.cancelled.set()
-            return self._expire_warmup(run)
+            started_at = run.warmup_started_at if run.warmup_started_at is not None else time.monotonic()
+            remaining = timeout_s - max(0.0, time.monotonic() - started_at)
+            if remaining > 0:
+                thread.join(timeout=remaining)
+            if thread.is_alive():
+                run.cancelled.set()
+                return self._expire_warmup(run)
+        else:
+            thread.join()
         error = outcome.get("error")
         if error is not None:
             raise error
@@ -356,6 +397,31 @@ class ModelManager:
         if isinstance(result, ModelStatus):
             return result
         return self.status()
+
+    def _begin_warmup_phase(self, run: _RunHandle) -> bool:
+        """Mark the start of load+probe; arm the deferred warmup timeout if needed."""
+
+        with self._state_lock:
+            if not self._run_active_locked(run):
+                return False
+            run.warmup_started_at = time.monotonic()
+            run.warmup_started.set()
+            if run.timeout_requested and self._warmup_timeout_ms is not None:
+                timer = threading.Timer(
+                    self._warmup_timeout_ms / 1000.0,
+                    self._expire_deferred_warmup,
+                    args=(run,),
+                )
+                timer.daemon = True
+                run.timer = timer
+                timer.start()
+            return True
+
+    def _expire_deferred_warmup(self, run: _RunHandle) -> None:
+        """Timer callback for a warmup that started after the caller timed out during preparation."""
+
+        run.cancelled.set()
+        self._expire_warmup(run)
 
     def _expire_warmup(self, run: _RunHandle) -> ModelStatus:
         with self._state_lock:
@@ -517,6 +583,10 @@ class ModelManager:
         with self._state_lock:
             if not self._run_active_locked(run):
                 return self._status_locked()
+        # Verification/download (phase 1) is complete; from here the warmup
+        # timeout applies to model load + inference probe only.
+        if not self._begin_warmup_phase(run):
+            return self.status()
         try:
             self._runtime.load(self._model_dir, manifest)
             with self._state_lock:

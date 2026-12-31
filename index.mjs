@@ -17,6 +17,41 @@ import { createToolBridge } from "./plugin/lib/tool-bridge.mjs";
 
 export const name = "dsh-knowu";
 
+// Injection is a best-effort enhancement appended to a user turn. DSH awaits
+// the whole agent/pre-step waterfall before it checks the turn's abort signal,
+// so this hook must never wait on a slow or wedged engine: a pending engine
+// bootstrap is skipped immediately and a live injection request gets a small
+// bounded budget that is abandoned on abort (the stop button must stay usable).
+const INJECTION_STEP_WAIT_MS = 2000;
+
+function waitForStepPromise(promise, signal, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer = null;
+    const finish = (settle, value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try { signal?.removeEventListener?.("abort", onAbort); } catch { /* non-EventTarget test signals */ }
+      settle(value);
+    };
+    const onAbort = () => finish(reject, Object.assign(new Error("pre-step wait aborted"), { code: "aborted" }));
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    try { signal?.addEventListener?.("abort", onAbort, { once: true }); } catch { /* non-EventTarget test signals */ }
+    timer = setTimeout(
+      () => finish(reject, Object.assign(new Error("pre-step injection budget exceeded"), { code: "timeout" })),
+      Math.max(1, Number(timeoutMs) || INJECTION_STEP_WAIT_MS),
+    );
+    Promise.resolve(promise).then(
+      (value) => finish(resolve, value),
+      (error) => finish(reject, error),
+    );
+  });
+}
+
 function packageVersion() {
   try {
     return JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")).version || "0.0.0";
@@ -218,14 +253,28 @@ export function apply(ctx, config = {}) {
       if (toolBridge && !toolBridge.isRegistered()) {
         toolBridge.ensureRegistered(enginePromise).catch(() => false);
       }
-      await enginePromise;
-      const injected = await injection.injectForStep({
+      // Cold start downloads/extracts/verifies the portable runtime and spawns
+      // the engine (tens of seconds to minutes on a fresh machine). Never await
+      // enginePromise here: the model step would stall and the host only
+      // observes the abort signal after this hook returns. The retrieval call
+      // below reads the port file directly, so it fails fast and degrades to
+      // "skip this step" while the engine is still unavailable.
+      if (payload?.signal?.aborted) return decision;
+      const pendingInjection = injection.injectForStep({
         sessionId,
         workspacePath: cwd,
         seed,
         turn: Number(payload?.turn || 0),
+        deferCommit: true,
       });
+      const injected = await waitForStepPromise(pendingInjection, payload?.signal, INJECTION_STEP_WAIT_MS);
       if (!injected) return decision;
+      if (payload?.signal?.aborted) return decision;
+      // Only an injection accepted within the wait/abort budget may claim the
+      // session dedupe + counters. A slow response that resolved after the 2s
+      // timeout (or after stop) is discarded untouched, so those titles remain
+      // eligible for automatic injection on the next turn.
+      if (typeof injected.commit === "function") injected.commit();
       return { ...decision, messages: [...decision.messages, pluginMessage(injected.text)] };
     } catch {
       return decision; // auto injection never breaks a model step

@@ -125,6 +125,48 @@ test("zip runtime bootstrap extracts stored members and verifies hashes", async 
   }
 });
 
+test("runtime archive download uses the transfer/read timeout, not the tight connect timeout", async () => {
+  const dir = tempDir("knowu-runtime-timeout-");
+  const files = { "python/python.exe": Buffer.from("timeout-python") };
+  const archive = buildZip(files);
+  // Response headers arrive well after a 100ms connect budget would expire,
+  // but inside the 2s read budget: a slow first byte must not fail the
+  // fresh-machine runtime download.
+  const server = http.createServer((request, response) => {
+    setTimeout(() => {
+      response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": archive.length });
+      response.end(archive);
+    }, 300);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const manifestPath = path.join(dir, "runtime_manifest.json");
+    writeFile(manifestPath, JSON.stringify(manifestFor(
+      archive,
+      "runtime.zip",
+      "zip",
+      files,
+      `http://127.0.0.1:${server.address().port}/runtime.zip`,
+    )));
+    const paramsPath = path.join(dir, "parameters.json");
+    writeFile(paramsPath, JSON.stringify({
+      schema_version: 1,
+      overrides: {
+        "model.embedding.connect_timeout_ms": 100,
+        "model.embedding.read_timeout_ms": 2000,
+        "model.embedding.max_retries": 0,
+      },
+    }));
+    const params = createParams({ overridesFile: paramsPath });
+    const installed = await ensureRuntimeInstalled({ manifestPath, runtimeDir: path.join(dir, "runtime"), params });
+    assert.equal(installed.filesVerified, 1);
+    assert.equal(fs.readFileSync(path.join(installed.root, "python", "python.exe"), "utf8"), "timeout-python");
+  } finally {
+    server.close();
+    rmrf(dir);
+  }
+});
+
 test("package runtime manifest declares a third-party-only win-x64 runtime with public multi-source downloads", () => {
   const manifestPath = path.join(REPO_ROOT, "config", "runtime_manifest.json");
   const manifest = loadRuntimeManifest(manifestPath);
@@ -142,7 +184,7 @@ test("package runtime manifest declares a third-party-only win-x64 runtime with 
   assert.match(target.archive.sha256, /^[0-9a-f]{64}$/);
   assert.equal(target.archive.sha256, "9979bced324d19fff3a94d6976768c053be4d9fbe5dc4ffdbc2b774511354109");
   assert.deepEqual(target.archive.urls, [
-    "https://www.modelscope.cn/datasets/sc-Mars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip",
+    "https://www.modelscope.cn/datasets/scMars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip",
   ]);
   assert.deepEqual(target.archive.mirrors, [
     "https://github.com/sc-Mars/dsh-KnowU/releases/download/v5.0.0/knowu-runtime-5.0.0-win-x64.zip",
@@ -176,7 +218,7 @@ test("runtime bootstrap sends a User-Agent on the first request and every redire
     assert.equal(seen.length, 2);
     assert.deepEqual(seen.map((item) => item.url), ["/start", "/runtime"]);
     for (const item of seen) assert.equal(item.userAgent, RUNTIME_DOWNLOAD_USER_AGENT);
-    assert.equal(RUNTIME_DOWNLOAD_USER_AGENT, "dsh-knowu/5.0.0");
+    assert.equal(RUNTIME_DOWNLOAD_USER_AGENT, "dsh-knowu/5.0.1");
   } finally {
     server.close();
     rmrf(dir);

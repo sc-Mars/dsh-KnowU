@@ -1,0 +1,432 @@
+"""Tests for the README / docs sync gate (scripts/check_readme_sync.py)."""
+
+from __future__ import annotations
+
+import io
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+from scripts import check_readme_sync as guard
+
+ROOT = Path(__file__).resolve().parents[1]
+
+README = """# demo
+
+## 文档
+
+- [指南](docs/guide.md)
+- [更新日志](CHANGELOG.md)
+- [契约](spec/README.md)
+- [随包手册](plugin/user-guide.md)
+"""
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _git(root: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(root), *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return proc.stdout.strip()
+
+
+def _init_repo(root: Path) -> str:
+    _git(root, "init", "-q")
+    _git(root, "config", "core.autocrlf", "false")
+    _git(root, "config", "user.name", "Docs Sync Test")
+    _git(root, "config", "user.email", "docs-sync@example.invalid")
+    _write(root / "README.md", README)
+    _write(root / "docs" / "guide.md", "# 指南\n")
+    _write(root / "CHANGELOG.md", "# Changelog\n")
+    _write(root / "spec" / "README.md", "# 契约\n")
+    _write(root / "plugin" / "user-guide.md", "# 用户手册\n")
+    _write(root / "plugin" / "feature.mjs", "export const value = 1;\n")
+    _write(root / "tests" / "test_feature.py", "def test_value():\n    assert True\n")
+    _write(root / ".github" / "workflows" / "ci.yml", "name: ci\n")
+    _write(root / "scripts" / "tool.py", "print('tool')\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", "base")
+    return _git(root, "rev-parse", "HEAD")
+
+
+def _commit(root: Path, message: str) -> str:
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", message)
+    return _git(root, "rev-parse", "HEAD")
+
+
+def _run_main(*args: str) -> tuple[int, str]:
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        code = guard.main(list(args))
+    return code, buffer.getvalue()
+
+
+class ClassificationTests(unittest.TestCase):
+    def test_user_facing_groups_docs_and_exempt_paths(self) -> None:
+        changes = guard.classify_paths(
+            [
+                "plugin/lib/feature.mjs",
+                "config/app.example.json",
+                "m1_memory_core/retrieval/search.py",
+                "m2_memory_policy/parameters/registry.json",
+                "spec/ct01_engine_mcp_tools.json",
+                "package.json",
+                "index.json",
+                "README.md",
+                "docs/install.md",
+                "plugin/user-guide.md",
+                "CHANGELOG.md",
+                ".github/workflows/quality-gates.yml",
+                "tests/plugin/feature.test.mjs",
+                "scripts/check_readme_sync.py",
+                "package-lock.json",
+                "common/README.md",
+                "AGENTS.md",
+            ]
+        )
+        group_names = [name for name, _hint, _paths in changes.surface_groups]
+        self.assertEqual(
+            group_names,
+            [
+                "DSH 插件 / CLI / 安装与配置",
+                "工具面 / 参数 / 契约",
+                "引擎行为",
+                "包元数据 / 发布清单",
+            ],
+        )
+        self.assertIn("docs/install.md", changes.doc_files)
+        self.assertIn("plugin/lib/feature.mjs", changes.surface_groups[0][2])
+        self.assertIn("m1_memory_core/retrieval/search.py", changes.surface_groups[2][2])
+        self.assertIn("index.json", changes.surface_groups[3][2])
+        self.assertIn("tests/plugin/feature.test.mjs", changes.ignored)
+        self.assertIn("AGENTS.md", changes.ignored)
+        self.assertIn("common/README.md", changes.ignored)
+
+    def test_unknown_non_markdown_path_falls_back_to_other_group(self) -> None:
+        changes = guard.classify_paths(["new_top_level.bin"])
+        self.assertEqual([name for name, _hint, _paths in changes.surface_groups], ["其他（未分类路径）"])
+
+    def test_docs_only_paths_are_not_surface_changes(self) -> None:
+        changes = guard.classify_paths(["README.md", "docs/user-guide.md", "CHANGELOG.md"])
+        self.assertEqual(changes.surface_groups, [])
+        self.assertEqual(len(changes.doc_files), 3)
+
+    def test_public_docs_include_third_party_notices_and_markdown_only_in_docs(self) -> None:
+        changes = guard.classify_paths(["package.json", "THIRD_PARTY_NOTICES.md"])
+        self.assertEqual(changes.doc_files, ["THIRD_PARTY_NOTICES.md"])
+        self.assertIn("package.json", changes.surface_groups[0][2])
+
+        changes = guard.classify_paths(["plugin/feature.mjs", "docs/diagram.png"])
+        self.assertEqual(changes.doc_files, [])
+        self.assertIn("plugin/feature.mjs", changes.surface_groups[0][2])
+        self.assertIn("docs/diagram.png", changes.ignored)
+
+        changes = guard.classify_paths(["docs/diagram.png"])
+        self.assertEqual(changes.doc_files, [])
+        self.assertEqual(changes.surface_groups, [])
+        self.assertIn("docs/diagram.png", changes.ignored)
+
+    def test_override_line_requires_reason_and_rejects_placeholders(self) -> None:
+        for line in (
+            "Docs-Impact: none — 仅内部重构，无用户可见变化",
+            "docs-impact: NONE - internal refactor only",
+            "- Docs-Impact: none — 仅格式化处理",
+        ):
+            hit = guard.find_override([("abc1234", f"refactor: x\n\n{line}\n")])
+            self.assertIsNotNone(hit, line)
+            self.assertEqual(hit.source, "最终提交 abc1234")
+            self.assertTrue(hit.reason)
+        for line in (
+            "Docs-Impact: none",
+            "Docs-Impact: none —",
+            "Docs-Impact: none — ",
+            "Docs-Impact: none : 仅内部重构",
+            "Docs-Impact: none — ab",
+            "Docs-Impact: none — 原因",
+            "Docs-Impact: none — 一句话原因",
+            "Docs-Impact: none — 具体原因",
+            "Docs-Impact: none — <至少 4 个字的具体原因>",
+            "Docs-Impact: none at all?",
+            "Docs-Impact: nope",
+            "My Docs-Impact: none — internal refactor",
+            "see Docs-Impact: none — internal refactor only",
+            "Docs-Impact：none — 仅内部重构",
+        ):
+            self.assertIsNone(guard.find_override([("abc", line)]), line)
+        self.assertIsNone(guard.find_override([("abc", "no trailer here")]))
+        self.assertIsNone(guard.find_override([]))
+
+
+class RepositoryReadmeTests(unittest.TestCase):
+    def test_repository_readme_static_checks_pass(self) -> None:
+        code, output = _run_main("--root", str(ROOT), "--static-only")
+        self.assertEqual(code, 0, output)
+        self.assertIn("文档索引已覆盖", output)
+        self.assertIn("相对链接全部有效", output)
+
+    def test_workflow_does_not_pass_pr_body_to_the_gate(self) -> None:
+        workflow = (ROOT / ".github" / "workflows" / "quality-gates.yml").read_text(encoding="utf-8")
+        self.assertNotIn("PR_BODY", workflow)
+        self.assertNotIn("--override-text-file", workflow)
+        self.assertIn('--head "$PR_HEAD_SHA"', workflow)
+        self.assertIn("github.event.pull_request.head.sha", workflow)
+
+
+class ChangeGateIntegrationTests(unittest.TestCase):
+    def test_plugin_change_without_docs_fails_with_fix_instructions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _write(root / "plugin" / "feature.mjs", "export const value = 2;\n")
+            head = _commit(root, "feat: change plugin")
+            code, output = _run_main("--root", str(root), "--base", base, "--head", head)
+            self.assertEqual(code, 1, output)
+            for needle in (
+                "plugin/feature.mjs",
+                "DSH 插件 / CLI / 安装与配置",
+                "README「安装」",
+                "README.md、CHANGELOG.md、docs/**/*.md",
+                "THIRD_PARTY_NOTICES.md",
+                "Docs-Impact: none — <至少 4 个字的具体原因>",
+            ):
+                self.assertIn(needle, output)
+
+    def test_same_commit_docs_update_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _write(root / "plugin" / "feature.mjs", "export const value = 2;\n")
+            _write(root / "docs" / "guide.md", "# 指南\n\n补充用法说明。\n")
+            head = _commit(root, "feat: change plugin and document it")
+            code, output = _run_main("--root", str(root), "--base", base, "--head", head)
+            self.assertEqual(code, 0, output)
+            self.assertIn("已同步公开文档", output)
+            self.assertIn("docs/guide.md", output)
+
+    def test_tests_ci_and_scripts_are_exempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _write(root / "tests" / "test_feature.py", "def test_value():\n    assert 1 == 1\n")
+            _write(root / ".github" / "workflows" / "ci.yml", "name: ci\non: push\n")
+            _write(root / "scripts" / "tool.py", "print('tool changed')\n")
+            head = _commit(root, "test: tweak tests and ci")
+            code, output = _run_main("--root", str(root), "--base", base, "--head", head)
+            self.assertEqual(code, 0, output)
+            self.assertIn("豁免范围", output)
+
+    def test_docs_only_change_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _write(root / "README.md", README + "\n补充说明。\n")
+            head = _commit(root, "docs: tweak readme")
+            code, output = _run_main("--root", str(root), "--base", base, "--head", head)
+            self.assertEqual(code, 0, output)
+            self.assertIn("仅涉及公开文档", output)
+
+    def test_commit_message_trailer_exempts_source_only_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _write(root / "plugin" / "feature.mjs", "export const value = 3;\n")
+            head = _commit(
+                root,
+                "refactor: internal only\n\nDocs-Impact: none — 纯内部重构，无用户可见变化\n",
+            )
+            code, output = _run_main("--root", str(root), "--base", base, "--head", head)
+            self.assertEqual(code, 0, output)
+            self.assertIn("显式声明无文档影响", output)
+            self.assertIn("提交", output)
+            self.assertIn("纯内部重构", output)
+
+    def test_exemption_in_old_commit_does_not_cover_later_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _write(root / "tests" / "test_feature.py", "def test_value():\n    assert 2 == 2\n")
+            first = _commit(root, "test: internal cleanup\n\nDocs-Impact: none — 仅测试内部清理\n")
+            _write(root / "plugin" / "feature.mjs", "export const value = 8;\n")
+            second = _commit(root, "feat: change plugin without docs")
+            code, output = _run_main("--root", str(root), "--base", base, "--head", second)
+            self.assertEqual(code, 1, output)
+            self.assertIn("plugin/feature.mjs", output)
+            self.assertNotIn("显式声明无文档影响", output)
+            self.assertNotEqual(first, second)
+
+    def test_final_merge_commit_message_can_exempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            _git(root, "switch", "-q", "-c", "feature")
+            _write(root / "plugin" / "feature.mjs", "export const value = 9;\n")
+            feature_commit = _commit(root, "refactor: internal only")
+            _git(root, "switch", "-q", "-")
+            _write(root / "tests" / "test_feature.py", "def test_value():\n    assert 9 == 9\n")
+            main_tip = _commit(root, "test: main advances independently")
+            _git(
+                root,
+                "merge",
+                "-q",
+                "--no-ff",
+                "feature",
+                "-m",
+                "Merge feature\n\nDocs-Impact: none — 合并仅内部改动，无用户可见变化",
+            )
+            merge_commit = _git(root, "rev-parse", "HEAD")
+            code, output = _run_main("--root", str(root), "--base", main_tip, "--head", merge_commit)
+            self.assertEqual(code, 0, output)
+            self.assertIn("显式声明无文档影响", output)
+            # The feature commit itself has no trailer; only the final merge commit may exempt.
+            code, output = _run_main("--root", str(root), "--base", main_tip, "--head", feature_commit)
+            self.assertEqual(code, 1, output)
+
+    def test_pr_description_text_cannot_exempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                guard.main(
+                    [
+                        "--root",
+                        str(root),
+                        "--static-only",
+                        "--override-text-file",
+                        "pr-body.txt",
+                    ]
+                )
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_rename_from_surface_into_exempt_dir_still_triggers(self) -> None:
+        for target in ("tests/feature.mjs", "scripts/feature.mjs"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                base = _init_repo(root)
+                _git(root, "mv", "plugin/feature.mjs", target)
+                head = _commit(root, f"refactor: move plugin/feature.mjs to {target}")
+                code, output = _run_main("--root", str(root), "--base", base, "--head", head)
+                self.assertEqual(code, 1, output)
+                self.assertIn("plugin/feature.mjs", output)
+
+    def test_rename_within_exempt_dirs_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _git(root, "mv", "tests/test_feature.py", "tests/test_renamed.py")
+            head = _commit(root, "test: rename test file")
+            code, output = _run_main("--root", str(root), "--base", base, "--head", head)
+            self.assertEqual(code, 0, output)
+            self.assertIn("豁免范围", output)
+
+    def test_rename_tests_into_docs_with_readme_index_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _git(root, "mv", "tests/test_feature.py", "docs/renamed-test.md")
+            _write(root / "README.md", README + "- [重命名说明](docs/renamed-test.md)\n")
+            head = _commit(root, "docs: move test notes into docs")
+            code, output = _run_main("--root", str(root), "--base", base, "--head", head)
+            self.assertEqual(code, 0, output)
+            self.assertIn("仅涉及公开文档", output)
+            self.assertIn("docs/renamed-test.md", output)
+
+    def test_zero_or_unknown_base_skips_change_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _write(root / "plugin" / "feature.mjs", "export const value = 5;\n")
+            head = _commit(root, "feat: change plugin")
+            for candidate in ("0" * 40, "f" * 40):
+                code, output = _run_main("--root", str(root), "--base", candidate, "--head", head)
+                self.assertEqual(code, 0, output)
+                self.assertIn("跳过变更区间检查", output)
+            self.assertNotEqual(base, head)
+
+    def test_working_tree_mode_requires_docs_for_dirty_surface(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            # HEAD's commit message carries a valid trailer, but the working tree has no
+            # final commit message yet: it must not exempt uncommitted surface changes.
+            _write(root / "tests" / "test_feature.py", "def test_value():\n    assert True  # cleanup\n")
+            _commit(root, "test: cleanup\n\nDocs-Impact: none — 仅测试内部清理\n")
+            _write(root / "plugin" / "feature.mjs", "export const value = 6;\n")
+            code, output = _run_main("--root", str(root))
+            self.assertEqual(code, 1, output)
+            self.assertIn("工作区 vs HEAD", output)
+            _write(root / "docs" / "guide.md", "# 指南\n\n补充说明。\n")
+            code, output = _run_main("--root", str(root))
+            self.assertEqual(code, 0, output)
+            self.assertIn("docs/guide.md", output)
+
+    def test_unknown_top_level_file_requires_docs_or_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = _init_repo(root)
+            _write(root / "new_top_level.bin", "binary-ish\n")
+            head = _commit(root, "feat: add unknown file")
+            code, output = _run_main("--root", str(root), "--base", base, "--head", head)
+            self.assertEqual(code, 1, output)
+            self.assertIn("其他（未分类路径）", output)
+
+    def test_pull_request_merge_base_semantics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            _git(root, "switch", "-q", "-c", "feature")
+            _write(root / "plugin" / "feature.mjs", "export const value = 7;\n")
+            feature_commit = _commit(root, "feat: plugin change without docs")
+            _git(root, "switch", "-q", "-")
+            _write(root / "tests" / "test_feature.py", "def test_value():\n    assert 7 == 7\n")
+            main_tip = _commit(root, "test: main advances independently")
+            _git(root, "merge", "-q", "--no-ff", "feature", "-m", "merge feature")
+            merge_commit = _git(root, "rev-parse", "HEAD")
+
+            # PR checkout runs on the merge commit: the diff must still be PR-scoped,
+            # not include the base branch's own changes.
+            code, output = _run_main("--root", str(root), "--base", main_tip, "--head", merge_commit)
+            self.assertEqual(code, 1, output)
+            self.assertIn("plugin/feature.mjs", output)
+            self.assertNotIn("tests/test_feature.py", output)
+
+            # Base is not an ancestor of the feature commit: diff from merge-base.
+            code, output = _run_main("--root", str(root), "--base", main_tip, "--head", feature_commit)
+            self.assertEqual(code, 1, output)
+            self.assertIn("merge-base", output)
+            self.assertIn("plugin/feature.mjs", output)
+            self.assertNotIn("tests/test_feature.py", output)
+
+    def test_static_check_reports_missing_index_and_broken_link(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            _write(root / "docs" / "new-page.md", "# 新页面\n")
+            code, output = _run_main("--root", str(root), "--static-only")
+            self.assertEqual(code, 1, output)
+            self.assertIn("docs/new-page.md", output)
+            self.assertIn("文档索引未链接", output)
+
+            _write(
+                root / "README.md",
+                README + "- [新页面](docs/new-page.md)\n- [坏链接](docs/missing.md)\n",
+            )
+            code, output = _run_main("--root", str(root), "--static-only")
+            self.assertEqual(code, 1, output)
+            self.assertIn("docs/missing.md", output)
+            self.assertNotIn("docs/new-page.md", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

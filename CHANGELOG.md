@@ -1,5 +1,35 @@
 # Changelog
 
+## 5.0.1 – 2026-12-31
+
+补丁版：修复换机/无缓存首次启动时 DSH 会话卡死的问题，补齐 README 文档同步门禁，并更新发布后的状态、校验与许可声明。验证：v5.0.1 候选包（rc1/rc2，同一套核心代码；rc2 含 manager.py warmup 修复）在隔离环境完成无缓存公网首启——runtime 尚未下载时首条真实 headless 会话消息即时回复（不阻塞首条消息，后台继续 bootstrap）；rc2 从 ModelScope `scMars` 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 与清单一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、下载完成后自动 `ready`（无需 retry），selfcheck 三项 ok、工具 21、真实会话 save/query/inject 成功。网页界面“下载中发送+停止按钮”未直接实测（由 headless 真实会话与自动化 abort/停止语义测试覆盖）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
+
+### 修复
+
+- **换机/无缓存首启会话卡死**：`agent/pre-step` 不再等待引擎 bootstrap（下载/校验/解压/启动）完成；引擎尚未就绪时跳过本轮自动注入，已有注入请求最多等待 2 秒并响应中止，停止按钮保持可用；注入改为延迟提交，超时或中止后才到达的晚到结果不记入会话去重/计数，后续轮次仍可注入（F1 边界：bootstrap 未就绪/结束后恢复、超时与中止晚到结果不污染后续轮，均有插件单测覆盖）。
+- **运行时下载超时**：运行时归档下载的 socket 超时改用 `max(model.embedding.connect_timeout_ms, model.embedding.read_timeout_ms)`（默认 10s/60s，故至少 60s），避免首次 TLS 连接或大文件传输中途暂停被 10 秒连接超时误中断。
+- **慢网首启模型下载误判 warmup 超时**：模型生命周期拆为「校验/下载」与「load+probe」两阶段——校验/下载阶段不再套用 `warmup_timeout`（由下载器自身的 connect/read 超时与重试兜底），准备超预算时保持 `warming` 返回，不取消下载、不写 `failed`、不递增 epoch；`load+probe` 从真正开始加载时起重新计完整 `warmup_timeout`。下载完成且 probe 在预算内会自动转为 `ready`（无需手动 `retry`）；真正 load/probe 卡死仍为 `failed/warmup_timeout`（`retryable=true`），迟到完成仍被 epoch 拦截，手动 `retry` 行为不变。新增 2 个回归测试。
+
+### 流程与 CI
+
+- **README 文档同步门禁（强制）**：新增 `readme-sync` 门禁与本地脚本 `scripts/check_readme_sync.py`——改到用户可见面
+  （插件 / CLI / 配置 / 引擎 / 工具面 / 参数 / 契约 / 包元数据）时，同一提交/PR 必须同步至少一份公开文档：
+  `README.md`、`CHANGELOG.md`、`docs/**/*.md`、`plugin/user-guide.md`、`spec/README.md` 或
+  `THIRD_PARTY_NOTICES.md`（`docs/` 下图片等非 Markdown 资源不算；改名按旧/新路径两侧计入）。只改
+  `.github/`、`tests/`、`scripts/`、`fixtures/`、锁文件/许可证或仅改文档自动豁免；确无文档影响时，必须把整行
+  `Docs-Impact: none — 具体原因`（原因至少 4 个字，不接受占位符）写在**最终进入 main 的提交信息**里——
+  push 看本次 head 提交，PR 看 PR 的 head 提交（不是 PR 说明），旧提交里的声明不算；merge/squash 合并须把该行
+  保留在最终合并/压缩提交信息里。静态校验 README 的文档索引覆盖（`docs/**/*.md`、`CHANGELOG.md`、
+  `spec/README.md`、`plugin/user-guide.md`）与相对链接有效性；相关要求已写入 `AGENTS.md` 与 README「本地开发」，
+  并接入 `.github/workflows/quality-gates.yml` 的 `readme-sync` job（含脚本单测）。
+- **Linux CI 兼容与发布状态文档**（已推送 9718a01、b4e85b3、566c1f0）：参数生成物哈希与比较按 LF 规范化；POSIX 回环端口允许 TIME_WAIT 复用（Windows 维持不共享端口）、识别 Linux zombie 进程；注入测试改用真实工作区路径；停止重试测试兼容 POSIX `signalCode`；按 npm/GitHub Release 上线状态刷新 README、安装/配置/用户文档与发布状态断言。
+
+### 发布与许可
+
+- **发布后校验与说明**：Release 的 `SHA256SUMS.txt` 改为面向下载目录的扁平文件名清单（覆盖除校验文件自身外的全部 14 个资产，`sha256sum -c` 可用），`delivery-manifest.json` 更新发布状态与扁平路径并重算哈希；GitHub Release 说明按上线后状态修订；历史发布记录与旧发布说明标注「已过期，仅存档」。
+- **ModelScope 运行时主源**：运行时数据集命名空间确认为 `scMars`（`https://www.modelscope.cn/datasets/scMars/knowu-runtime/...`）；v5.0.1 的 `config/runtime_manifest.json` 主源已修正为 `scMars`。v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源（运行时归档仍为 `knowu-runtime-5.0.0-win-x64.zip`，大小、SHA-256 与 26,824 个文件不变）。同步更新 README、安装、Agent、配置、用户文档与测试。
+- **bge-m3 第三方声明定稿**：BAAI/bge-m3 的上游模型卡与元数据标注 MIT（提供方/版权方 BAAI，北京智源人工智能研究院）；模型不随 npm 包、wheel、便携运行时归档或数据集分发，由引擎按 `model_manifest.json` 从上游源校验下载；若以后随包分发，需保留 MIT 许可与版权声明。相关声明与链接已同步到 `NOTICE`、`THIRD_PARTY_NOTICES.md`、README 及安装/用户文档。
+
 ## 5.0.0 – 2026-12-31
 
 KnowU v5 首个开源版本（V1）：DSH 本地优先长期记忆插件。

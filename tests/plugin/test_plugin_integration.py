@@ -219,7 +219,7 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         state = {
             "plugin": "dsh-knowu",
-            "plugin_version": "5.0.0",
+            "plugin_version": "5.0.1",
             "host_instance_id": f"dsh-{os.getpid()}",
             "host_pid": os.getpid(),
             "instance": f"dsh-{os.getpid()}",

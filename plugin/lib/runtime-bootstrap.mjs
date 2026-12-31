@@ -209,7 +209,7 @@ function validateMemberSet(foundNames, expectedPaths) {
 // ---------- download ----------
 // Some CDNs (e.g. ModelScope) reject requests with no User-Agent (HTTP 403). Keep the
 // value in sync with m5_platform/download/policy.py DOWNLOAD_USER_AGENT.
-export const RUNTIME_DOWNLOAD_USER_AGENT = "dsh-knowu/5.0.0";
+export const RUNTIME_DOWNLOAD_USER_AGENT = "dsh-knowu/5.0.1";
 
 // Mirrors m5_platform/download/policy.py redirect families for the runtime's
 // two distribution vendors. A source may redirect only to itself, its manifest
@@ -349,7 +349,16 @@ async function fetchArchive(target, params, downloadsRoot) {
   if (!Number.isInteger(archive.size) || archive.size < 1) {
     fail("RUNTIME_MANIFEST_INVALID", "运行时清单 archive.size 必须为正整数");
   }
-  const timeoutMs = params.get("model.embedding.connect_timeout_ms");
+  // The runtime archive is one large transfer. Node's socket timeout covers
+  // connection setup and idle reads, so reusing the 10s connect budget aborts
+  // legitimate first-run downloads (observed in DSH's Electron runtime, where
+  // the first TLS connection to GitHub can take longer than 10s, and slow
+  // links that pause mid-body). Use the read/transfer budget instead, matching
+  // the read phase of the Python model downloader.
+  const timeoutMs = Math.max(
+    params.get("model.embedding.connect_timeout_ms"),
+    params.get("model.embedding.read_timeout_ms"),
+  );
   const retries = params.get("model.embedding.max_retries");
   const backoffMs = params.get("model.embedding.retry_backoff_base_ms");
   const relative = path.join("archives", `${target.version}-${archive.sha256}`, archive.name);

@@ -1,4 +1,4 @@
-# Third-Party Notices — dsh-knowu v5.0.0 (V1)
+# Third-Party Notices — dsh-knowu v5.0.1 (V1)
 
 This file summarizes third-party components that are redistributed in the
 `dsh-knowu` npm package, the portable Python runtime archive, or used as the
@@ -10,7 +10,7 @@ upstream wheel.
 
 ## 1. This project
 
-- Package: `dsh-knowu` version `5.0.0` (display name `dsh-KnowU`)
+- Package: `dsh-knowu` version `5.0.1` (display name `dsh-KnowU`)
 - License: `AGPL-3.0-only` (full text: `LICENSE`)
 - npm package: no `dependencies`; DSH host packages are not bundled.
 
@@ -58,7 +58,15 @@ itself is distributed separately by its publisher.
 
 | Component | Evidence | Boundary |
 |---|---|---|
-| BAAI/bge-m3 (12 files, 2,295,419,991 bytes, fp32, `model_manifest.json`) | Local model copy's `README.md` YAML front matter declares `license: mit`; Hugging Face model metadata references MIT (from the model card's declared metadata) | The 12-file model payload used for the local copy contains no standalone `LICENSE` file. The model is not shipped in the npm package or runtime archive; the plugin downloads it from configured model sources (`model.embedding.sources`: hf-mirror / ModelScope / huggingface HTTPS) and verifies size/SHA-256 per file. License redistribution posture for the model payload still requires confirmation. |
+| BAAI/bge-m3 (12 files, 2,295,419,991 bytes, fp32, `model_manifest.json`) | Upstream Hugging Face model card metadata (`cardData.license: mit`) and README (`license: mit`); ModelScope model metadata (`Data.License: mit`); provider/copyright holder: BAAI (Beijing Academy of Artificial Intelligence, 北京智源人工智能研究院). The Hugging Face repository has no standalone LICENSE file. | The 12-file model payload is not shipped in the npm package, Python wheel, portable runtime archive, or datasets. The engine downloads only the files listed in `model_manifest.json` from configured upstream sources (`model.embedding.sources`: hf-mirror / ModelScope / Hugging Face) and verifies each file's size and SHA-256. Upstream metadata and the model card declare the MIT license; upstream links: https://huggingface.co/BAAI/bge-m3 and https://www.modelscope.cn/models/BAAI/bge-m3 . If the model is later redistributed with a package, preserve the MIT license and copyright notice. |
+
+BAAI/bge-m3 is downloaded at runtime from upstream sources (hf-mirror, ModelScope,
+Hugging Face) according to `model_manifest.json`. It is not distributed with the
+npm package, Python wheel, portable runtime archive, or any dataset. The upstream
+model card and metadata declare the MIT license; the provider/copyright holder is
+BAAI (Beijing Academy of Artificial Intelligence, 北京智源人工智能研究院). Upstream
+links: https://huggingface.co/BAAI/bge-m3 and
+https://www.modelscope.cn/models/BAAI/bge-m3 .
 
 ## 5. Scope notes
 

@@ -43,7 +43,7 @@ MAX_REDIRECT_HOPS = 5
 # Every model-download request identifies the client. Some CDNs (for example
 # ModelScope's cdn-lfs-cn-1.modelscope.cn) answer requests without a
 # User-Agent with HTTP 403. Keep the version in sync with package.json.
-DOWNLOAD_USER_AGENT = "dsh-knowu/5.0.0"
+DOWNLOAD_USER_AGENT = "dsh-knowu/5.0.1"
 
 
 def _host_has_suffix(host: str, suffix: str) -> bool:

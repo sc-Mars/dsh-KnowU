@@ -161,31 +161,83 @@ class V5DocsAlignmentTests(unittest.TestCase):
             self.assertNotIn("始终拒绝", text, path.name)
             self.assertNotIn("一律拒绝", text, path.name)
 
-    def test_release_status_matches_public_release_and_flags_pending_validation(self) -> None:
+    def test_release_status_matches_public_release_and_verified_first_run(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("`dsh-knowu@5.0.0` 已发布到 npm（latest）", readme)
-        self.assertIn("GitHub Release v5.0.0 已上线", readme)
-        self.assertIn("ModelScope 运行时数据集（`sc-Mars/knowu-runtime`）尚未上传", readme)
-        self.assertIn("GitHub Release 保底源", readme)
-        self.assertIn("真实公网安装与干净机首次启动尚未验证", readme)
-        self.assertIn("`dsh-knowu@5.0.0`（latest）已发布，可直接填包名 `dsh-knowu`", readme)
-        self.assertIn("bge-m3 许可再分发口径仍待用户确认", readme)
-        self.assertNotIn("插件尚未发布到 npm", readme)
-        self.assertNotIn("当前请使用上面的仓库地址", readme)
-        self.assertNotIn("本次未更新", readme)
-        self.assertNotIn("本次未更新其中的 source.commit/tag", readme)
+        for needle in (
+            "**v5.0.1 尚未发布**",
+            "当前 npm latest 为 `dsh-knowu@5.0.0`",
+            "ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传",
+            "v5.0.1 的 runtime manifest 主源已修正为 `scMars`",
+            "v5.0.0 已发布清单仍是旧地址",
+            "GitHub Release 保底源",
+            "真实公网/无缓存首启验证已完成（v5.0.1 候选包 rc1/rc2、隔离环境）",
+            "首条真实 headless 会话消息在 runtime 尚未下载时即时回复",
+            "约 10 秒",
+            "约 21 分钟",
+            "超过 5 分钟预热阈值仍保持 `warming`",
+            "网页界面“下载中发送+停止按钮”未直接实测",
+            "候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测",
+            "5.0.0 对照",
+            "npm 包名 `dsh-knowu` 可直接填",
+        ):
+            self.assertIn(needle, readme, needle)
+        for stale in (
+            "真实公网安装与干净机首次启动尚未验证",
+            "v5.0.1 已发布",
+            "v5.0.1 为当前补丁版本",
+            "`dsh-knowu@5.0.0` 已发布到 npm（latest）",
+            "插件尚未发布到 npm",
+            "当前请使用上面的仓库地址",
+            "本次未更新",
+            "本次未更新其中的 source.commit/tag",
+        ):
+            self.assertNotIn(stale, readme, stale)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertRegex(changelog, re.compile(r"^## 5\.0\.1 – 2026-12-31$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.0\.0 – 2026-12-31$", re.M))
+        self.assertLess(changelog.index("## 5.0.1"), changelog.index("## 5.0.0"))
+        for needle in (
+            "首条真实 headless 会话消息即时回复",
+            "约 10 秒",
+            "约 21 分钟",
+            "warming",
+            "网页界面“下载中发送+停止按钮”未直接实测",
+            "候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测",
+        ):
+            self.assertIn(needle, changelog, needle)
+        self.assertNotIn("真实无缓存首次启动 E2E 尚未完成", changelog)
+        common_status = (
+            "**v5.0.1 尚未发布**",
+            "当前 npm latest 为 `dsh-knowu@5.0.0`",
+            "ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传",
+            "v5.0.1 的 runtime manifest 主源已修正为 `scMars`",
+            "v5.0.0 已发布清单仍是旧地址",
+            "GitHub Release 保底源",
+            "真实公网/无缓存首启验证已完成（v5.0.1 候选包 rc1/rc2、隔离环境）",
+            "首条真实 headless 会话消息在 runtime 尚未下载时即时回复",
+            "约 10 秒",
+            "约 21 分钟",
+            "超过 5 分钟预热阈值仍保持 `warming`",
+            "网页界面“下载中发送+停止按钮”未直接实测",
+            "候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测",
+        )
+        for rel in ("README.md", "docs/install.md", "docs/agent-install.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            for needle in common_status:
+                self.assertIn(needle, text, f"{rel}: {needle}")
         for rel in ("docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            for needle in (
-                "`dsh-knowu@5.0.0` 已发布到 npm（latest）",
-                "GitHub Release v5.0.0 已上线",
-                "ModelScope 运行时数据集尚未上传",
-                "真实公网/干净机首启尚未验证",
+            self.assertIn("当前 npm latest 为 `dsh-knowu@5.0.0`", text, rel)
+            for stale in (
+                "真实公网安装与干净机首次启动尚未验证",
+                "v5.0.1 为当前补丁版本",
+                "v5.0.1 已发布",
+                "npm 尚未发布",
+                "npm 包尚未发布",
+                "插件尚未发布到 npm",
+                "当前请使用仓库地址",
+                "当前请使用上面的仓库地址",
             ):
-                self.assertIn(needle, text, f"{rel}: {needle}")
-            for stale in ("npm 尚未发布", "npm 包尚未发布", "当前请使用仓库地址", "当前请使用上面的仓库地址"):
                 self.assertNotIn(stale, text, f"{rel}: {stale}")
         for rel in (
             "README.md",
@@ -196,13 +248,107 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "plugin/user-guide.md",
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            for stale in ("待发布后验证", "待发布上传后验证", "npm 尚未发布", "npm 包尚未发布", "插件尚未发布到 npm"):
+            for stale in (
+                "待发布后验证",
+                "待发布上传后验证",
+                "npm 尚未发布",
+                "npm 包尚未发布",
+                "插件尚未发布到 npm",
+                "ModelScope 运行时数据集尚未上传",
+                "主源待就绪",
+                "许可再分发口径仍待用户确认",
+                "尚未实测",
+                "待完成真实公网下载验证后更新",
+                "待完成真实公网/干净机首次运行时下载验证后更新",
+                "真实无缓存首次启动 E2E 尚未完成",
+                "真实公网安装与干净机首次启动尚未验证",
+                "v5.0.1 为当前补丁版本",
+            ):
                 self.assertNotIn(stale, text, f"{rel}: {stale}")
         for rel in ("README.md", "docs/install.md", "docs/configuration.md", "docs/user-guide.md", "plugin/user-guide.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("尚未实测", text, rel)
+            for needle in ("约 10 秒", "约 21 分钟", "warming", "未直接实测", "候选包", "隔离环境"):
+                self.assertIn(needle, text, f"{rel}: {needle}")
+        m5_readme = (ROOT / "m5_platform" / "README.md").read_text(encoding="utf-8")
+        for needle in ("约 21 分钟", "12/12 校验", "warming", "未逐一实测"):
+            self.assertIn(needle, m5_readme, needle)
         notice = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
         self.assertNotIn("before any public distribution", notice)
+
+    def test_modelscope_runtime_namespace_is_scmars_and_github_owner_is_unchanged(self) -> None:
+        manifest = json.loads((ROOT / "config" / "runtime_manifest.json").read_text(encoding="utf-8"))
+        archive = manifest["targets"]["win-x64"]["archive"]
+        self.assertEqual(
+            archive["urls"],
+            [
+                "https://www.modelscope.cn/datasets/scMars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip",
+            ],
+        )
+        self.assertEqual(
+            archive["mirrors"],
+            [
+                "https://github.com/sc-Mars/dsh-KnowU/releases/download/v5.0.0/knowu-runtime-5.0.0-win-x64.zip",
+            ],
+        )
+        for rel in ("README.md", "docs/install.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("https://www.modelscope.cn/datasets/scMars/knowu-runtime/", text, rel)
+            self.assertNotIn("datasets/sc-Mars", text, rel)
+
+    def test_bge_m3_mit_attribution_and_no_bundling_statement(self) -> None:
+        third = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        for needle in (
+            "BAAI/bge-m3",
+            "MIT",
+            "Beijing Academy of Artificial Intelligence",
+            "北京智源人工智能研究院",
+            "https://huggingface.co/BAAI/bge-m3",
+            "https://www.modelscope.cn/models/BAAI/bge-m3",
+            "npm package",
+            "wheel",
+            "portable runtime archive",
+            "dataset",
+            "no standalone LICENSE file",
+        ):
+            self.assertIn(needle, third, needle)
+        for stale in (
+            "still requires confirmation",
+            "redistribution posture",
+            "remaining verification boundary",
+            "before any public distribution",
+        ):
+            self.assertNotIn(stale, third, stale)
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        for needle in (
+            "MIT",
+            "BAAI",
+            "Beijing Academy of Artificial Intelligence",
+            "北京智源人工智能研究院",
+            "wheel",
+            "dataset",
+            "https://huggingface.co/BAAI/bge-m3",
+            "https://www.modelscope.cn/models/BAAI/bge-m3",
+        ):
+            self.assertIn(needle, notice, needle)
+        for stale in ("remaining verification boundary", "license redistribution posture", "still requires confirmation"):
+            self.assertNotIn(stale, notice, stale)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for needle in (
+            "不随 npm 包、wheel、便携运行时归档或数据集分发",
+            "上游模型卡与元数据标注 MIT",
+            "北京智源人工智能研究院",
+            "https://huggingface.co/BAAI/bge-m3",
+            "https://www.modelscope.cn/models/BAAI/bge-m3",
+            "保留 MIT 许可与版权声明",
+        ):
+            self.assertIn(needle, readme, needle)
+        for stale in ("许可再分发口径仍待用户确认", "许可再分发口径仍待确认"):
+            self.assertNotIn(stale, readme, stale)
+        for rel in ("docs/install.md", "docs/user-guide.md", "plugin/user-guide.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("不随 npm 包、wheel、便携运行时归档或数据集分发", text, rel)
+            self.assertIn("MIT", text, rel)
+            self.assertIn("北京智源人工智能研究院", text, rel)
 
     def test_clarifications_and_limits_are_documented(self) -> None:
         user_guide = (ROOT / "docs" / "user-guide.md").read_text(encoding="utf-8")

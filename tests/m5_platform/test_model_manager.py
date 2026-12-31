@@ -1,6 +1,7 @@
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,6 +47,18 @@ class FakeRuntime:
         self.probe_calls += 1
         if self.fail_probe is not None:
             raise self.fail_probe
+
+
+class BlockingLoadRuntime(FakeRuntime):
+    def __init__(self):
+        super().__init__()
+        self.load_started = threading.Event()
+        self.release_load = threading.Event()
+
+    def load(self, model_dir, manifest):
+        self.load_calls.append(model_dir)
+        self.load_started.set()
+        self.release_load.wait(timeout=5)
 
 
 class ModelManagerTests(unittest.TestCase):
@@ -324,6 +337,66 @@ class ModelManagerTests(unittest.TestCase):
         self.assertTrue(all(result.state == STATE_READY for result in results))
         self.assertEqual(self.server.state.request_count(), 3)
         self.assertEqual(len(runtime.load_calls), 1)
+        self.assertEqual(runtime.probe_calls, 1)
+
+    def test_slow_download_exceeding_warmup_timeout_does_not_fail_and_auto_becomes_ready(self):
+        self.server.state.delay_s = 0.45
+        runtime = FakeRuntime()
+        manager = ModelManager(self._settings(), runtime=runtime, warmup_timeout_ms=250)
+        result = manager.ensure_ready_async().result(timeout=10)
+        # The warmup budget elapsed while the download was still running: the
+        # status must stay truthful "warming" (not failed) and the worker must
+        # continue in the background without requiring a manual retry.
+        self.assertEqual(result.state, STATE_WARMING)
+        self.assertEqual(result.warmup, "warming")
+        self.assertFalse(result.model_ready)
+        self.assertIsNone(result.reason_code)
+        deadline = time.monotonic() + 10
+        while manager.status().state == STATE_WARMING and time.monotonic() < deadline:
+            time.sleep(0.02)
+        final = manager.status()
+        self.assertEqual(final.state, STATE_READY)
+        self.assertEqual(final.warmup, "ready")
+        self.assertTrue(final.model_ready)
+        self.assertIsNone(final.reason_code)
+        self.assertEqual(manager.health_fields()["reason_code"], None)
+        self.assertEqual(manager.semantic_availability().usable, True)
+        self.assertEqual(len(runtime.load_calls), 1)
+        self.assertEqual(runtime.probe_calls, 1)
+        self.assertEqual(self.server.state.request_count(), 3)
+
+    def test_slow_download_then_stuck_load_still_times_out_and_retry_recovers(self):
+        self.server.state.delay_s = 0.4
+        runtime = BlockingLoadRuntime()
+        manager = ModelManager(self._settings(), runtime=runtime, warmup_timeout_ms=300)
+        first = manager.ensure_ready_async().result(timeout=10)
+        self.assertEqual(first.state, STATE_WARMING)
+        self.assertIsNone(first.reason_code)
+        # Downloads/verification completed, load started: the deferred warmup
+        # timeout must still catch a genuinely stuck load.
+        self.assertTrue(runtime.load_started.wait(timeout=5))
+        deadline = time.monotonic() + 5
+        while manager.status().state != STATE_FAILED and time.monotonic() < deadline:
+            time.sleep(0.02)
+        timed_out = manager.status()
+        self.assertEqual(timed_out.state, STATE_FAILED)
+        self.assertEqual(timed_out.reason_code, "warmup_timeout")
+        self.assertFalse(timed_out.model_ready)
+        self.assertTrue(timed_out.retryable)
+        runtime.release_load.set()
+        deadline = time.monotonic() + 3
+        while manager._run_lock.locked() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(manager._run_lock.locked())
+        still_failed = manager.status()
+        self.assertEqual(still_failed.state, STATE_FAILED)
+        self.assertEqual(still_failed.reason_code, "warmup_timeout")
+        self.assertFalse(still_failed.model_ready)
+        recovered = manager.retry()
+        self.assertEqual(recovered.state, STATE_READY)
+        self.assertEqual(recovered.warmup, "ready")
+        self.assertTrue(recovered.model_ready)
+        self.assertEqual(len(runtime.load_calls), 2)
         self.assertEqual(runtime.probe_calls, 1)
 
     def test_first_run_network_exception_notice_is_once_per_state_dir(self):

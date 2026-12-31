@@ -1,8 +1,8 @@
 # 安装、首次启动与回滚
 
-本文适用于 `dsh-knowu` `5.0.0`（显示名 `dsh-KnowU`），DSH 插件安装、首次引导、最小接入与卸载回滚。
+本文适用于 `dsh-knowu` `5.0.1`（显示名 `dsh-KnowU`），DSH 插件安装、首次引导、最小接入与卸载回滚。
 
-> **v5.0.0 发布状态**：`dsh-knowu@5.0.0` 已发布到 npm（latest）；GitHub Release v5.0.0 已上线（含运行时 zip 等资产）。ModelScope 运行时数据集尚未上传，runtime manifest 主源待就绪，当前首次运行时会回退 GitHub Release 保底源；真实公网/干净机首启尚未验证。
+> **发布状态**：**v5.0.1 尚未发布**（可用版本与 npm latest 以 npm registry 与 GitHub Release 为准；当前 npm latest 为 `dsh-knowu@5.0.0`，v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源）；v5.0.1 的 runtime manifest 主源已修正为 `scMars`。ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载）。**真实公网/无缓存首启验证已完成（v5.0.1 候选包 rc1/rc2、隔离环境）**：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞；rc2 从 ModelScope 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、完成后自动 `ready`（无需 retry）；selfcheck 三项 ok、工具 21。网页界面“下载中发送+停止按钮”未直接实测（由 headless 真实会话与自动化 abort/停止语义测试覆盖）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
 
 ## 1. 前置条件与平台
 
@@ -23,7 +23,7 @@
 - **Agent 代装**：让 Agent 按 [Agent 代装指引](agent-install.md) 用官方 `plugin_manager install_bundle` 安装
   `github:sc-Mars/dsh-KnowU`，再执行 `apply`/`selfcheck`。
 - **手动添加**：DSH GUI「插件 → 添加插件」填写 `github:sc-Mars/dsh-KnowU`。仓库根目录即插件，不要写 `#path:`；
-  npm 包 `dsh-knowu@5.0.0`（latest）已发布，也可直接填包名 `dsh-knowu`。
+  npm 包 `dsh-knowu` 可直接填包名；当前 npm latest 为 `dsh-knowu@5.0.0`，v5.0.1 尚未发布（可用版本以 npm registry 为准）。
 - **自定义插件索引**（实验性）：开启内置实验性「自定义插件索引」，发现页添加索引源
   `git+https://github.com/sc-Mars/dsh-KnowU.git`（读取默认分支根目录 `index.json`；也支持直接 JSON 地址
   `https://raw.githubusercontent.com/sc-Mars/dsh-KnowU/main/index.json`）。仓库首页 URL 不是有效索引源。
@@ -31,7 +31,7 @@
 ### 2.2 官方 CLI 安装本地包（已验证通道）
 
 ```powershell
-dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.0.0.tgz
+dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.0.1.tgz
 ```
 
 也可以把 tgz 解包到本地目录后用 `dsh plugin --profile <目标profile> add <绝对目录>` 或 `link:<绝对目录>` 安装。
@@ -52,10 +52,10 @@ dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.0.0.tgz
 - 插件先探测/复用健康兼容引擎；无兼容引擎时按 `data_root` 启动锁双检后拉起唯一引擎；
 - 安装的插件包本身包含 JS 插件与完整的 Python 引擎源码（AGPL-3.0-only，`common/`、`composition/`、`m1_memory_core/`–`m6_experience/`）。
 - 首次启动按 `config/runtime_manifest.json` 按序下载**仅含第三方运行环境**的运行时归档（26,824 个文件，数量/哈希与 manifest 逐项一致）：主源为 ModelScope 公开数据集
-  `https://www.modelscope.cn/datasets/sc-Mars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip`，
+  `https://www.modelscope.cn/datasets/scMars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip`，
   失败后回退 GitHub Releases 资产
   `https://github.com/sc-Mars/dsh-KnowU/releases/download/v5.0.0/knowu-runtime-5.0.0-win-x64.zip`；
-  请求携带 `User-Agent: dsh-knowu/5.0.0`。下载后校验归档大小、SHA-256、逐文件清单与磁盘空间，解压到
+  请求携带 `User-Agent: dsh-knowu/5.0.1`。下载后校验归档大小、SHA-256、逐文件清单与磁盘空间，解压到
   `{DSH_HOME}\knowu\runtime\<runtime-version>\`（当前版本号后缀 `-2`，写 `runtime-install.json`）。
 - 解压校验通过后、启动引擎前，插件把随包自带的 Python 引擎源码（174 个文件：`.py`、参数注册表、迁移 SQL、
   `tool_specs.json`）同步到 `{DSH_HOME}\knowu\runtime\<runtime-version>\engine_src\`，再用该运行时的
@@ -64,8 +64,7 @@ dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.0.0.tgz
   启动（或重启 DSH）时自动覆盖更新（旧引擎仍在运行时插件先复用现有进程），无需重新下载运行时。
   运行时 zip 内不含 KnowU 源码，第三方文件仍逐项校验哈希。
 
-> **验证状态**：公开分发（ModelScope 主源 + GitHub 保底）与真实外网首次运行时下载尚未实测（待完成真实公网/干净机首次运行时下载验证后更新）；
-> 当前已完成本地回环下载 → 校验 → 解压 → 引擎导入冒烟与清单一致性验证。
+> **验证状态**：v5.0.1 候选包（rc2）已在隔离环境完成无缓存公网首启：runtime 从 ModelScope `scMars` 主源约 10 秒完成（270,011,845B、SHA-256 与清单一致，26,824 文件校验、engine_src 174、引擎启动）；模型下载约 21 分钟、12/12 校验并自动 `ready`，下载超过 5 分钟预热阈值仍保持 `warming`；selfcheck 三项 ok、工具 21，真实会话 save/query/inject 成功。网页界面“下载中发送+停止按钮”未直接实测（由 headless 真实会话与自动化 abort/停止语义测试覆盖）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测；本地回环下载 → 校验 → 解压 → 引擎导入冒烟与清单一致性验证均通过。
 
 ### 落位核对
 
@@ -164,14 +163,16 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 
 ## 5. 模型获取（BAAI/bge-m3）
 
-- 模型**不随插件包或运行时归档分发**，由引擎按随包 `model_manifest.json` 下载：12 个文件、
+- 模型**不随 npm 包、wheel、便携运行时归档或数据集分发**，由引擎按随包 `model_manifest.json` 从 hf-mirror、ModelScope、Hugging Face 等上游源下载：12 个文件、
   2,295,419,991 字节（约 2.3GB），逐文件校验大小 + SHA-256；仅从 M2 参数 `model.embedding.sources`
   （默认 `https://hf-mirror.com` → `https://modelscope.cn`（魔搭）→ `https://huggingface.co`，按序多源回退、
   可续传/加锁/重试）获取。ModelScope 使用清单 `source_url_templates` / `source_revisions` 声明的
-  `/models/.../resolve/master/...` 直链；下载请求统一带 `User-Agent: dsh-knowu/5.0.0`，重定向只允许
+  `/models/.../resolve/master/...` 直链；下载请求统一带 `User-Agent: dsh-knowu/5.0.1`，重定向只允许
   https（或本机回环 http 测试源）、最多 5 跳、目标主机限配置源主机或同厂商许可 CDN。不请求清单外文件，
   不携带记忆内容/用户原文/查询，不带 Cookie/鉴权；v5.0.0 不含版本检查/自动升级，本版不发起相关外联（已规划于 v5.4.0 受控出网白名单 KU-PRD-C-6005）。
-- **验证状态**：默认三源、CDN 重定向与 ModelScope 直链的真实外网下载尚未实测（待完成真实公网下载验证后更新）；目前只完成本地回环下载管线与各源文件元数据核验。
+- 上游模型卡/元数据标注 MIT，提供方/版权方 BAAI（北京智源人工智能研究院），上游链接
+  https://huggingface.co/BAAI/bge-m3 与 https://www.modelscope.cn/models/BAAI/bge-m3 ，详见 [第三方声明](../THIRD_PARTY_NOTICES.md)；若以后随包分发，需保留 MIT 许可与版权声明。
+- **验证状态**：默认顺序的 hf-mirror 已在 v5.0.1 候选包无缓存公网首启中实际下载成功（约 21 分钟、12/12 校验、自动 `ready`）；其余模型源、CDN 重定向与 ModelScope 直链未逐一实测。
 - 模型未就绪不阻塞引擎启动、写入与关键词检索；语义检索按状态降级并在 `memory_status` / `/health` 如实反馈
   `warming → ready | failed`。
 - `/health` 的 `engine_state` 与模型预热解耦：回环 HTTP 服务开始监听即为 `running`（停止服务后为 `stopped`），
