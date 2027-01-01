@@ -168,8 +168,12 @@ class V5DocsAlignmentTests(unittest.TestCase):
     def test_release_status_matches_public_release_and_verified_first_run(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for needle in (
-            "**v5.1.1 尚未发布**",
-            "当前 npm latest 为 `dsh-knowu@5.0.1`",
+            "**v5.1.1 已于 2027-01-01 正式发布**",
+            "https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.1",
+            "当前 npm latest 为 `dsh-knowu@5.1.1`",
+            "15 个资产正式发布",
+            "53083819192",
+            "53086886277",
             "原定 v5.1.0 因 Windows CI 失败未发布",
             "`v5.1.0` tag 保留历史、不发布",
             "活动 `index.json` 已撤回 5.1.0 条目",
@@ -196,6 +200,11 @@ class V5DocsAlignmentTests(unittest.TestCase):
         for stale in (
             "真实公网安装与干净机首次启动尚未验证",
             "v5.0.1 尚未发布",
+            "v5.1.1 尚未发布",
+            "当前 npm latest 为 `dsh-knowu@5.0.1`",
+            "dsh-knowu@5.0.1",
+            "待发布后回填",
+            "待后续流程",
             "v5.1.1 已发布",
             "v5.1.1 为当前版本",
             "v5.1.0 已发布",
@@ -221,6 +230,12 @@ class V5DocsAlignmentTests(unittest.TestCase):
         self.assertLess(changelog.index("## 5.1.0"), changelog.index("## 5.0.1"))
         self.assertLess(changelog.index("## 5.0.1"), changelog.index("## 5.0.0"))
         for needle in (
+            "**v5.1.1 已于 2027-01-01 正式发布**",
+            "https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.1",
+            "当前 npm latest 为 `dsh-knowu@5.1.1`",
+            "15 个资产正式发布",
+            "53083819192",
+            "53086886277",
             "V2 完整记忆范围",
             "替代（supersede）",
             "原子回滚",
@@ -255,9 +270,22 @@ class V5DocsAlignmentTests(unittest.TestCase):
         self.assertNotIn("真实无缓存首次启动 E2E 尚未完成", changelog)
         self.assertNotIn("## 5.1.0 – 未发布", changelog)
         self.assertNotIn("## 5.1.1 – 未发布", changelog)
-        common_status = (
-            "**v5.1.1 尚未发布**",
+        for stale in (
+            "待发布流程实际完成并回填",
+            "按发布流程完成后回填",
+            "待发布后回填",
+            "v5.1.1 尚未发布",
+            "npm latest 5.0.1",
             "当前 npm latest 为 `dsh-knowu@5.0.1`",
+        ):
+            self.assertNotIn(stale, changelog, stale)
+        common_status = (
+            "**v5.1.1 已于 2027-01-01 正式发布**",
+            "https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.1",
+            "当前 npm latest 为 `dsh-knowu@5.1.1`",
+            "15 个资产正式发布",
+            "53083819192",
+            "53086886277",
             "原定 v5.1.0 因 Windows CI 失败未发布",
             "`v5.1.0` tag 保留历史、不发布",
             "用户已明确选择方案 A",
@@ -282,11 +310,14 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 self.assertIn(needle, text, f"{rel}: {needle}")
         for rel in ("docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("当前 npm latest 为 `dsh-knowu@5.0.1`", text, rel)
-            self.assertIn("v5.1.1 尚未发布", text, rel)
+            self.assertIn("当前 npm latest 为 `dsh-knowu@5.1.1`", text, rel)
+            self.assertIn("v5.1.1 已于 2027-01-01 正式发布", text, rel)
             for stale in (
                 "真实公网安装与干净机首次启动尚未验证",
                 "v5.0.1 尚未发布",
+                "v5.1.1 尚未发布",
+                "当前 npm latest 为 `dsh-knowu@5.0.1`",
+                "dsh-knowu@5.0.1",
                 "v5.1.1 已发布",
                 "v5.1.0 已发布",
                 "v5.0.1 为当前补丁版本",
@@ -311,7 +342,9 @@ class V5DocsAlignmentTests(unittest.TestCase):
             for stale in (
                 "待发布后验证",
                 "待发布上传后验证",
+                "待发布后回填",
                 "v5.0.1 尚未发布",
+                "v5.1.1 尚未发布",
                 "v5.1.1 已发布",
                 "v5.1.0 已发布",
                 "当前 npm latest 为 `dsh-knowu@5.0.0`",
@@ -372,7 +405,7 @@ class V5DocsAlignmentTests(unittest.TestCase):
         bootstrap = (ROOT / "plugin" / "lib" / "runtime-bootstrap.mjs").read_text(encoding="utf-8")
         self.assertIn(f'RUNTIME_DOWNLOAD_USER_AGENT = "dsh-knowu/{version}"', bootstrap)
         for rel, needle in (
-            ("README.md", "**v5.1.1 尚未发布**"),
+            ("README.md", "**v5.1.1 已于 2027-01-01 正式发布**"),
             ("docs/install.md", "本文适用于 `dsh-knowu` `5.1.1`"),
             ("docs/user-guide.md", "# KnowU v5.1.1 用户指南"),
             ("plugin/user-guide.md", "# KnowU 用户手册（v5.1.1）"),
