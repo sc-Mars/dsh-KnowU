@@ -168,8 +168,13 @@ class V5DocsAlignmentTests(unittest.TestCase):
     def test_release_status_matches_public_release_and_verified_first_run(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for needle in (
-            "**v5.1.0 尚未发布**",
+            "**v5.1.1 尚未发布**",
             "当前 npm latest 为 `dsh-knowu@5.0.1`",
+            "原定 v5.1.0 因 Windows CI 失败未发布",
+            "`v5.1.0` tag 保留历史、不发布",
+            "活动 `index.json` 已撤回 5.1.0 条目",
+            "用户已明确选择方案 A",
+            "不等同于 v5.1.1 最终包重验",
             "ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传",
             "v5.0.1 的 runtime manifest 主源已修正为 `scMars`",
             "v5.0.0 已发布清单仍是旧地址",
@@ -185,14 +190,18 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "真实 dev Web 完成 3 个会话、30 次记忆工具调用与 3 次真实用户停止",
             "5.0.0 对照",
             "npm 包名 `dsh-knowu` 可直接填",
-            "v5.1.0 已知限制",
+            "v5.1.1 已知限制",
         ):
             self.assertIn(needle, readme, needle)
         for stale in (
             "真实公网安装与干净机首次启动尚未验证",
             "v5.0.1 尚未发布",
+            "v5.1.1 已发布",
+            "v5.1.1 为当前版本",
             "v5.1.0 已发布",
             "v5.1.0 为当前版本",
+            "dsh-knowu-5.1.0.tgz",
+            "User-Agent: dsh-knowu/5.1.0",
             "v5.0.1 已发布",
             "v5.0.1 为当前补丁版本",
             "`dsh-knowu@5.0.0` 已发布到 npm（latest）",
@@ -204,9 +213,11 @@ class V5DocsAlignmentTests(unittest.TestCase):
         ):
             self.assertNotIn(stale, readme, stale)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertRegex(changelog, re.compile(r"^## 5\.1\.1 – 2027-01-01$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.1\.0 – 2027-01-01$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.0\.1 – 2026-12-31$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.0\.0 – 2026-12-31$", re.M))
+        self.assertLess(changelog.index("## 5.1.1"), changelog.index("## 5.1.0"))
         self.assertLess(changelog.index("## 5.1.0"), changelog.index("## 5.0.1"))
         self.assertLess(changelog.index("## 5.0.1"), changelog.index("## 5.0.0"))
         for needle in (
@@ -230,13 +241,26 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "warming",
             "网页界面“下载中发送+停止按钮”未直接实测",
             "候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测",
+            "原定 v5.1.0 因 Windows CI 失败未发布",
+            "保留历史、不发布",
+            "已撤回 5.1.0 条目",
+            "方案 A",
+            "完整 V2",
+            "`.gitattributes`",
+            "test_assoc_damping.py",
+            "9 条 PASS_WITH_EXCEPTION",
+            "不等同于 v5.1.1 最终包重验",
         ):
             self.assertIn(needle, changelog, needle)
         self.assertNotIn("真实无缓存首次启动 E2E 尚未完成", changelog)
         self.assertNotIn("## 5.1.0 – 未发布", changelog)
+        self.assertNotIn("## 5.1.1 – 未发布", changelog)
         common_status = (
-            "**v5.1.0 尚未发布**",
+            "**v5.1.1 尚未发布**",
             "当前 npm latest 为 `dsh-knowu@5.0.1`",
+            "原定 v5.1.0 因 Windows CI 失败未发布",
+            "`v5.1.0` tag 保留历史、不发布",
+            "用户已明确选择方案 A",
             "ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传",
             "v5.0.1 的 runtime manifest 主源已修正为 `scMars`",
             "v5.0.0 已发布清单仍是旧地址",
@@ -250,6 +274,7 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测",
             "工具 32",
             "真实 dev Web 完成 3 个会话、30 次记忆工具调用与 3 次真实用户停止",
+            "不等同于 v5.1.1 最终包重验",
         )
         for rel in ("README.md", "docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
@@ -258,10 +283,11 @@ class V5DocsAlignmentTests(unittest.TestCase):
         for rel in ("docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("当前 npm latest 为 `dsh-knowu@5.0.1`", text, rel)
-            self.assertIn("v5.1.0 尚未发布", text, rel)
+            self.assertIn("v5.1.1 尚未发布", text, rel)
             for stale in (
                 "真实公网安装与干净机首次启动尚未验证",
                 "v5.0.1 尚未发布",
+                "v5.1.1 已发布",
                 "v5.1.0 已发布",
                 "v5.0.1 为当前补丁版本",
                 "v5.0.1 已发布",
@@ -286,6 +312,7 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "待发布后验证",
                 "待发布上传后验证",
                 "v5.0.1 尚未发布",
+                "v5.1.1 已发布",
                 "v5.1.0 已发布",
                 "当前 npm latest 为 `dsh-knowu@5.0.0`",
                 "npm 尚未发布",
@@ -325,6 +352,36 @@ class V5DocsAlignmentTests(unittest.TestCase):
         for rel in ("README.md", "docs/user-guide.md", "plugin/user-guide.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("5 类", text, rel)
+
+    def test_current_version_is_consistent_across_package_and_public_docs(self) -> None:
+        version = "5.1.1"
+        package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+        lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(package["version"], version)
+        self.assertEqual(lock["version"], version)
+        self.assertEqual(lock["packages"][""]["version"], version)
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertRegex(pyproject, re.compile(r'^version = "5\.1\.1"$', re.M))
+        uv_lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+        self.assertRegex(
+            uv_lock,
+            re.compile(r'\[\[package\]\]\nname = "dsh-knowu"\nversion = "5\.1\.1"'),
+        )
+        policy = (ROOT / "m5_platform" / "download" / "policy.py").read_text(encoding="utf-8")
+        self.assertIn(f'DOWNLOAD_USER_AGENT = "dsh-knowu/{version}"', policy)
+        bootstrap = (ROOT / "plugin" / "lib" / "runtime-bootstrap.mjs").read_text(encoding="utf-8")
+        self.assertIn(f'RUNTIME_DOWNLOAD_USER_AGENT = "dsh-knowu/{version}"', bootstrap)
+        for rel, needle in (
+            ("README.md", "**v5.1.1 尚未发布**"),
+            ("docs/install.md", "本文适用于 `dsh-knowu` `5.1.1`"),
+            ("docs/user-guide.md", "# KnowU v5.1.1 用户指南"),
+            ("plugin/user-guide.md", "# KnowU 用户手册（v5.1.1）"),
+            ("docs/design.md", "KnowU v5.1.1 是本地优先"),
+            ("THIRD_PARTY_NOTICES.md", "- Package: `dsh-knowu` version `5.1.1`"),
+            ("NOTICE", "KnowU v5.1.1 (DSH plugin package: dsh-knowu)"),
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn(needle, text, rel)
 
     def test_modelscope_runtime_namespace_is_scmars_and_github_owner_is_unchanged(self) -> None:
         manifest = json.loads((ROOT / "config" / "runtime_manifest.json").read_text(encoding="utf-8"))

@@ -1,5 +1,33 @@
 # Changelog
 
+## 5.1.1 – 2027-01-01
+
+v5.1.1 是 v5.1.0 的补丁发行版：功能范围仍为完整 V2（10 个父范围 / 55 条 leaf 条款，不新增产品需求，验收口径不变）。原定 v5.1.0 因 Windows CI 失败未发布：`v5.1.0` tag（`915ceec1…` → `cb07bf3c…`）保留历史、不发布，GitHub Release 与 npm 无 5.1.0，活动 `index.json` 已撤回 5.1.0 条目（`8c1f856`，仅保留 5.0.1/5.0.0，未加回）。用户于 2027-01-01 明确选择方案 A：保留 `v5.1.0` tag 不发布，以 `v5.1.1` 正式交付完整 V2；历史 tag、历史段与历史快照均不改动。本条目记录准备阶段事实；最终 v5.1.1 tag、正式制品与发布结果按发布流程完成后回填，未发生/未重做项不写成通过。
+
+### 修复
+
+- **Windows CI 冻结 SQL 换行失败**：新增 `.gitattributes`（`*.sql text eol=lf`）与 LF 守卫测试（`ceeee144`）；0001/0002 冻结摘要、5 个迁移 SQL 字节内容与既有断言均未变。此前 v5.1.0 的 run `53042896631` 因 SQL 被检出为 CRLF 导致 checksum 不一致而 Windows/Python 3.11 job 失败。
+- **Windows CI 阻尼方向测试失败**：根因是测试数学前提不成立——该分支图中 `seed_share = 1/(1+β)` 与 up/down 方向系数无关，原 `assertLess(strong_up["seed_share"], weak_up["seed_share"])` 只能靠浮点舍入碰巧成立；最小修复仅改 `tests/m1_memory_core/test_assoc_damping.py`（`8ffa9c9`），改为验证结构支/相关支能量反向重分配，并新增 up/down 稳态能量比精确断言（0.35/0.0875、0.13125/0.04375，`places=6`），未改生产实现或默认值。此前 run `53044934637` 在 Windows 上以 `0.5532974071945511 not less than 0.5532974071945511` 失败。
+- **索引提前登记的事故处置**：`8c1f856` 撤回未发布的 5.1.0 条目；`v5.1.1` 的索引草稿与发布顺序见发布前清单（代码提交不含 index → index 只新增置顶 5.1.1 条目 → 三 job 全绿后打新附注 tag → 从 tag 干净树重打并重验；本准备阶段不修改仓库 `index.json`）。
+
+### 版本与文档
+
+- 当前版本声明统一为 `5.1.1`：`package.json`、`package-lock.json`、`pyproject.toml`、`uv.lock`、两处下载 `User-Agent`（`m5_platform/download/policy.py`、`plugin/lib/runtime-bootstrap.mjs`）、README、安装/配置/用户指南/随包手册/架构文档、`NOTICE`、`THIRD_PARTY_NOTICES.md` 与相关测试断言。
+- 历史 5.0.x/5.1.0 记录、冻结契约标识（`v5.1.0-1` / `KU-RT-CONTRACT-v5.1.0-rt1`）、迁移与规范快照不改；便携运行时未重打（仍为 `knowu-runtime-5.0.0-win-x64.zip`，270,011,845 B / SHA-256 `9979bced…4109` / 26,824 个文件），模型清单未变。
+
+### 验证
+
+- **基线 CI（v5.1.1 版本提交前）**：run `53046913664`（event=push，head `8ffa9c9cd5699ffb1bc1dde069b624232356fc83`）三 job 全 success：Linux `quality-gates`（974 tests OK/skipped=1、Node 91/91、包成员 295/233 引擎文件）、`README / docs sync`、`Windows / Python 3.11 regression`（974 tests OK/skipped=1，生成器 freshness 与 Node 91/91 均真实执行成功，无 skipped）。该 run 通过的是 v5.1.1 版本升级前的候选修复提交，不是最终 v5.1.1 提交/最终包。
+- **本地质量门（2027-01-01，版本统一 5.1.1 后的工作树，实际执行；原始日志见交付报告）**：Python 全量 `python -m unittest discover -s tests -t . -q` → **975 tests OK（skipped=1）**（基线 974 + 新增 1 项当前版本一致性断言；既有 Windows symlink 权限跳过）；Node 插件测试 **91 项：90 pass / 1 skip / 0 fail**；四个生成器 `--check` 均 FRESH（CT-1/CT-2、plugin generated、参数参考、MCP catalog/stable core）；`verify_runtime_surfaces` **11/11 PASS**；README 文档同步静态 2/2、工作区 3/3 通过；npm `--dry-run` 295 个成员、0 禁项、233 个引擎文件；候选 wheel 239 个成员、隔离安装后导入冒烟通过（ToolCatalog 44 / 默认 `list_tools` 32；候选仅检查用，非最终制品）；`git diff --check` 通过；5 个迁移 SQL LF（CR=0），0001/0002 冻结摘要不变（`c8bab8aa…` / `7bd7f46f…`）。
+- **v5.1.0 历史验证（属 v5.1.0 历史证据，不等同于 v5.1.1 最终包重验）**：55 条验收矩阵 46 PASS / 9 PASS_WITH_EXCEPTION / 0 FAIL；真实 dsh-dev Web E2E 3 个会话/30 次记忆工具调用/3 次真实用户停止；v5.1.0 工作树候选包/隔离环境干净首启（真实 `scMars` 运行时下载、模型 12/12、首条消息不阻塞、自检三项 ok、工具 32）；候选 tgz 295 成员/wheel 239 成员等（详见下方 `5.1.0` 段与历史交付报告）。
+- **待发布流程实际完成并回填**：最终 v5.1.1 tag 与三 job 全绿、从 tag 干净树重打 tgz/wheel 的最终哈希、隔离安装/迁移/ToolCatalog 44/list_tools 32/自检、UA=5.1.1 真实下载与干净首启回归、GitHub Release v5.1.1、event=release 触发的 publish run、npm latest 5.1.1/provenance/attestations 与 tarball 对账、发布后回读与定稿。
+
+### 已知限制与验证边界
+
+- **继承的 9 条 PASS_WITH_EXCEPTION（不转 PASS）**：`KU-PRD-C-5696`、`5697`、`5715`、`5720`、`5754`、`5758`、`5766`、`5783`、`5784`。包括真实宿主 `capture.log_layer=true` / DSH 原文读取器回读未做端到端验证（5 条）；概念升格边型待定（F1，部分落实 4/5）；抽词/原文 P 交叠策略默认 A（F2）；锚点初值待校准（F3）；旧仓 10 张同标题归档候选挂起（F4）。F1–F4（含旧仓同标题归档候选）不在 v5.1.1 决策或门禁内。
+- **其他已知限制**：真实 Web 未直接触发时间/结构/相关检索、负反馈静默/恢复、合并/拆分、维护 apply/rollback、`consolidate`、候选 reject、`capture.log_layer=true`（由独立后端/集成测试覆盖）；隔离首启使用本地 OpenAI 兼容桩，未在隔离首启环境使用真实 LLM；默认阻尼参数下带环图常落 L1（链式 A）而非 L0；候选确认两事务、跨进程不保证原子；维护 op 仅 5/12 真实处理（其余 7 类返回结构化错误）；多指针出处未校验覆盖全文（单指针强制且不受影响）；超过 8 个连续无标点 CJK 字符不抽词；默认模型首启约 20 分钟、`.part` 曾 0B 停留、下载中 `model retry` 可能超时、`plugin-engine.json` 可能滞后；抽词可能生成空正文词壳、helped 后下一轮同卡分数可能不变；`source`/`user_confirmed`/`confirmed_by`/确认令牌为模型声明字段与流程令牌，不是宿主级认证，自动注入只含标题/短标识/来源类别，不含正文。
+- **安全与许可**：默认出网仅模型下载与运行时引导，不含版本检查/自动升级；bge-m3 上游标注 MIT（BAAI，北京智源人工智能研究院），不随 npm 包、wheel、便携运行时归档、Release 或数据集分发；本项目 AGPL-3.0-only。
+
 ## 5.1.0 – 2027-01-01
 
 v5.1.0 是 v5 的完整记忆范围（V2）版本：在 V1 长期记忆基础上补齐替代/合并/拆分与回滚、反馈与遗忘、候选与巩固、词/概念与结构边、四类检索、原文日志溯源与同标题批治理。本条目记录候选实现与验收状态；截至整理时 v5.1.0 尚未发布，实际发布状态以 npm 与 GitHub Release 为准。验证：Python 全量 973 项 OK（skipped=1）、Node 91 项（90 pass / 1 skip / 0 fail）、四个生成器 `--check` 均 FRESH、`verify_runtime_surfaces` 11/11 PASS、README 文档同步（静态与工作区）通过、npm 包 295 个成员且无禁用内容、`git diff --check` 通过、wheel 构建与导入冒烟通过；55 条验收矩阵为 46 PASS / 9 PASS_WITH_EXCEPTION / 0 FAIL。真实 dsh-dev Web 端到端完成 3 个会话、30 次记忆工具调用与 12 条清单截图，验证保存/检索/反馈/候选打标确认及跨两次重启持久化；干净首启完成真实 ModelScope `scMars` 运行时下载（270,011,845B、SHA-256 一致、26,824 个文件）、首条消息不阻塞、3 次真实 Web 停止（均为用户中止）、默认模型源与 ModelScope-only 下载并自动 `ready`（12/12 校验）。

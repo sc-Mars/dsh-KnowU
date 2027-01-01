@@ -218,7 +218,7 @@ test("runtime bootstrap sends a User-Agent on the first request and every redire
     assert.equal(seen.length, 2);
     assert.deepEqual(seen.map((item) => item.url), ["/start", "/runtime"]);
     for (const item of seen) assert.equal(item.userAgent, RUNTIME_DOWNLOAD_USER_AGENT);
-    assert.equal(RUNTIME_DOWNLOAD_USER_AGENT, "dsh-knowu/5.1.0");
+    assert.equal(RUNTIME_DOWNLOAD_USER_AGENT, "dsh-knowu/5.1.1");
   } finally {
     server.close();
     rmrf(dir);

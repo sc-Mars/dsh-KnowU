@@ -165,11 +165,11 @@ test("sync serializes on the runtime version lock and threads package version in
     const packageRoot = path.join(dir, "package");
     const runtimeRoot = path.join(dir, "runtime-version");
     const lockPath = path.join(dir, "locks", "engine-src.5.0.0-test.lock");
-    makePackageRoot(packageRoot, { version: "5.1.0" });
+    makePackageRoot(packageRoot, { version: "5.1.1" });
     const result = syncEngineSource({ packageRoot, runtimeRoot, lockPath, lockTimeoutMs: 2000 });
     assert.equal(result.updated, true);
     const marker = JSON.parse(fs.readFileSync(path.join(runtimeRoot, "engine_src", ENGINE_SRC_MARKER), "utf8"));
-    assert.equal(marker.engine_version, "5.1.0");
+    assert.equal(marker.engine_version, "5.1.1");
     assert.ok(!fs.existsSync(lockPath), "lock must be released");
   } finally {
     rmrf(dir);

@@ -2,7 +2,7 @@
 
 本文给 DSH Agent 使用：按步骤为用户安装 `dsh-KnowU` 插件并完成接入与自检。任何一步失败都如实报告，不伪造成功。
 
-> **发布状态**：**v5.1.0 尚未发布**（当前 npm latest 为 `dsh-knowu@5.0.1`；GitHub Release v5.0.1 已上线；v5.1.0 的 npm 与 GitHub Release 状态以实际发布后核验为准）。v5.0.1 的 runtime manifest 主源已修正为 `scMars`；ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载），v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源。v5.1.0 沿用现有运行时归档 `knowu-runtime-5.0.0-win-x64.zip`（270,011,845B / SHA-256 `9979bced…4109` / 26,824 个文件，不重打）与未变的模型清单。**真实公网/无缓存首启验证已完成（v5.1.0 实现的工作树候选包、隔离环境）**：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞；从 ModelScope 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、完成后自动 `ready`（无需 retry）；selfcheck 三项 ok、工具 32；真实 dev Web 完成 3 个会话、30 次记忆工具调用与 3 次真实用户停止。网页界面“下载中发送+停止按钮”未直接实测（下载中首条消息由 headless 真实会话覆盖；干净首启 Web 已直接点击停止 3 次，均 aborted/user，并由自动化覆盖 abort/停止语义）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。已知限制与例外见仓库 README「v5.1.0 已知限制」与用户指南。
+> **发布状态**：**v5.1.1 尚未发布**（当前 npm latest 为 `dsh-knowu@5.0.1`；GitHub Release v5.0.1 已上线；v5.1.1 的 npm 与 GitHub Release 状态以实际发布后核验为准）。原定 v5.1.0 因 Windows CI 失败未发布：`v5.1.0` tag 保留历史、不发布，GitHub Release/npm 无 5.1.0，活动 `index.json` 已撤回 5.1.0 条目（仅保留 5.0.1/5.0.0，未加回）；用户已明确选择方案 A，以 v5.1.1 补丁版正式交付，功能范围仍为完整 V2（10 个父范围/55 条 leaf 条款，验收口径不变）。v5.1.1 的最终 tag 制品重打、隔离安装/迁移/ToolCatalog 44/list_tools 32/自检、UA=5.1.1 干净首启回归与正式发布待发布流程完成。v5.0.1 的 runtime manifest 主源已修正为 `scMars`；ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载），v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源。v5.1.1 沿用现有运行时归档 `knowu-runtime-5.0.0-win-x64.zip`（270,011,845B / SHA-256 `9979bced…4109` / 26,824 个文件，不重打）与未变的模型清单。**真实公网/无缓存首启验证已完成（v5.1.0 实现的工作树候选包、隔离环境）**，属 v5.1.0 历史证据，不等同于 v5.1.1 最终包重验：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞；从 ModelScope 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、完成后自动 `ready`（无需 retry）；selfcheck 三项 ok、工具 32；真实 dev Web 完成 3 个会话、30 次记忆工具调用与 3 次真实用户停止。网页界面“下载中发送+停止按钮”未直接实测（下载中首条消息由 headless 真实会话覆盖；干净首启 Web 已直接点击停止 3 次，均 aborted/user，并由自动化覆盖 abort/停止语义）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。已知限制与例外见仓库 README「v5.1.1 已知限制」与用户指南。
 
 ## 1. 前置检查
 
@@ -21,7 +21,7 @@ github:sc-Mars/dsh-KnowU
 
 - 仓库根目录即插件本身，**不要**追加 `#path:` 子目录；
 - 安装过程需要用户授权时按宿主正常审批流程处理；被拒则停止并报告；
-- 若用户改用 GUI：让用户在「插件 → 添加插件」中填 `github:sc-Mars/dsh-KnowU`，或 npm 包名 `dsh-knowu`（当前 npm latest 为 `dsh-knowu@5.0.1`，v5.1.0 尚未发布；可用版本以 npm registry 为准）；
+- 若用户改用 GUI：让用户在「插件 → 添加插件」中填 `github:sc-Mars/dsh-KnowU`，或 npm 包名 `dsh-knowu`（当前 npm latest 为 `dsh-knowu@5.0.1`，v5.1.1 尚未发布，原定 v5.1.0 未发布：tag 保留历史、索引已撤回；可用版本以 npm registry 为准）；
 - 也可由用户开启内置实验性「自定义插件索引」并添加索引源 `git+https://github.com/sc-Mars/dsh-KnowU.git`（或直接 JSON 地址 `https://raw.githubusercontent.com/sc-Mars/dsh-KnowU/main/index.json`；仓库首页 URL 不是有效索引源）。
 
 安装完成后确认目标 profile 已加载 `dsh-knowu` 插件（宿主插件管理器生效；必要时由用户重载/重启目标 profile）。
