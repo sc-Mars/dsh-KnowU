@@ -22,6 +22,31 @@ const VERSION_PREFIX_BUF = Buffer.from("<!-- knowu:version:", "utf8");
 // PB-02 version line grammar: `<!-- knowu:version:YYYY-MM-DD.<rev> -->`, sole content of the line.
 const VERSION_LINE_RE = /^<!-- knowu:version:\d{4}-\d{2}-\d{2}\.\d+ -->$/;
 
+export function managedBlockPath(paths) {
+  return path.join(paths.dshHome, "AGENTS.md");
+}
+
+// Shared read-only classification wording used by the access selfcheck, the
+// one-time first-session notice, and refresh callers. Keeping these strings in
+// one module prevents the three surfaces from drifting apart.
+const MANAGED_BLOCK_MESSAGES = Object.freeze({
+  ok: "已存在合法托管块，且与当前有效参数渲染结果一致",
+  managed_block_missing: "未找到提示词托管块（AGENTS.md 不存在或没有 KnowU begin/end 块）",
+  managed_block_malformed: "托管块标记结构非法（不成对、嵌套、非独占行或版本行非法），拒绝写入并保留原字节",
+  managed_block_duplicate: "存在多个托管块，拒绝写入并保留原字节",
+  managed_block_stale: "已存在合法托管块，但与当前有效参数渲染结果不一致",
+  prompt_file_unreadable: "目标 AGENTS.md 不是合法 UTF-8 或不可读",
+});
+
+const MANAGED_BLOCK_HINTS = Object.freeze({
+  ok: "",
+  managed_block_missing: "插件已加载但提示词尚未接入；请先征得用户明确同意，再按安装文档用 DSH 自带 Node 执行已安装包内 bin/dsh-knowu-access.mjs 的 apply（dsh-knowu-access 不在 PATH；写前自动备份，块外文本逐字保留）",
+  managed_block_malformed: "自动刷新不会修复结构异常的托管块；请先征得用户明确同意，按安装文档先备份该文件再人工修复托管块标记，并保留块外文本（不要直接运行 apply）",
+  managed_block_duplicate: "存在多个托管块，自动刷新与 apply 都会拒绝写入并保留原字节；请先征得用户明确同意，按安装文档先备份该文件再人工修复，只保留一个合法托管块并保留块外文本（不要直接运行 apply）",
+  managed_block_stale: "下一次会话边界（agent/created）或下一轮用户输入开始（step 1）会自动尝试刷新；若插件未运行或刷新失败，请先征得用户明确同意后按安装文档手动执行 apply",
+  prompt_file_unreadable: "检查 AGENTS.md 的编码（需合法 UTF-8）、权限与读取条件；修复前不要覆盖该文件",
+});
+
 function fail(code, message) {
   const error = new Error(`${code}: ${message}`);
   error.code = code;
@@ -145,6 +170,117 @@ function blockVersionOf(blockBytes) {
   const end = newline > idx && blockBytes[newline - 1] === 0x0d ? newline - 1 : newline;
   const match = /^<!-- knowu:version:(\d{4}-\d{2}-\d{2}\.\d+) -->$/.exec(blockBytes.toString("utf8", idx, end));
   return match ? match[1] : null;
+}
+
+function classificationBase(status, reasonCode, extra = {}) {
+  return {
+    status,
+    reason_code: reasonCode,
+    message: MANAGED_BLOCK_MESSAGES[reasonCode] || reasonCode,
+    hint: MANAGED_BLOCK_HINTS[reasonCode] || "",
+    present: false,
+    structure_valid: false,
+    block_count: null,
+    block_version: null,
+    block_sha256: null,
+    outside_sha256: null,
+    expected_sha256: null,
+    ...extra,
+  };
+}
+
+// Read-only classification of AGENTS.md bytes against the currently effective
+// parameters. This is the single source of truth shared by selfcheck, the
+// first-session notice and refresh-side "valid block exists" detection. It
+// never writes, locks, creates files or requires an apply receipt.
+//
+// `inspectBytes` reports malformed whenever scanBlock says malformed (even if
+// several inline begin markers make blockCount > 1). We use scanBlock directly
+// here and check malformed before duplicate so callers cannot misclassify an
+// inline duplicate as a multi-block file.
+export function classifyManagedBlock(buf, params = null) {
+  if (!Buffer.isBuffer(buf)) throw new TypeError("classifyManagedBlock expects a Buffer");
+  if (!strictUtf8(buf)) {
+    return classificationBase("unreadable", "prompt_file_unreadable");
+  }
+  const scan = scanBlock(buf);
+  if (scan.kind === "malformed") {
+    return classificationBase("malformed", "managed_block_malformed", {
+      block_count: countOccurrences(buf, BEGIN_BUF),
+    });
+  }
+  if (scan.kind === "duplicate") {
+    return classificationBase("duplicate", "managed_block_duplicate", {
+      block_count: scan.count,
+    });
+  }
+  if (!scan.present) {
+    return classificationBase("missing", "managed_block_missing", { block_count: 0 });
+  }
+  const blockSha = sha256Hex(scan.blockBytes);
+  const outsideSha = sha256Hex(scan.outside);
+  const blockVersion = blockVersionOf(scan.blockBytes);
+  let desired;
+  try {
+    desired = desiredBlock(params, { silent: true });
+  } catch {
+    return classificationBase("stale", "managed_block_stale", {
+      message: "无法用当前有效参数渲染期望托管块，无法确认托管块与当前参数一致",
+      present: true,
+      structure_valid: true,
+      block_count: 1,
+      block_version: blockVersion,
+      block_sha256: blockSha,
+      outside_sha256: outsideSha,
+    });
+  }
+  const expectedSha = sha256Hex(desired);
+  if (!scan.blockBytes.equals(desired)) {
+    return classificationBase("stale", "managed_block_stale", {
+      present: true,
+      structure_valid: true,
+      block_count: 1,
+      block_version: blockVersion,
+      block_sha256: blockSha,
+      outside_sha256: outsideSha,
+      expected_sha256: expectedSha,
+    });
+  }
+  return classificationBase("ok", "ok", {
+    present: true,
+    structure_valid: true,
+    block_count: 1,
+    block_version: blockVersion,
+    block_sha256: blockSha,
+    outside_sha256: outsideSha,
+    expected_sha256: expectedSha,
+  });
+}
+
+// Read-only file wrapper: missing file is reported as managed_block_missing;
+// any other read error is prompt_file_unreadable. Never creates or mutates the
+// target file and never requires apply-receipt.json.
+export function inspectManagedBlockFile(targetPath, params = null) {
+  let buf;
+  try {
+    buf = fs.readFileSync(targetPath);
+  } catch (error) {
+    if (error?.code === "ENOENT") return classifyManagedBlock(Buffer.alloc(0), params);
+    return classificationBase("unreadable", "prompt_file_unreadable", {
+      message: `目标文件不可读：${error?.code || "IOError"}`,
+    });
+  }
+  return classifyManagedBlock(buf, params);
+}
+
+// Structural "valid block exists" predicate for refresh-side marker reset:
+// strict UTF-8 plus a present, structurally valid single managed block. It
+// does not render parameters or compare content (stale blocks are still valid
+// existing blocks for this purpose).
+export function hasValidManagedBlock(buf) {
+  if (!Buffer.isBuffer(buf) || !strictUtf8(buf)) return false;
+  const scan = scanBlock(buf);
+  return scan.kind === "ok" && scan.present === true;
 }
 
 export function inspectBytes(buf) {

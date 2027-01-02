@@ -1,5 +1,45 @@
 # Changelog
 
+## 未发布（目标 v5.1.3）
+
+> 状态：未发布/待发布；package.json 版本号、tag 与正式发布由发布流程统一决定，本段先记录本次修复、行为变化与可复制的 Release notes 草稿。已发布历史（含 v5.1.2）原样保留，不改写任何历史段落。
+
+### 修复
+
+- **selfcheck 增加第 4 项只读 `managed_block`（#6）**：检查 `{DSH_HOME}/AGENTS.md` 中托管块实际生效情况，沿用既有 7 字段检查结构，不新增顶层字段或 status。判定：文件不存在或无 begin/end 块 → `managed_block_missing`；标记结构非法 → `managed_block_malformed`（内联多个 begin 仍归 malformed，不误判 duplicate）；多个托管块 → `managed_block_duplicate`；存在合法块但与当前有效参数（含热改 `note_taking.*`）渲染结果不一致 → `managed_block_stale`；非法 UTF-8/读取失败 → `prompt_file_unreadable`。均报 `degraded` 并写入 `reasons[]` 附 `hint`。该检查只读，不创建/刷新/修复/写备份，不要求 `apply-receipt.json` 存在；期望块与 MCP instructions 校验共用同一有效 `params` 与 `desiredBlock(params, {silent:true})`。插件已安装时无论前三项结果如何都照常执行；插件未安装时返回 4 条 checks，第 4 条为 `skipped`/`blocked_by_plugin_not_installed`。整体 `ok` 收紧为「4 条 checks 全 ok」。
+- **首次会话一次性提示词接入通知（#5）**：在 `agent/pre-step` step 1 的真实用户输入（`latestUserText` 非空、`sessionId` 存在、未 abort、decision 非 reject）上，独立于记忆注入是否命中、工作区解析与引擎就绪，追加一条 `pluginMessage`（会话内 `role:"user"`、`source.kind:"plugin:dsh-knowu"` 注入，不是用户发言；模型必然可见，人类 GUI 是否展示取决于宿主，尚未经真实 DSH 验证）。缺块时要求模型用白话告知用户「还差一步提示词接入」、说明影响并先征得明确同意，才按安装文档用 DSH 自带 Node 执行已安装包内 `bin/dsh-knowu-access.mjs` 的 `apply`（`dsh-knowu-access` 不在 PATH；写前自动备份、块外文本逐字保留）；结构异常（malformed/duplicate）告知自动刷新与 apply 都会拒绝写入并保留原字节、需按文档备份后人工修复，不提示直接运行 apply；`stale` 与 `prompt_file_unreadable` 不发提示（分别由边界刷新/selfcheck 报告）。状态独立于记忆注入去重/计数，不依赖 cwd/引擎。
+- **提示状态机与接入命令联动**：每个 `data_root` × 每个缺失周期 × 每个 `notice_id` 最多提示一次；`notice_id` 为 `prompt_block_missing_v1`（缺块）与 `prompt_block_abnormal_v1`（结构异常，`reason_code` 区分 malformed/duplicate）。状态原子写入 `{data_root}/connect/prompt-block-notice.json`（`schema_version=1`，`notices` 以 `notice_id` 为键，记录 `notice_id`、`state: "delivered"|"declined"`、`reason_code`、`updated_at`，投递记录可带 `session_id`）。仅在消息确实追加进本轮决策后写 `delivered`；标记写失败时本进程仍至多提示一次且不影响会话；进程内闭包标志防并发重复。块恢复为合法存在（真实成功 `apply` 含 `unchanged`，或刷新读到已存在且合法块）清除/复位标记，之后再次缺失是新周期；进程内按状态文件绝对路径维护恢复代际，`clearPromptBlockNoticeState` 成功（含状态文件不存在）即递增，控制器在 evaluate/commit 前采纳并复位写失败回退与在途认领，旧代际 plan 提交不再写 delivered（commit 前复查块状态，已恢复合法块时同样不写）；真实成功 `unapply`（含本就无块时显式执行）与完整成功 `rollback` 写入 `declined` 并不再提示；`--dry-run`、失败或部分失败不写，`runApply --dry-run` 不清标记。不新增关闭提示的 UI 或配置开关，不改 M2 参数 registry，不改 AGENTS 写入安全边界。
+- **共享只读分类与安全边界**：`plugin/lib/managed-block.mjs` 抽出纯函数 `classifyManagedBlock(buf, params)` 与只读文件包装 `inspectManagedBlockFile(targetPath, params)`（返回 `status`/`reason_code`/`message`/`hint`/`present`/`structure_valid`/`block_count`/`block_version`/`block_sha256`/`outside_sha256`/`expected_sha256` 等），供 selfcheck、首次会话提示与刷新侧的「合法块存在」判定共用；`managedBlockPath(paths)` 移入该模块并由 `managed-block-refresh.mjs` 兼容再导出。既有自动刷新语义不变：不创建缺失块、不修复结构异常块、仅对已有合法块按当前参数幂等更新、写前备份、锁内原子替换、块外字节逐字保留、失败保留旧块并告警。`runApply`/`runUnapply`/`runRollback` 仅在真实成功路径联动提示状态（dry-run 不写）。
+
+### 行为变化与兼容性
+
+- **已安装并启用 dsh-knowu 的场景，`selfcheck` 从 3 条 checks 变为 4 条**：末尾新增 `managed_block`。整体 `ok` 的含义收紧为「插件已安装并启用（profile + 运行态 `plugin_loaded`）」**且**「提示词已接入（`{DSH_HOME}/AGENTS.md` 托管块存在、合法且与当前有效参数渲染结果一致）」。未 apply 或托管块异常/过期/不可读时，结果由原来的 `ok` 变为 `degraded`，`--hard-fail` 由返回 0 变为返回 1。
+- **硬编码检查数量的外部脚本需调整**：`checks.length === 3`（或假定恰有三项）应改为按 `id` 查找 `managed_block`，或使用「四项全 `ok` / 整体 `status === "ok"` / `--hard-fail` 退出码」判定。`schema_version=1`、`contract_version`（`KU-PLUGIN-CONTRACT-v5.0.0-1`）、status 三值（`ok`/`degraded`/`absent`）、check 的 7 字段、退出码数值与档位（默认写出即 0、`--hard-fail` 仅非 ok 为 1、结果写失败为 2）均不变；行为变化仅在缺块/异常/过期时 `ok→degraded`、`--hard-fail` 0→1。插件未安装（absent）仍 exit 0，新增第 4 条 skipped 与前两项同构。
+- **新增一次性提示，但未改变任何写入授权**：提示只发生在插件已加载后下一轮真实用户输入的会话内注入中，不自动执行 apply、不自动修改 AGENTS.md、不自动修复异常块；`apply` 仍需用户明确同意。缺块提示与结构异常提示分开，结构异常不会提示直接运行 apply。`stale` 与 `prompt_file_unreadable` 不发提示。提示状态文件位于 `{data_root}/connect/prompt-block-notice.json`，不按 profile/版本重复；新 `data_root` 自然重新提示一次。
+- **未改动的契约与默认值**：M2 参数 registry/默认值（1.2.0 / 238 键）、CT-3 stable-core 提示词文本与默认渲染哈希、工具面、MCP instructions 校验逻辑、AGENTS 托管块字节算法与安全承诺（不静默创建/修复、写前备份、块外逐字保留）均未改动；生成物 `node scripts/generate_plugin_generated.mjs --check`、契约冻结与参数参考 `--check` 不变。
+- **验证边界**：真实 DSH 隔离 E2E（含人类界面是否显示该会话内插件通知）由后续独立验证执行；本版文档不预写真实 DSH GUI 可见性结论，只声明其会话内注入为 `role:"user"`、`source.kind:"plugin:dsh-knowu"`，模型必然可见。
+
+### 自验（实现副本工作树）
+
+- Node：`npm run test:plugin` → **214 tests（213 pass / 1 skip / 0 fail）**；唯一 skip 为既有的 Windows symlink 权限限制（`symlink creation unavailable on this host: EPERM`）。新增 `tests/plugin/prompt-block-notice.test.mjs`（18 项）覆盖分类器、状态机、apply/unapply/rollback 联动、pre-step 独立提示、无命中/cwd/引擎未就绪、stale/malformed/duplicate、并发与标记写失败，以及写失败后经 refresh/真实 apply（含 unchanged）恢复合法块的同控制器再布防、dry-run 不复位、旧代际 plan 防回写、data_root 隔离与插件级 refresh 再提示；更新 `tests/plugin/plugin-entry.test.mjs` 的既有注入时序断言。
+- Python：`python -m unittest tests.plugin.test_plugin_integration tests.m4_channels_hosts.test_v5_docs_alignment -q` → **33 tests OK**（含新增 selfcheck 四项/缺失/结构异常/过期/不可读/写失败 exit 2/无 apply 收据但仍 ok/只读不变/文档对齐，以及结构异常不得引向 apply 的负面与缺失→显式 apply、异常→备份后人工修复且 apply 拒绝的正向断言）；`python -m unittest tests.m4_channels_hosts.test_selfcheck tests.m2_memory_policy.test_registry -q` → **25 tests OK**；`python -m unittest tests.test_readme_sync` → **24 tests OK**。
+- 生成物/契约/文档门：`npm run verify:plugin-generated` → `plugin generated modules are up to date`；`python -m scripts.freeze_runtime_contracts --check` → CT-1/CT-2 均 FRESH；`python -m scripts.generate_parameter_reference --check` → parameters reference fresh；`python scripts/check_readme_sync.py --static-only`（2/2）与 `python scripts/check_readme_sync.py`（3/3）通过；`git diff --check` 无空白错误。
+- 真实 DSH 隔离 E2E（含人类 GUI 是否展示一次性插件通知）未在本实现副本执行，交由后续独立代理在隔离 profile 验证。
+
+### Release notes 草稿（可直接粘贴）
+
+> 目标版本：v5.1.3（未发布/待发布；版本号与正式发布以发布流程为准）
+
+**行为变化**
+
+- `selfcheck` 对已安装插件新增第 4 项只读检查 `managed_block`：验收 `{DSH_HOME}/AGENTS.md` 中存在合法 KnowU 托管块且与当前有效参数渲染结果一致（不要求 `apply-receipt.json` 存在，不创建/刷新/修复/写备份）。整体 `ok` 收紧为四项全 `ok`；缺块/异常/过期/不可读时整体为 `degraded` 并在 `reasons[]` 附原因与 `hint`。
+- 首次会话提示：插件已加载但提示词未接入时，下一轮真实用户输入的 step 1 会追加一条 KnowU 插件通知（会话内 `role:"user"`、`source.kind:"plugin:dsh-knowu"` 注入，模型必然可见；人类界面是否展示取决于宿主，尚未经真实 DSH 验证）。缺块要求模型告知用户「还差一步提示词接入」并先征得明确同意才按安装文档 apply；结构异常（标记非法/多个托管块）只提示备份后人工修复，不建议直接运行 apply；`stale` 与 `prompt_file_unreadable` 不发提示。状态按 data_root × 缺失周期 × notice_id 记于 `{data_root}/connect/prompt-block-notice.json`，真实成功 apply/刷新看到合法块清除，真实成功 unapply/完整成功 rollback 记为 declined，`--dry-run`/失败/部分失败不写。
+
+**兼容性**
+
+- 已安装场景 `checks` 由 3 条变 4 条（末尾 `managed_block`）；外部脚本硬编码 `length===3` 请改为按 id 查找 `managed_block` 或四项全 ok/`--hard-fail` 判定。`schema_version=1`、`contract_version`、status 三值、check 7 字段、退出码数值/档位不变；缺块/异常/过期时 `--hard-fail` 由 0→1（默认仍 exit 0；结果写失败仍 exit 2）。插件未安装时仍返回 4 条 checks（第 4 条 skipped）。
+- 不新增配置开关或 UI；不改 M2 参数 registry/默认值、CT-3 stable-core 文本、工具面与 AGENTS 写入安全边界；自动刷新仍不创建/修复缺失或异常块，写前备份、块外字节逐字保留。
+
 ## 5.1.2 – 2027-01-02
 
 v5.1.2 是 v5.1.1 之上的 **b 级增量版本**：v5.1.1 为不新增产品需求的补丁发行版，继承 v5.1.0 的完整 V2 记忆范围（10 个父范围 / 55 条叶条款）；v5.1.0 未发布、v5.1.1 已于 2027-01-01 正式发布的历史保持不变。本版新增 16 条独立可验收叶条款，覆盖 DSH 原文日志层、F2/M-160 抽词回写与原文片段 P 口径、F1/M-158 概念升格、F3 锚点治理与 IDE/全局自动创建、行为体验优化及发布文档一致性；旧条款原文、已发布 v5.1.1 制品、旧 tag、历史 CHANGELOG 段与旧目录均不改。**版本状态**：本版为当前版本 **v5.1.2**，安装请使用 `dsh-knowu@5.1.2`；历史版本 v5.1.0 未发布、v5.1.1 已于 2027-01-01 正式发布的事实保持不变。**正式发布（2027-01-02）**：v5.1.2 已正式发布（[GitHub Release v5.1.2](https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2)，non-draft/non-prerelease，published `2027-01-02T04:57:02Z`，15 个资产正式发布；附注 tag `v5.1.2` 对象 `afcf9bec5be0168c100ab5d11349fcd6cd3d0167` → peeled `15b2c384039eca4dd631217a804a80cecb1e53ab`，代码提交 `00e7264b…`、索引提交 `15b2c384…`）。npm latest 为 `dsh-knowu@5.1.2`（`dist-tags.latest=5.1.2`），发布时间 `2027-01-02T05:01:33.316Z`；npm tarball 与 Release 的 `dsh-knowu-5.1.2.tgz` 逐字节一致（2,216,448B、SHA-256 `b0f08f11…`、303 个文件），provenance/attestations（npm publish attestation + SLSA provenance v1）已核对。代码 CI run `53246220060` 三 job（quality-gates / readme-sync / windows-python311）success（38/38 steps；Python 1228 OK、skip 1；Node 196/196），索引 CI run `53247151809` 三 job success（38/38 steps），`event=release` 的 publish run `53251065147` success（12 steps success、1 条件 skip；registry 轮询验证步骤按设计在未即时可见时 warning 后 exit 0，真实 registry 出现时间以 `2027-01-02T05:01:33.316Z` 记录）。v5.1.2 只做一次正式发布。

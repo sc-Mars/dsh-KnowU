@@ -5,7 +5,7 @@
 ## 主动记笔记与 M2 可调规则（KU-PRD-C-6000）
 
 - 助手不等用户说「记住」也会主动识别值得记的内容（偏好、规则/约束、纠正与决策承诺、稳定事实、可复用经验、任务上下文、接受/拒绝/反馈等），并遵守不记边界：寒暄闲聊、临时草稿、未确认猜测、凭据/密钥/高敏隐私、整段原文、重复内容、可直接获取且无长期价值的内容不记。写入前查重、带来源/证据指针；常见凭据/密钥按模式尽力检测并拒绝（非完整 DLP，请勿写入高敏信息）。
-- 「主动记笔记」规则段不是硬编码提示词：由 M2 注册表 `note_taking.*`（`enabled/proactivity/trigger_mode/scope/min_confidence/require_source/max_writes_per_turn/max_writes_per_session/default_retention/sensitive_capture/rule_version/prompt_template_version`）单一参数源动态渲染，注入 MCP `instructions` 与托管块。DSH 下修改 `note_taking.*` 后：引擎 MCP `instructions` 在下一次 `initialize` 时热重载更新；`AGENTS.md` 托管块由插件自动幂等刷新——插件启动/重载后异步刷新一次；下一次新 DSH 会话创建时（`agent/created`，会话就绪前）刷新；已开会话在下一轮用户输入开始（step 1）时微任务检查刷新（不阻塞当轮，step≥2 不触发；当轮是否已读旧块取决于宿主提示拼装时机，至少下一轮/下一会话可见）。仅当渲染内容相对现有托管块有变化时才写：写前备份、锁内原子替换；参数/内容未变时不写（字节稳定、无备份）；读取/渲染/锁失败时保留旧块并告警，不阻塞会话。自动刷新不会创建或修复缺失/结构异常的托管块——初始接入或结构异常仍需显式执行 `dsh-knowu-access apply`。引擎侧规则渲染失败时降级为内置安全默认并告警。
+- 「主动记笔记」规则段不是硬编码提示词：由 M2 注册表 `note_taking.*`（`enabled/proactivity/trigger_mode/scope/min_confidence/require_source/max_writes_per_turn/max_writes_per_session/default_retention/sensitive_capture/rule_version/prompt_template_version`）单一参数源动态渲染，注入 MCP `instructions` 与托管块。DSH 下修改 `note_taking.*` 后：引擎 MCP `instructions` 在下一次 `initialize` 时热重载更新；`AGENTS.md` 托管块由插件自动幂等刷新——插件启动/重载后异步刷新一次；下一次新 DSH 会话创建时（`agent/created`，会话就绪前）刷新；已开会话在下一轮用户输入开始（step 1）时微任务检查刷新（不阻塞当轮，step≥2 不触发；当轮是否已读旧块取决于宿主提示拼装时机，至少下一轮/下一会话可见）。仅当渲染内容相对现有托管块有变化时才写：写前备份、锁内原子替换；参数/内容未变时不写（字节稳定、无备份）；读取/渲染/锁失败时保留旧块并告警，不阻塞会话。自动刷新不会创建或修复缺失/结构异常的托管块——初始接入（缺失）仍需显式执行 `dsh-knowu-access apply`；结构异常（标记非法/多个托管块）时自动刷新与 apply 都会拒绝写入并保留原字节，须按安装文档先备份再人工修复。提示词尚未接入时，下一轮真实用户输入的 step 1（`agent/pre-step`）会向本轮决策追加一次性 KnowU 插件通知（`role:"user"`、`source.kind:"plugin:dsh-knowu"` 的会话内注入，不是用户发言；模型必然可见，人类界面是否展示取决于宿主，尚未经真实 DSH 验证）：缺块要求模型用白话告诉用户「还差一步提示词接入」、说明影响并先征得明确同意，才按安装文档用 DSH 自带 Node 执行已安装包内 `bin/dsh-knowu-access.mjs` 的 `apply`（`dsh-knowu-access` 不在 PATH；写前自动备份、块外文本逐字保留）；结构异常（标记非法/重复块）只告知自动刷新与 apply 都会拒绝写入并保留原字节、需按文档备份后人工修复，不会建议直接运行 apply；`stale` 与 `prompt_file_unreadable` 不发提示（分别由自动刷新/selfcheck 报告）。同一 `data_root`×缺失周期×`notice_id`（`prompt_block_missing_v1`/`prompt_block_abnormal_v1`）只提示一次，状态原子写入 `{data_root}/connect/prompt-block-notice.json`（`schema_version=1`，`notices` 以 `notice_id` 为键记录 `state: delivered|declined`、`reason_code`、`updated_at`，投递记录可带 `session_id`）；仅在消息确实追加进本轮决策后写 `delivered`，标记写失败本进程仍至多提示一次；真实成功 `apply`（含 `unchanged`）或刷新看到合法块清除/复位，真实成功 `unapply`（含无块时显式执行）与完整成功 `rollback` 写 `declined`，`--dry-run`/失败/部分失败不写，`runApply --dry-run` 不清标记。引擎侧规则渲染失败时降级为内置安全默认并告警。
 - `note_taking.enabled=false`：不注入主动记规则段、模型声明的主动写入返回 `E_NOTE_TAKING_DISABLED`，用户明示保存（模型声明 `user_direct`/`user_confirmed`）仍正常；用户明示保存也不计入主动写入限流。注意 `source` 是模型声明的语义字段，不是宿主认证，模型仍可能声明 `user_direct` 绕过主动开关/限流（凭据拒绝与来源格式闸门仍在）。主动写入超每轮/每会话上限返回 `E_NOTE_TAKING_RATE_LIMITED`（含 scope/limit/hint）。
 - 修改参数用 MCP `settings_list/settings_get/settings_set/settings_reset`（说明影响并显式确认；`note_taking.enabled` 与 `sensitive_capture` 等需一次性确认）；修改其他 `note_taking.*` 自动递增 `note_taking.rule_version`。无需改代码即可关闭或回滚规则。
 - 自动提醒由 DSH 插件接口驱动，**以最新一条用户消息为检索种子**（不是时间线任务计划/任务名/下一步描述）；命中后把相关记忆标题与 id 注入当前步上下文（不增加模型轮次），按 id 钻取正文即可。
@@ -106,8 +106,12 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 & $env:DSH_NODE_EXECUTABLE $cli unapply --json    # 只移除托管块（不撤销 profile 改动）
 & $env:DSH_NODE_EXECUTABLE $cli engine status --json  # 引擎 pid/port/health
 & $env:DSH_NODE_EXECUTABLE $cli stop --json       # 校验 pid+port 后安全停止引擎
-& $env:DSH_NODE_EXECUTABLE $cli selfcheck --hard-fail --json  # 三项自检（plugin_loaded / mcp_endpoint / memory_roundtrip）
+& $env:DSH_NODE_EXECUTABLE $cli selfcheck --hard-fail --json  # 四项自检（plugin_loaded / mcp_endpoint / memory_roundtrip / managed_block）
 ```
 
 安装、首次启动、接入与回滚的完整说明见随包 `docs/install.md`（仓库内为 `docs/install.md`）；本手册重点说明
 模型获取与联网例外，以及用户可发现的进度查看、手动重试与自动下载开关入口。
+
+`selfcheck` 四项全 `ok` 才整体 `ok`；插件已安装并启用（profile + 运行态 `plugin_loaded`）不等于提示词已接入——`managed_block`
+只读检查 `{DSH_HOME}/AGENTS.md` 中托管块存在、合法且与当前有效参数渲染结果一致（不要求 apply 收据，不创建/刷新/修复/写备份；
+缺失/结构异常/过期/不可读分别报 `managed_block_missing`/`managed_block_malformed`/`managed_block_duplicate`/`managed_block_stale`/`prompt_file_unreadable` 并附 hint）。

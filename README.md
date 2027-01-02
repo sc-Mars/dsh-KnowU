@@ -101,8 +101,9 @@ Agent 应执行：
 2. 调用 DSH 官方插件管理器 `plugin_manager` 的 `install_bundle`，目标 `github:sc-Mars/dsh-KnowU`
    （根目录即插件，不要加 `#path:`；需要用户授权时走宿主审批）；
 3. 确认目标 profile 已加载 `dsh-knowu` 后，在 DSH 会话中用自带 Node 直接执行已安装的包内 CLI（`dsh-knowu-access` 不在 PATH；见下方「接入与自检」）完成 `apply` 与 `selfcheck`；
-4. 以 `selfcheck` 三项 `plugin_loaded`/`mcp_endpoint`/`memory_roundtrip` 全 `ok` 为验收标准；`degraded` 时按
+4. 以 `selfcheck` 四项 `plugin_loaded`/`mcp_endpoint`/`memory_roundtrip`/`managed_block` 全 `ok` 为完整接入验收标准；`degraded` 时按
    `reason_code`/`hint` 排查（首次启动可能正在下载运行时与模型），不把降级说成成功；
+   「插件已安装并启用」看 profile 安装/启用与 `plugin_loaded` 运行态；「提示词已接入」看 `{DSH_HOME}/AGENTS.md` 中托管块存在、合法且与当前有效参数渲染结果一致（`managed_block`），不以 apply 收据存在为条件；
 5. 禁止手工修改在役 profile 的 `package.json`/`cordis.patch.yml`、禁止删除旧 hooks 包或跳过失败断言；
 6. 回滚：在同一 DSH 会话先执行包内 CLI 的 `rollback --json`（撤销 KnowU 托管块、apply 追加的停用行与移除的 bundle；仅撤销 KnowU 记录的改动，profile 在 apply 后被其它操作改过时会如实提示手动恢复），再执行 `stop --json` 停止引擎，最后通过插件管理器卸载 `dsh-knowu`（写法见「接入与自检」）；`unapply --json` 只移除托管块，不撤销 profile 改动。
 
@@ -169,7 +170,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 # 最小接入：写入 AGENTS.md 托管块，并按需停用旧 hooks / 竞争性 knowu MCP 条目（只停不删、写前备份）
 & $env:DSH_NODE_EXECUTABLE $cli apply --json
 
-# 三项自检：plugin_loaded / mcp_endpoint / memory_roundtrip（全部 ok 才整体 ok）
+# 四项自检：plugin_loaded / mcp_endpoint / memory_roundtrip / managed_block（全部 ok 才整体 ok）
 & $env:DSH_NODE_EXECUTABLE $cli selfcheck --hard-fail --json
 
 # 撤销本次接入的改动（托管块 + apply 追加的停用行/移除的 bundle；仅撤销 KnowU 记录，必要时提示手动恢复）
@@ -187,6 +188,10 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 无法安全判定时零写入并报错。旧 hooks 与竞争性 `knowu` MCP 条目的判定/停用规则见[安装与回滚](docs/install.md) §4。
 完整说明见[安装与回滚](docs/install.md)。
 
+插件已安装并启用（profile 中存在且启用 dsh-knowu，`plugin_loaded` 检查宿主运行态激活标记）不等于提示词已接入：
+提示词接入以 `{DSH_HOME}/AGENTS.md` 中存在合法 KnowU 托管块且与当前有效参数渲染结果一致为准（`managed_block` 只读检查，
+不要求 `apply-receipt.json` 存在，也不会创建/刷新/修复或写备份）。
+
 引擎每次启动的 stdout/stderr 追加到 `{DSH_HOME}\knowu\data\connect\engine.log`（每次启动打开时若文件已达
 2 MiB 则轮转保留 `engine.log.1`，创建时尝试设 0600（POSIX 生效；Windows 不单独设 ACL，继承用户目录 ACL，chmod 仅尽力而为）；
 不写内部 token，也不记录记忆正文）。启动失败或提前退出时，
@@ -199,7 +204,21 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 与已开会话下一轮用户输入开始（step 1）时自动幂等刷新（仅渲染内容有变化才写：写前备份、锁内原子替换；未变不写，
 字节稳定、无备份；读取/渲染/锁失败保留旧块并告警，不阻塞会话）。当轮是否已读旧块取决于宿主提示拼装时机，
 至少下一轮/下一会话可见，并非实时对所有已开会话立即生效。自动刷新不会创建或修复缺失/结构异常的托管块——
-初始接入或结构异常仍需显式执行 `dsh-knowu-access apply`。详见[用户指南](docs/user-guide.md) §4.1。
+初始接入（缺失）仍需显式执行 `dsh-knowu-access apply`；结构异常（标记非法/多个托管块）时自动刷新与 apply 都会拒绝写入
+并保留原字节，须按安装文档先备份再人工修复。
+
+提示词尚未接入时，插件会在下一轮真实用户输入的 step 1（`agent/pre-step`）向本轮决策追加一条一次性 KnowU 插件通知
+（`role:"user"`、`source.kind:"plugin:dsh-knowu"` 的会话内注入，不是用户发言；模型必然可见，人类界面是否直接展示取决于宿主，尚未经真实 DSH 验证）。
+提示不依赖记忆注入是否命中、工作区解析或引擎是否就绪：缺块（文件不存在或无托管块）要求模型用白话告诉用户「还差一步提示词接入」、
+说明影响并先征得明确同意，才按安装文档用 DSH 自带 Node 执行已安装包内 `bin/dsh-knowu-access.mjs` 的 `apply`（`dsh-knowu-access` 不在 PATH；
+写前自动备份、块外文本逐字保留）；结构异常（标记非法/重复块）告知自动刷新与 apply 都会拒绝写入并保留原字节、需按文档备份后人工修复，
+不会建议直接运行 apply；合法块仅过期（stale）不提示，由边界刷新修正、未修好时由 selfcheck 报 `managed_block_stale`；
+非法 UTF-8/不可读不提示，由 selfcheck 报 `prompt_file_unreadable`。同一 `data_root` 的每个缺失周期、每个 `notice_id`
+（`prompt_block_missing_v1` / `prompt_block_abnormal_v1`）只提示一次，状态原子写入 `{data_root}/connect/prompt-block-notice.json`
+（`schema_version=1`，`notices` 以 `notice_id` 为键，记录 `state: "delivered"|"declined"`、`reason_code`、`updated_at`，投递记录可带 `session_id`）；
+仅在消息确实追加进本轮决策后写 `delivered`，标记写失败时本进程仍至多提示一次且不影响会话；真实成功的 `apply`（含 `unchanged`）
+或刷新读到已存在且合法的块会清除/复位标记（之后再次缺失是新周期）；真实成功的 `unapply`（含本就无块时显式执行）与完整成功的 `rollback`
+写入 `declined` 并不再提示；`--dry-run`、失败或部分失败不写，`runApply --dry-run` 不清标记。详见[用户指南](docs/user-guide.md) §4.1。
 
 ## 使用
 

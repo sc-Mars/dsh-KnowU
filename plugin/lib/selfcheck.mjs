@@ -1,4 +1,5 @@
-// Minimal access selfcheck: plugin_loaded + mcp_endpoint + memory_roundtrip.
+// Minimal access selfcheck: plugin_loaded + mcp_endpoint + memory_roundtrip +
+// managed_block (read-only AGENTS.md integration check).
 // Distinct from the runtime selfcheck.json; writes access-selfcheck.json.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -7,6 +8,7 @@ import path from "node:path";
 import { renderStableCore } from "../generated/stable-core.mjs";
 import { atomicWriteJson, sha256Hex } from "./fs-atomic.mjs";
 import { isKnowuPluginInstalled, readProfile } from "./host-config.mjs";
+import { inspectManagedBlockFile, managedBlockPath } from "./managed-block.mjs";
 import { normalizeWorkspacePath } from "./paths.mjs";
 
 const CONTRACT_VERSION = "KU-PLUGIN-CONTRACT-v5.0.0-1";
@@ -202,6 +204,7 @@ export async function runAccessSelfcheck({ paths, params, packageRoot, pluginVer
     checks.push(check("plugin_loaded", "absent", "plugin_not_installed", "dsh-knowu 插件未在 DSH profile 中安装", "安装 dsh-knowu 插件并在 DSH 中启用", now));
     checks.push(check("mcp_endpoint", "skipped", "blocked_by_plugin_not_installed", "插件未安装，未启动 MCP 端点检查", "先安装 dsh-knowu 插件", now));
     checks.push(check("memory_roundtrip", "skipped", "blocked_by_plugin_not_installed", "插件未安装，未执行记忆读写探针", "先安装 dsh-knowu 插件", now));
+    checks.push(check("managed_block", "skipped", "blocked_by_plugin_not_installed", "插件未安装，未检查 AGENTS.md 提示词托管块", "先安装 dsh-knowu 插件", now));
     reasons.push({ code: "plugin_not_installed", message: "dsh-knowu 插件未安装", hint: "安装 dsh-knowu 插件并在 DSH 中启用" });
     return result;
   }
@@ -344,7 +347,33 @@ export async function runAccessSelfcheck({ paths, params, packageRoot, pluginVer
     }
   }
   if (client) client.close();
-  const allOk = checks.length === 3 && checks.every((item) => item.status === "ok");
+
+  // ---- managed_block (read-only AGENTS.md inspection) ----
+  // Independent of the previous checks and of apply-receipt.json: acceptance is
+  // the effective managed block in {DSH_HOME}/AGENTS.md rendered from the same
+  // effective `params` used by the MCP instructions check above. Never creates,
+  // refreshes, repairs, or writes backups.
+  const blockStart = Date.now();
+  try {
+    const classification = inspectManagedBlockFile(managedBlockPath(paths), params);
+    if (classification.status === "ok") {
+      checks.push(check("managed_block", "ok", "ok", classification.message, "", blockStart));
+    } else {
+      checks.push(check("managed_block", "degraded", classification.reason_code, classification.message, classification.hint, blockStart));
+      reasons.push({ code: classification.reason_code, message: classification.message, hint: classification.hint });
+    }
+  } catch (error) {
+    const code = error?.code === "prompt_file_unreadable" ? "prompt_file_unreadable" : "managed_block_stale";
+    const message = code === "prompt_file_unreadable"
+      ? "目标 AGENTS.md 不是合法 UTF-8 或不可读"
+      : "无法确认 AGENTS.md 托管块与当前有效参数一致";
+    const hint = code === "prompt_file_unreadable"
+      ? "检查 AGENTS.md 的编码（需合法 UTF-8）、权限与读取条件；修复前不要覆盖该文件"
+      : "检查参数文件是否合法并重试自检；若托管块缺失或异常，请先征得用户明确同意后按安装文档处理";
+    checks.push(check("managed_block", "degraded", code, message, hint, blockStart));
+    reasons.push({ code, message, hint });
+  }
+  const allOk = checks.length === 4 && checks.every((item) => item.status === "ok");
   result.status = allOk ? "ok" : "degraded";
   result.checked_at = iso();
   result.checks = checks;

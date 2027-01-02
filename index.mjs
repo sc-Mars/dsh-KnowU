@@ -12,6 +12,7 @@ import { PACKAGE_ROOT, resolvePaths } from "./plugin/lib/paths.mjs";
 import { ensureEngine } from "./plugin/lib/engine-client.mjs";
 import { createManagedBlockRefresher } from "./plugin/lib/managed-block-refresh.mjs";
 import { createInjectionController } from "./plugin/lib/injection.mjs";
+import { createPromptBlockNoticeController } from "./plugin/lib/prompt-block-notice.mjs";
 import { startHostReader } from "./plugin/lib/host-reader.mjs";
 import { createToolBridge } from "./plugin/lib/tool-bridge.mjs";
 import { OriginalsIndexer } from "./plugin/lib/originals-indexer.mjs";
@@ -266,6 +267,7 @@ export function apply(ctx, config = {}) {
   let resolutionServices = null;
   const turnBySession = new Map();
   const injection = createInjectionController({ paths, params, dependencies: { atomicWriteJson } });
+  const promptBlockNotice = createPromptBlockNoticeController({ paths, params });
   const managedBlockRefresher = createManagedBlockRefresher({ paths });
   const refreshManagedBlockSafely = ({ force = false } = {}) => {
     try {
@@ -589,46 +591,89 @@ export function apply(ctx, config = {}) {
       queueMicrotask(() => { if (!disposed) refreshManagedBlockSafely(); });
     }
     const decision = await next();
+    let noticePlan = null;
+    let noticeCommitted = false;
     try {
       if (!decision || decision.kind === "reject") return decision;
       if (Number(payload?.step || 0) !== 1) return decision;
       if (payload?.signal?.aborted) return decision;
       const sessionId = String(payload?.agent?.id || "");
       if (!sessionId) return decision;
-      if (Number(payload?.step || 0) === 1) {
-        turnBySession.set(sessionId, Number(payload?.turn || 0));
-      }
+      turnBySession.set(sessionId, Number(payload?.turn || 0));
       const seed = latestUserText(decision.messages);
       if (!seed) return decision;
-      const cwd = sessionCwd(ctx, sessionId);
-      if (!cwd) return decision;
-      if (toolBridge && !toolBridge.isRegistered()) {
-        toolBridge.ensureRegistered(enginePromise).catch(() => false);
+
+      // One-time first-session prompt-block notice: independent of memory
+      // injection, workspace/cwd resolution and engine readiness. Claim the
+      // plan synchronously so concurrent step-1 calls cannot both deliver it.
+      try {
+        noticePlan = promptBlockNotice.evaluate();
+      } catch {
+        noticePlan = null;
       }
-      // Cold start downloads/extracts/verifies the portable runtime and spawns
-      // the engine (tens of seconds to minutes on a fresh machine). Never await
-      // enginePromise here: the model step would stall and the host only
-      // observes the abort signal after this hook returns. The retrieval call
-      // below reads the port file directly, so it fails fast and degrades to
-      // "skip this step" while the engine is still unavailable.
-      if (payload?.signal?.aborted) return decision;
-      const pendingInjection = injection.injectForStep({
-        sessionId,
-        workspacePath: cwd,
-        seed,
-        turn: Number(payload?.turn || 0),
-        deferCommit: true,
-      });
-      const injected = await waitForStepPromise(pendingInjection, payload?.signal, INJECTION_STEP_WAIT_MS);
-      if (!injected) return decision;
-      if (payload?.signal?.aborted) return decision;
-      // Only an injection accepted within the wait/abort budget may claim the
-      // session dedupe + counters. A slow response that resolved after the 2s
-      // timeout (or after stop) is discarded untouched, so those titles remain
-      // eligible for automatic injection on the next turn.
-      if (typeof injected.commit === "function") injected.commit();
-      return { ...decision, messages: [...decision.messages, pluginMessage(injected.text)] };
+      if (noticePlan && payload?.signal?.aborted) {
+        promptBlockNotice.release(noticePlan);
+        noticePlan = null;
+      }
+
+      let injected = null;
+      try {
+        const cwd = sessionCwd(ctx, sessionId);
+        if (cwd && !payload?.signal?.aborted) {
+          if (toolBridge && !toolBridge.isRegistered()) {
+            toolBridge.ensureRegistered(enginePromise).catch(() => false);
+          }
+          // Cold start downloads/extracts/verifies the portable runtime and spawns
+          // the engine (tens of seconds to minutes on a fresh machine). Never await
+          // enginePromise here: the model step would stall and the host only
+          // observes the abort signal after this hook returns. The retrieval call
+          // below reads the port file directly, so it fails fast and degrades to
+          // "skip this step" while the engine is still unavailable.
+          if (!payload?.signal?.aborted) {
+            const pendingInjection = injection.injectForStep({
+              sessionId,
+              workspacePath: cwd,
+              seed,
+              turn: Number(payload?.turn || 0),
+              deferCommit: true,
+            });
+            injected = await waitForStepPromise(pendingInjection, payload?.signal, INJECTION_STEP_WAIT_MS);
+          }
+        }
+      } catch {
+        injected = null; // injection failures never suppress the independent notice
+      }
+      if (payload?.signal?.aborted) {
+        if (noticePlan) promptBlockNotice.release(noticePlan);
+        return decision;
+      }
+
+      const extra = [];
+      if (injected) {
+        try {
+          // Only an injection accepted within the wait/abort budget may claim the
+          // session dedupe + counters. A slow response that resolved after the 2s
+          // timeout (or after stop) is discarded untouched, so those titles remain
+          // eligible for automatic injection on the next turn.
+          if (typeof injected.commit === "function") injected.commit();
+          if (injected.text) extra.push(pluginMessage(injected.text));
+        } catch {
+          /* auto injection never breaks the step or the independent notice */
+        }
+      }
+      if (noticePlan) extra.push(pluginMessage(noticePlan.text));
+      if (extra.length === 0) return decision;
+      const nextDecision = { ...decision, messages: [...decision.messages, ...extra] };
+      if (noticePlan) {
+        // Write "delivered" only after the notice is part of the outgoing
+        // decision messages; a marker write failure still keeps at most one
+        // notice in this process and never fails the step.
+        promptBlockNotice.commitDelivered(noticePlan, sessionId);
+        noticeCommitted = true;
+      }
+      return nextDecision;
     } catch {
+      if (noticePlan && !noticeCommitted) promptBlockNotice.release(noticePlan);
       return decision; // auto injection never breaks a model step
     }
   };

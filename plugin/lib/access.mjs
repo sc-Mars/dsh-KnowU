@@ -14,6 +14,7 @@ import {
   readProfile,
 } from "./host-config.mjs";
 import { computeApply, computeUnapply, desiredBlock, inspectBytes, runManagedOperation, scanBlock } from "./managed-block.mjs";
+import { clearPromptBlockNoticeState, markPromptBlockNoticeDeclined } from "./prompt-block-notice.mjs";
 
 export class AccessError extends Error {
   constructor(code, message, details = {}) {
@@ -148,6 +149,9 @@ export function runApply(paths, params, { dryRun = false } = {}) {
   if (!blockWillChange && !profileWillChange) {
     result.status = "unchanged";
     result.competing_knowu_entries_remaining = 0;
+    // A real successful apply (including unchanged) restores/resets the
+    // one-time notice marker; a dry-run never touches it.
+    if (!dryRun) clearPromptBlockNoticeState(paths);
     return publicResult(result);
   }
   result.status = "applied";
@@ -358,6 +362,7 @@ export function runApply(paths, params, { dryRun = false } = {}) {
       };
     }
   }
+  if (!dryRun) clearPromptBlockNoticeState(paths);
   return publicResult(result);
 }
 
@@ -392,7 +397,12 @@ export function runUnapply(paths, params, { dryRun = false } = {}) {
     profile_kept: true,
     rollback_hint: "unapply 只移除 AGENTS.md 托管块，不会撤销 apply 对 profile 的停用行/bundle 移除；如需回到 apply 前状态，请在同一 DSH 会话运行 rollback --json（依据 data/connect/apply-receipt.json，仅撤销 KnowU 记录的改动）",
   };
-  if (unapply.status === "absent") return result;
+  if (unapply.status === "absent") {
+    // Explicit real unapply is a user decision to disconnect; dry-run never
+    // records it.
+    if (!dryRun) markPromptBlockNoticeDeclined(paths, { reasonCode: "explicit_unapply" });
+    return result;
+  }
   if (dryRun) {
     result.bytes_written = false;
     result.dry_run = true;
@@ -414,6 +424,7 @@ export function runUnapply(paths, params, { dryRun = false } = {}) {
   const postBytes = fs.readFileSync(target);
   if (postBytes.length && !existed) refuse("atomic_write_failed", "取消后出现意外文件");
   if (sha256Hex(postBytes) !== result.outside_sha256) refuse("atomic_write_failed", "取消后文件字节不等于 outside");
+  if (!dryRun) markPromptBlockNoticeDeclined(paths, { reasonCode: "explicit_unapply" });
   return result;
 }
 
@@ -474,6 +485,10 @@ export function runRollback(paths, params, { dryRun = false } = {}) {
     if (manualActions.length === 0 && receiptPresent) {
       // Complete (idempotent) rollback: retire the stale receipt.
       try { fs.rmSync(receiptFile, { force: true }); } catch { /* best effort */ }
+    }
+    if (manualActions.length === 0) {
+      // Complete rollback is an explicit disconnect: decline the notice.
+      markPromptBlockNoticeDeclined(paths, { reasonCode: "explicit_rollback" });
     }
     return result;
   }
@@ -563,6 +578,9 @@ export function runRollback(paths, params, { dryRun = false } = {}) {
     result.receipt_retained = false;
   } else {
     result.receipt_retained = receiptPresent;
+  }
+  if (manualActions.length === 0) {
+    markPromptBlockNoticeDeclined(paths, { reasonCode: "explicit_rollback" });
   }
   return result;
 }

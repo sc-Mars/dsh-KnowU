@@ -8,16 +8,14 @@
 // bytes match, and never throws into the host lifecycle: all failures keep the
 // old block and emit a structured warning.
 import fs from "node:fs";
-import path from "node:path";
 
 import { createParams } from "./params.mjs";
 import { STABLE_CORE_VERSION, renderNoteTakingRules } from "../generated/stable-core.mjs";
 import { sha256Hex } from "./fs-atomic.mjs";
-import { desiredBlock, runManagedOperation, scanBlock } from "./managed-block.mjs";
+import { desiredBlock, hasValidManagedBlock, managedBlockPath, runManagedOperation, scanBlock } from "./managed-block.mjs";
+import { clearPromptBlockNoticeState } from "./prompt-block-notice.mjs";
 
-export function managedBlockPath(paths) {
-  return path.join(paths.dshHome, "AGENTS.md");
-}
+export { managedBlockPath };
 
 function fileSignature(file) {
   if (!file) return "default";
@@ -81,7 +79,16 @@ export function createManagedBlockRefresher({ paths, env = process.env, onWarnin
       fileSignature(paths.parametersFile),
       fileSignature(targetPath),
     ].join("|");
-    if (!force && cachedResult && signature === cachedSignature) return { ...cachedResult, cached: true };
+    if (!force && cachedResult && signature === cachedSignature) {
+      // A cached "unchanged"/"updated" result still means a structurally valid
+      // block is present. Re-assert the notice-state reset so a live notice
+      // controller in this process re-arms even when the target file's cached
+      // signature matches (for example restored bytes with the same mtime).
+      if (cachedResult.status === "unchanged" || cachedResult.status === "updated") {
+        clearPromptBlockNoticeState(paths);
+      }
+      return { ...cachedResult, cached: true };
+    }
 
     let params;
     try {
@@ -122,6 +129,10 @@ export function createManagedBlockRefresher({ paths, env = process.env, onWarnin
       return skip(signature, reason, { warning, reason_code: warning.code });
     }
     if (!scan.present) return skip(signature, "no_managed_block");
+    // A structurally valid existing block counts as prompt integration again:
+    // clear any one-time notice marker for this data_root cycle. This is
+    // best-effort and never changes the refresh result or write behavior.
+    if (hasValidManagedBlock(preBytes)) clearPromptBlockNoticeState(paths);
 
     const renderWarnings = [];
     const noteInfo = renderNoteTakingRules(params, { onWarning: (warning) => renderWarnings.push(warning) });

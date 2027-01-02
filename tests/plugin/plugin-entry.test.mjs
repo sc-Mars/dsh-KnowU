@@ -200,7 +200,15 @@ test("host plugin entry writes activation marker + heartbeat, registers pre-step
 
       const decision = { kind: "enter", messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "请帮我写 PRD" }], source: { kind: "user" } }] };
       const result = await listeners["agent/pre-step"]({ agent: { id: "s1" }, turn: 1, step: 1, signal: { aborted: false } }, async () => decision);
-      assert.deepEqual(result, decision, "auto injection failure must never alter the step decision");
+      assert.equal(result.kind, decision.kind);
+      assert.deepEqual(result.messages[0], decision.messages[0]);
+      assert.equal(result.messages.length, 2, "injection failure still leaves the independent prompt-block notice");
+      const notice = result.messages[1];
+      assert.equal(notice.role, "user");
+      assert.equal(notice.source.kind, "plugin:dsh-knowu");
+      assert.match(notice.content[0].text, /KnowU 插件通知/);
+      assert.match(notice.content[0].text, /还差一步提示词接入/);
+      assert.match(notice.content[0].text, /用户明确同意/);
 
       cleanup();
       await new Promise((resolve) => setTimeout(resolve, 60));
@@ -377,7 +385,9 @@ test("pre-step skips injection while the cold engine bootstrap is still pending 
           async () => decision,
         );
         const elapsed = Date.now() - started;
-        assert.deepEqual(result, decision, "injection failures never alter the step decision");
+        assert.equal(result.messages.length, 2, "cold engine bootstrap still delivers the independent prompt-block notice");
+        assert.deepEqual(result.messages[0], decision.messages[0]);
+        assert.match(result.messages[1].content[0].text, /还差一步提示词接入/);
         assert.ok(elapsed < 500, `pre-step must not wait for the engine bootstrap (took ${elapsed}ms)`);
         assert.ok(
           await waitFor(() => fs.existsSync(path.join(dataRoot, "connect", "plugin-engine.json")), 10000),
@@ -539,11 +549,12 @@ test("pre-step still injects retrieval titles once the engine bootstrap has sett
           async () => decision,
         );
         assert.equal(queryCount, 1);
-        assert.equal(result.messages.length, 2, "the retrieval block is appended to the decision");
+        assert.equal(result.messages.length, 3, "the retrieval block and the one-time prompt-block notice are both appended");
         const injected = result.messages[1];
         assert.equal(injected.source.kind, "plugin:dsh-knowu");
         assert.match(injected.content[0].text, /1｜部署规范｜user_direct/);
         assert.match(injected.content[0].text, /rcpt: query-abc/);
+        assert.match(result.messages[2].content[0].text, /还差一步提示词接入/);
         // The accepted injection is committed: the same title is still deduped
         // for later turns (normal session dedupe is preserved).
         const duplicateDecision = userDecision("查询部署规范");
@@ -610,7 +621,9 @@ test("pre-step does not let a timed-out slow injection suppress titles on the ne
         await withTimeout(state.firstQuery, 3000);
         const firstResult = await withTimeout(first, 4000);
         const elapsed = Date.now() - started;
-        assert.deepEqual(firstResult, decision, "the 2s budget skips injection for this step");
+        assert.equal(firstResult.messages.length, 2, "the 2s budget skips injection but keeps the independent prompt-block notice");
+        assert.deepEqual(firstResult.messages[0], decision.messages[0]);
+        assert.match(firstResult.messages[1].content[0].text, /还差一步提示词接入/);
         assert.ok(elapsed >= 1800 && elapsed < 3500, `expected to hit the ~2s injection budget (took ${elapsed}ms)`);
         assert.equal(state.queryCount, 1);
         // The slow retrieval succeeds after the step already went out: this late
@@ -623,7 +636,7 @@ test("pre-step does not let a timed-out slow injection suppress titles on the ne
           async () => nextDecision,
         );
         assert.equal(state.queryCount, 2);
-        assert.equal(second.messages.length, 2, "titles from a timed-out query stay eligible on the next turn");
+        assert.equal(second.messages.length, 2, "titles from a timed-out query stay eligible on the next turn and the notice is not repeated");
         assert.equal(second.messages[1].source.kind, "plugin:dsh-knowu");
         assert.match(second.messages[1].content[0].text, /1｜部署规范｜user_direct/);
       } finally {
@@ -698,9 +711,10 @@ test("pre-step does not let an aborted late injection suppress titles on the nex
           async () => nextDecision,
         );
         assert.equal(state.queryCount, 2);
-        assert.equal(second.messages.length, 2, "titles from an aborted query stay eligible on the next turn");
+        assert.equal(second.messages.length, 3, "titles from an aborted query stay eligible and the pending notice is delivered on the next turn");
         assert.equal(second.messages[1].source.kind, "plugin:dsh-knowu");
         assert.match(second.messages[1].content[0].text, /1｜部署规范｜user_direct/);
+        assert.match(second.messages[2].content[0].text, /还差一步提示词接入/);
       } finally {
         host.cleanup();
         await new Promise((resolve) => setTimeout(resolve, 30));

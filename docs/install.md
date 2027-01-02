@@ -91,7 +91,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 # 写入 AGENTS.md 托管块 + 按需停用旧 hooks / 竞争性 knowu MCP 条目（只停不删、写前备份）
 & $env:DSH_NODE_EXECUTABLE $cli apply --json
 
-# 恰三项：plugin_loaded / mcp_endpoint / memory_roundtrip
+# 四项：plugin_loaded / mcp_endpoint / memory_roundtrip / managed_block
 & $env:DSH_NODE_EXECUTABLE $cli selfcheck --hard-fail --json
 
 # 撤销本次 apply 的改动（托管块 + 追加的停用行 + 移除的 bundle；profile 被其它操作改过时如实提示手动恢复）
@@ -110,7 +110,9 @@ $env:ELECTRON_RUN_AS_NODE = "1"
   （`AGENTS.md`、profile `cordis.patch.yml`、以及发生改动的 `package.json` 各一份）并校验 sha256。
   托管块正文与 MCP `instructions` 同源（静态稳定核心 + 按当前参数渲染的「主动记笔记」规则段）。
   正常运行时 `note_taking.*` 参数变化由插件自动幂等刷新既有托管块（内容未变不写，读取/渲染/锁失败保留旧块并告警）；
-  自动刷新不会创建或修复缺失/结构异常的托管块，初始接入或结构异常仍需显式 `apply`（生效时机见[用户指南](user-guide.md) §4.1）。
+  自动刷新不会创建或修复缺失/结构异常的托管块——初始接入（缺失）仍需显式执行 `dsh-knowu-access apply`；
+  结构异常（标记非法/多个托管块）时自动刷新与 `apply` 都会拒绝写入并保留原字节，须按安装文档先备份再人工修复
+  （生效时机见[用户指南](user-guide.md) §4.1）。
 - `apply` 按需停用旧 hooks / 竞争性 `knowu` MCP 条目：profile `cordis.patch.yml` 中旧 hooks 行
   （`@local/knowu-dsh-hooks` / `knowu-dsh-hooks`）和竞争性 `knowu` MCP 行（`serverName: knowu` 或
   `name: @local/knowu-mcp`）在文件尾追加 `- id: <旧行 id>` + `disabled: true` 覆盖行；
@@ -122,12 +124,33 @@ $env:ELECTRON_RUN_AS_NODE = "1"
   服务声明（或 patch 只声明竞争 KnowU MCP 的旧 bundle）。停用它们是为了避免同一批工具重复出现、
   旧规则/旧注入与服务冲突（单 owner 防双注入）；由用户执行 `dsh-knowu-access apply` 检测并停用，
   只停不删、写前备份，可在回滚时用对应 `.bak_knowu_<ts>` 备份恢复。
+- 首次会话提示：插件已加载但提示词尚未接入时，下一轮真实用户输入（`agent/pre-step` step 1）会向本轮决策追加一条一次性
+  KnowU 插件通知（会话内 `role:"user"`、`source.kind:"plugin:dsh-knowu"` 注入，不是用户发言；模型必然可见，
+  人类界面是否直接展示取决于宿主，尚未经真实 DSH 验证）。提示不依赖记忆注入命中、工作区解析或引擎就绪：
+  缺块（文件不存在或无托管块）要求模型用白话告诉用户「还差一步提示词接入」、说明影响并先征得明确同意，才按安装文档用
+  DSH 自带 Node 执行已安装包内 `bin/dsh-knowu-access.mjs` 的 `apply`（`dsh-knowu-access` 不在 PATH；写前自动备份、块外文本逐字保留）；
+  结构异常（标记非法/重复块）告知自动刷新与 `apply` 都会拒绝写入并保留原字节、需按文档备份后人工修复，不会建议直接运行 apply；
+  合法块仅过期（`stale`）不提示，由会话边界/下一轮刷新修正、未修好时由 selfcheck 报 `managed_block_stale`；
+  非法 UTF-8/不可读不提示，由 selfcheck 报 `prompt_file_unreadable`。同一 `data_root` 的每个缺失周期、每个
+  `notice_id`（`prompt_block_missing_v1` / `prompt_block_abnormal_v1`）只提示一次，状态原子写入
+  `{data_root}/connect/prompt-block-notice.json`（`schema_version=1`，`notices` 以 `notice_id` 为键，记录
+  `state: "delivered"|"declined"`、`reason_code`、`updated_at`，投递记录可带 `session_id`）；仅在消息确实追加进本轮决策后写
+  `delivered`，标记写失败时本进程仍至多提示一次；真实成功的 `apply`（含 `unchanged`）或刷新读到已存在且合法块会清除/复位标记
+  （之后再次缺失是新周期）；真实成功的 `unapply`（含本就无块时显式执行）与完整成功的 `rollback` 写入 `declined` 并不再提示，
+  `--dry-run`、失败或部分失败不写，`runApply --dry-run` 不清标记。
 - `selfcheck`：`plugin_loaded`（激活标记版本、进程存活、心跳）、`mcp_endpoint`（真实启动包内代理完成
   `initialize` + `tools/list`，必需工具齐全）、`memory_roundtrip`（经同一 MCP 端点以受信任的自检工作区上下文
   （`KNOWU_SELFCHECK_WORKSPACE` 可覆盖探针工作区，默认位于数据目录 `connect/scenes/knowu-selfcheck`，不得等于用户场景）
   `save_memory → read_memory`
-  读回一致，并追加探针账本 `{data_root}/connect/selfcheck-probes.jsonl`）。三项全 `ok` 才整体 `ok`，否则
-  `degraded/absent`。默认退出码 0，`--hard-fail` 仅 `ok` 为 0。结果写 `{data_root}/connect/access-selfcheck.json`。
+  读回一致，并追加探针账本 `{data_root}/connect/selfcheck-probes.jsonl`）、`managed_block`（只读检查 `{DSH_HOME}/AGENTS.md`：
+  托管块存在、合法且与当前有效参数（含热改 `note_taking.*`）渲染结果一致；不创建/刷新/修复/写备份，不要求
+  `apply-receipt.json` 存在；`managed_block_missing`/`managed_block_malformed`/`managed_block_duplicate`/`managed_block_stale`/
+  `prompt_file_unreadable` 均报 `degraded` 并在 `reasons[]` 附 `hint`）。四项全 `ok` 才整体 `ok`，否则
+  `degraded/absent`。插件已安装并启用（profile + 运行态 `plugin_loaded`）不等于提示词已接入；提示词接入以
+  `managed_block` 合法存在且与当前有效参数一致为准，不以 apply 收据为条件。插件未安装时仍返回 4 条 checks，后三项
+  `skipped`/`blocked_by_plugin_not_installed`。默认退出码 0（degraded 也写出结果并返回 0），`--hard-fail` 仅 `ok` 为 0；
+  缺块/异常/过期时由 `ok` 变 `degraded`、`--hard-fail` 由 0→1；结果写失败返回 2。结果写
+  `{data_root}/connect/access-selfcheck.json`。
 - 路径覆盖参数：`--dsh-home <dir> --profile-dir <dir> --data-root <dir> --plugin-dir <dir>`（供隔离测试）。
 - `rollback`：优先于手动恢复备份的回滚命令。`apply` 成功后在 `{data_root}/connect/apply-receipt.json`
   记录本次**追加的停用行文本 id**、**移除的 bundle 名**、备份路径与前后哈希；`rollback` 只在

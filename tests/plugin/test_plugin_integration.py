@@ -266,12 +266,23 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
         self.assertFalse(record_path.exists())
         self.assertFalse((self.data_root / "engine_port").exists())
 
-    def test_selfcheck_three_checks_and_roundtrip_through_stdio_proxy(self):
+    def test_selfcheck_four_checks_and_roundtrip_through_stdio_proxy(self):
         self.write_plugin_state()
+        applied = self.run_cli(
+            ["apply", "--json", "--dsh-home", str(self.dsh_home), "--profile-dir", str(self.profile_dir), "--data-root", str(self.data_root)]
+        )
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
         workspace_root = ROOT / ".knowu-test-workspaces"
         workspace_root.mkdir(parents=True, exist_ok=True)
         probe_workspace = workspace_root / f"selfcheck-e2e-{uuid.uuid4().hex}"
         self.addCleanup(shutil.rmtree, probe_workspace, True)
+        agents_path = self.dsh_home / "AGENTS.md"
+        agents_before = agents_path.read_bytes()
+        agents_mtime_before = agents_path.stat().st_mtime_ns
+        backups_before = sorted(p.name for p in self.dsh_home.glob("AGENTS.md.bak_knowu_*"))
+        receipt = self.data_root / "connect" / "apply-receipt.json"
+        self.assertTrue(receipt.exists(), "apply receipt is written by apply")
+        receipt.unlink()
         completed = self.run_cli(
             ["selfcheck", "--json", "--dsh-home", str(self.dsh_home), "--profile-dir", str(self.profile_dir), "--data-root", str(self.data_root)],
             env={"KNOWU_SELFCHECK_WORKSPACE": str(probe_workspace)},
@@ -279,8 +290,19 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         result = json.loads(completed.stdout)
         self.assertEqual(result["status"], "ok", result)
-        self.assertEqual([c["id"] for c in result["checks"]], ["plugin_loaded", "mcp_endpoint", "memory_roundtrip"])
+        self.assertEqual(
+            [c["id"] for c in result["checks"]],
+            ["plugin_loaded", "mcp_endpoint", "memory_roundtrip", "managed_block"],
+        )
         self.assertTrue(all(c["status"] == "ok" for c in result["checks"]))
+        managed_block = result["checks"][3]
+        self.assertEqual(
+            set(managed_block),
+            {"id", "status", "checked_at", "duration_ms", "reason_code", "message", "hint"},
+        )
+        self.assertEqual(managed_block["status"], "ok")
+        self.assertEqual(managed_block["reason_code"], "ok")
+        self.assertEqual(managed_block["hint"], "")
         self.assertTrue(result["memory"]["wrote"] and result["memory"]["read_back"])
         self.assertEqual(result["schema_version"], 1)
         self.assertEqual(result["contract_version"], "KU-PLUGIN-CONTRACT-v5.0.0-1")
@@ -292,6 +314,11 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
         entry = json.loads(ledger[0])
         self.assertEqual(entry["probe_id"], result["memory"]["probe_id"])
         self.assertFalse((self.data_root / "connect" / "selfcheck.json").exists())
+        # Selfcheck is read-only for AGENTS.md and does not need apply-receipt.json.
+        self.assertEqual(agents_path.read_bytes(), agents_before)
+        self.assertEqual(agents_path.stat().st_mtime_ns, agents_mtime_before)
+        self.assertEqual(sorted(p.name for p in self.dsh_home.glob("AGENTS.md.bak_knowu_*")), backups_before)
+        self.assertFalse(receipt.exists(), "selfcheck must not recreate apply-receipt.json")
 
     def test_selfcheck_hard_fail_and_unsafe_probe_scene(self):
         completed = self.run_cli(
@@ -301,6 +328,10 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
         self.assertEqual(completed.returncode, 1, completed.stdout + completed.stderr)
         result = json.loads(completed.stdout)
         self.assertNotEqual(result["status"], "ok")
+        self.assertEqual(
+            [c["id"] for c in result["checks"]],
+            ["plugin_loaded", "mcp_endpoint", "memory_roundtrip", "managed_block"],
+        )
         roundtrip = [c for c in result["checks"] if c["id"] == "memory_roundtrip"][0]
         self.assertIn(roundtrip["reason_code"], ("probe_scene_unsafe", "blocked_by_mcp", "plugin_not_loaded"))
         self.assertTrue(roundtrip["hint"])
@@ -315,6 +346,11 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
         workspace_root.mkdir(parents=True, exist_ok=True)
         probe_workspace = workspace_root / f"selfcheck-hot-{uuid.uuid4().hex}"
         self.addCleanup(shutil.rmtree, probe_workspace, True)
+        applied = self.run_cli(
+            ["apply", "--json", "--dsh-home", str(self.dsh_home), "--profile-dir", str(self.profile_dir), "--data-root", str(self.data_root)],
+            env={"KNOWU_PARAMETERS_FILE": str(params_path)},
+        )
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
         completed = self.run_cli(
             ["selfcheck", "--json", "--dsh-home", str(self.dsh_home), "--profile-dir", str(self.profile_dir), "--data-root", str(self.data_root)],
             env={"KNOWU_SELFCHECK_WORKSPACE": str(probe_workspace), "KNOWU_PARAMETERS_FILE": str(params_path)},
@@ -324,6 +360,154 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
         self.assertEqual(result["status"], "ok", result)
         self.assertTrue(all(c["status"] == "ok" for c in result["checks"]))
 
+    def _selfcheck_args(self):
+        return [
+            "selfcheck", "--json",
+            "--dsh-home", str(self.dsh_home),
+            "--profile-dir", str(self.profile_dir),
+            "--data-root", str(self.data_root),
+        ]
+
+    def _new_probe_workspace(self, label):
+        workspace_root = ROOT / ".knowu-test-workspaces"
+        workspace_root.mkdir(parents=True, exist_ok=True)
+        probe_workspace = workspace_root / f"selfcheck-{label}-{uuid.uuid4().hex}"
+        self.addCleanup(shutil.rmtree, probe_workspace, True)
+        return probe_workspace
+
+    def test_selfcheck_managed_block_missing_without_file_and_with_user_text(self):
+        self.write_plugin_state()
+        agents_path = self.dsh_home / "AGENTS.md"
+        self.assertFalse(agents_path.exists())
+        env = {"KNOWU_SELFCHECK_WORKSPACE": str(self._new_probe_workspace("missing"))}
+        completed = self.run_cli(self._selfcheck_args(), env=env)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        result = json.loads(completed.stdout)
+        self.assertEqual(result["status"], "degraded", result)
+        self.assertEqual(
+            [c["id"] for c in result["checks"]],
+            ["plugin_loaded", "mcp_endpoint", "memory_roundtrip", "managed_block"],
+        )
+        self.assertTrue(all(c["status"] == "ok" for c in result["checks"][:3]))
+        block = result["checks"][3]
+        self.assertEqual(block["status"], "degraded")
+        self.assertEqual(block["reason_code"], "managed_block_missing")
+        self.assertTrue(block["hint"])
+        self.assertIn("apply", block["hint"])
+        self.assertIn("managed_block_missing", [reason["code"] for reason in result["reasons"]])
+        self.assertFalse(agents_path.exists(), "selfcheck must not create AGENTS.md")
+
+        hard = self.run_cli(self._selfcheck_args() + ["--hard-fail"], env=env)
+        self.assertEqual(hard.returncode, 1, hard.stdout + hard.stderr)
+        self.assertEqual(json.loads(hard.stdout)["status"], "degraded")
+
+        user_bytes = "只有用户文本\r\n保留空白  \r\n".encode("utf-8")
+        agents_path.write_bytes(user_bytes)
+        mtime_before = agents_path.stat().st_mtime_ns
+        again = self.run_cli(self._selfcheck_args(), env=env)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        again_result = json.loads(again.stdout)
+        self.assertEqual(again_result["status"], "degraded")
+        self.assertEqual(again_result["checks"][3]["reason_code"], "managed_block_missing")
+        self.assertEqual(agents_path.read_bytes(), user_bytes)
+        self.assertEqual(agents_path.stat().st_mtime_ns, mtime_before)
+
+    def test_selfcheck_managed_block_stale_after_hot_params_and_ok_after_apply(self):
+        self.write_plugin_state()
+        flags = [
+            "--dsh-home", str(self.dsh_home),
+            "--profile-dir", str(self.profile_dir),
+            "--data-root", str(self.data_root),
+        ]
+        applied = self.run_cli(["apply", "--json", *flags])
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        params_path = self.temp / "params.json"
+        document = json.loads(params_path.read_text(encoding="utf-8"))
+        document["overrides"].update({"note_taking.enabled": False, "note_taking.rule_version": 9})
+        write_json(params_path, document)
+        env = {
+            "KNOWU_PARAMETERS_FILE": str(params_path),
+            "KNOWU_SELFCHECK_WORKSPACE": str(self._new_probe_workspace("stale")),
+        }
+        agents_path = self.dsh_home / "AGENTS.md"
+        bytes_before = agents_path.read_bytes()
+        mtime_before = agents_path.stat().st_mtime_ns
+        stale = self.run_cli(self._selfcheck_args(), env=env)
+        self.assertEqual(stale.returncode, 0, stale.stdout + stale.stderr)
+        result = json.loads(stale.stdout)
+        self.assertEqual(result["status"], "degraded", result)
+        self.assertTrue(all(c["status"] == "ok" for c in result["checks"][:3]))
+        block = result["checks"][3]
+        self.assertEqual(block["status"], "degraded")
+        self.assertEqual(block["reason_code"], "managed_block_stale")
+        self.assertIn("step 1", block["hint"])
+        self.assertEqual(agents_path.read_bytes(), bytes_before, "stale selfcheck is read-only")
+        self.assertEqual(agents_path.stat().st_mtime_ns, mtime_before)
+        hard = self.run_cli(self._selfcheck_args() + ["--hard-fail"], env=env)
+        self.assertEqual(hard.returncode, 1, hard.stdout + hard.stderr)
+
+        reapplied = self.run_cli(["apply", "--json", *flags], env={"KNOWU_PARAMETERS_FILE": str(params_path)})
+        self.assertEqual(reapplied.returncode, 0, reapplied.stdout + reapplied.stderr)
+        ok = self.run_cli(self._selfcheck_args(), env=env)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        ok_result = json.loads(ok.stdout)
+        self.assertEqual(ok_result["status"], "ok", ok_result)
+        self.assertTrue(all(c["status"] == "ok" for c in ok_result["checks"]))
+
+    def test_selfcheck_managed_block_malformed_duplicate_unreadable(self):
+        self.write_plugin_state()
+        old = (
+            "<!-- knowu:begin -->\n"
+            "<!-- knowu:version:2026-12-30.5 -->\n"
+            "old\n"
+            "<!-- knowu:end -->\n"
+        ).encode("utf-8")
+        cases = [
+            ("malformed-inline", b"user\n\n" + old + b"inline <!-- knowu:begin --> tail\n", "managed_block_malformed"),
+            ("malformed-version", b"user\n<!-- knowu:begin -->\n<!-- knowu:version:garbage -->\nbody\n<!-- knowu:end -->\n", "managed_block_malformed"),
+            ("duplicate", old + b"\n" + old, "managed_block_duplicate"),
+            ("unreadable", b"\xff\xfe\x00\x80", "prompt_file_unreadable"),
+        ]
+        agents_path = self.dsh_home / "AGENTS.md"
+        for label, payload, code in cases:
+            agents_path.write_bytes(payload)
+            mtime_before = agents_path.stat().st_mtime_ns
+            env = {"KNOWU_SELFCHECK_WORKSPACE": str(self._new_probe_workspace(label))}
+            completed = self.run_cli(self._selfcheck_args(), env=env)
+            self.assertEqual(completed.returncode, 0, f"{label}: {completed.stdout}{completed.stderr}")
+            result = json.loads(completed.stdout)
+            self.assertEqual(result["status"], "degraded", label)
+            self.assertEqual(
+                [c["id"] for c in result["checks"]],
+                ["plugin_loaded", "mcp_endpoint", "memory_roundtrip", "managed_block"],
+                label,
+            )
+            block = result["checks"][3]
+            self.assertEqual(block["status"], "degraded", label)
+            self.assertEqual(block["reason_code"], code, label)
+            self.assertTrue(block["hint"], label)
+            self.assertIn(code, [reason["code"] for reason in result["reasons"]], label)
+            if label == "malformed-inline":
+                self.assertNotEqual(block["reason_code"], "managed_block_duplicate")
+            self.assertEqual(agents_path.read_bytes(), payload, f"{label}: bytes preserved")
+            self.assertEqual(agents_path.stat().st_mtime_ns, mtime_before, f"{label}: mtime preserved")
+            self.assertEqual(list(self.dsh_home.glob("AGENTS.md.bak_knowu_*")), [], f"{label}: no backup")
+            if label == "duplicate":
+                hard = self.run_cli(self._selfcheck_args() + ["--hard-fail"], env=env)
+                self.assertEqual(hard.returncode, 1, hard.stdout + hard.stderr)
+
+    def test_selfcheck_write_failure_exit_code_2(self):
+        self.write_plugin_state()
+        connect = self.data_root / "connect"
+        target = connect / "access-selfcheck.json"
+        target.mkdir(parents=True, exist_ok=True)
+        completed = self.run_cli(
+            self._selfcheck_args(),
+            env={"KNOWU_SELFCHECK_WORKSPACE": str(self._new_probe_workspace("write-failure"))},
+        )
+        self.assertEqual(completed.returncode, 2, completed.stdout + completed.stderr)
+        self.assertIn("selfcheck_write_failed", completed.stderr)
+
     def test_selfcheck_absent_when_plugin_not_installed(self):
         write_json(self.profile_dir / "package.json", {"name": "test-profile", "private": True, "dependencies": {}, "dsh": {"profile": {"bundles": []}}})
         completed = self.run_cli(
@@ -332,6 +516,14 @@ class EngineEndToEndTests(NodeCliMixin, unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         result = json.loads(completed.stdout)
         self.assertEqual(result["status"], "absent")
+        self.assertEqual(
+            [c["id"] for c in result["checks"]],
+            ["plugin_loaded", "mcp_endpoint", "memory_roundtrip", "managed_block"],
+        )
+        self.assertEqual(result["checks"][0]["status"], "absent")
+        for skipped in result["checks"][1:]:
+            self.assertEqual(skipped["status"], "skipped")
+            self.assertEqual(skipped["reason_code"], "blocked_by_plugin_not_installed")
         self.assertEqual(result["reasons"][0]["code"], "plugin_not_installed")
 
     def test_mcp_proxy_missing_port_file_fails_fast(self):

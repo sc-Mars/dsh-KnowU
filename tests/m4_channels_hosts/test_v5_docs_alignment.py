@@ -868,6 +868,13 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "写前备份、锁内原子替换",
                 "不会创建或修复缺失/结构异常的托管块",
                 "dsh-knowu-access apply",
+                "还差一步提示词接入",
+                "prompt-block-notice.json",
+                "prompt_block_missing_v1",
+                "prompt_block_abnormal_v1",
+                "declined",
+                "不会建议直接运行 apply",
+                "模型必然可见",
             ):
                 self.assertIn(needle, normalized, f"{rel}: {needle}")
             for stale in (
@@ -875,6 +882,135 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "下一次注入边界",
             ):
                 self.assertNotIn(stale, normalized, f"{rel}: {stale}")
+
+    def test_managed_block_restore_guidance_never_routes_abnormal_blocks_to_apply(self) -> None:
+        current_docs = (
+            "README.md",
+            "docs/install.md",
+            "docs/agent-install.md",
+            "docs/configuration.md",
+            "docs/design.md",
+            "docs/user-guide.md",
+            "plugin/user-guide.md",
+        )
+        texts = {rel: re.sub(r"\s+", " ", (ROOT / rel).read_text(encoding="utf-8")) for rel in current_docs}
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        marker = re.search(r"^## 5\.1\.1 – ", changelog, re.M)
+        self.assertIsNotNone(marker, "CHANGELOG 历史段 5.1.1 缺失")
+        assert marker is not None
+        texts["CHANGELOG.md#当前段"] = re.sub(r"\s+", " ", changelog[: marker.start()])
+
+        # 裁决口径：只有 missing（初始接入/缺失）经用户同意后显式 apply；
+        # 结构异常（malformed/duplicate）时自动刷新与 apply 都会拒绝写入并保留
+        # 原字节，必须先备份再人工修复。以下旧句（及同义变体）一律禁止回潮。
+        legacy_patterns = (
+            re.compile(
+                r"初始接入或(?:托管块)?缺失\s*/\s*结构异常\s*必须\s*显式\s*`?(?:执行\s*)?(?:dsh-knowu-access\s+)?apply`?"
+            ),
+            re.compile(
+                r"初始接入或结构异常\s*(?:仍)?\s*(?:必须|需|须|应)\s*(?:显式\s*)?(?:执行\s*)?`?(?:dsh-knowu-access\s+)?apply`?"
+            ),
+            re.compile(
+                r"结构异常\s*(?:[（(][^）)\n]{0,40}[）)])?\s*(?:时)?\s*(?:仍)?\s*(?:必须|需|须|应)\s*(?:显式\s*)?(?:执行\s*)?`?(?:dsh-knowu-access\s+)?apply`?"
+            ),
+        )
+        for rel, text in texts.items():
+            for pattern in legacy_patterns:
+                match = pattern.search(text)
+                self.assertIsNone(
+                    match,
+                    f"{rel}: 旧口径把结构异常引向 apply: {match.group(0) if match else ''}",
+                )
+
+        for rel in current_docs:
+            sentences = texts[rel].split("。")
+            self.assertTrue(
+                any("缺失" in sentence and "显式" in sentence and "apply" in sentence for sentence in sentences),
+                f"{rel}: 缺少 缺失→显式 apply 的表述",
+            )
+            abnormal = [sentence for sentence in sentences if "结构异常" in sentence]
+            self.assertTrue(
+                any(
+                    "apply" in sentence and "拒绝写入" in sentence and "备份" in sentence and "人工修复" in sentence
+                    for sentence in abnormal
+                ),
+                f"{rel}: 缺少 结构异常→自动刷新/apply 拒绝写入、先备份再人工修复 的表述",
+            )
+
+    def test_selfcheck_four_checks_and_prompt_integration_are_documented(self) -> None:
+        for rel in (
+            "README.md",
+            "docs/install.md",
+            "docs/agent-install.md",
+            "docs/user-guide.md",
+            "plugin/user-guide.md",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("managed_block", text, rel)
+            self.assertIn("提示词已接入", text, rel)
+            self.assertIn("不等于", text, rel)
+            for stale in (
+                "恰三项",
+                "三项自检",
+                "三项接入自检",
+                "三项全 `ok`",
+                "三项 `plugin_loaded`",
+            ):
+                self.assertNotIn(stale, text, f"{rel}: {stale}")
+        for rel in (
+            "README.md",
+            "docs/configuration.md",
+            "docs/design.md",
+            "docs/user-guide.md",
+            "plugin/user-guide.md",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            for needle in (
+                "prompt-block-notice.json",
+                "prompt_block_missing_v1",
+                "prompt_block_abnormal_v1",
+                "schema_version=1",
+                "declined",
+                "managed_block_stale",
+                "prompt_file_unreadable",
+            ):
+                self.assertIn(needle, text, f"{rel}: {needle}")
+        install = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
+        for needle in (
+            "managed_block_missing",
+            "managed_block_malformed",
+            "managed_block_duplicate",
+            "managed_block_stale",
+            "prompt_file_unreadable",
+            "blocked_by_plugin_not_installed",
+            "4 条 checks",
+            "`--hard-fail` 由 0→1",
+        ):
+            self.assertIn(needle, install, f"docs/install.md: {needle}")
+
+    def test_unreleased_v513_changelog_and_release_notes_cover_behavior_and_compatibility(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        start = re.search(r"^## 未发布（目标 v5\.1\.3）", changelog, re.M)
+        end = re.search(r"^## 5\.1\.2 – ", changelog, re.M)
+        self.assertIsNotNone(start, "CHANGELOG 缺少目标 v5.1.3 未发布新段")
+        self.assertIsNotNone(end, "CHANGELOG 缺少 5.1.2 历史段")
+        assert start is not None and end is not None
+        segment = changelog[start.start():end.start()]
+        for needle in (
+            "managed_block",
+            "prompt-block-notice.json",
+            "prompt_block_missing_v1",
+            "prompt_block_abnormal_v1",
+            "checks.length === 3",
+            "--hard-fail",
+            "schema_version=1",
+            "行为变化",
+            "兼容性",
+            "Release notes 草稿",
+            "0→1",
+            "4 条 checks",
+        ):
+            self.assertIn(needle, segment, f"CHANGELOG v5.1.3 草稿: {needle}")
 
     def test_dsh_session_access_commands_and_index_source_are_copyable(self) -> None:
         for rel in (

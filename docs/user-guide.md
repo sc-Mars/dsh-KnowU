@@ -15,8 +15,8 @@
 - 前置：DeepSeek Harness `^0.4.0-rc.1`（已在 `0.4.0-rc.1` 验证），Windows x64（V1 便携运行时仅 `win-x64`）。
 - 无需系统 Node、系统 Python、KnowU 桌面版，也不需要额外安装旧 MCP 配置包：插件加载后自带宿主工具桥（把记忆工具目录注册为 DSH 宿主工具，调用时携带可信会话/工作区上下文），运行时由插件首次引导下载。
 - 安装方式（Agent 代装 / GUI 添加插件 / 自定义插件索引 / 本地 tgz）见 [README](../README.md) 与[安装与回滚](install.md)。
-- 安装后在 DSH 会话中用自带 Node 执行已安装包内 CLI 的 `apply` 与 `selfcheck`（`dsh-knowu-access` 不在 PATH；命令见 §5.7）；`apply` 在 `{DSH_HOME}/AGENTS.md` 写入 KnowU 托管块（`<!-- knowu:begin -->` … `<!-- knowu:end -->`，块外文本逐字保留），写前生成 `<目标>.bak_knowu_<UTC 时间戳>` 备份；并按需停用旧 hooks/竞争性 `knowu` MCP 条目（只停不删、写前备份，详见 §6）。正常运行时 `note_taking.*` 参数变化由插件自动刷新既有托管块（见 §4.1）；托管块缺失或结构异常时仍须显式 `apply`。
-- `selfcheck` 恰三项：`plugin_loaded`、`mcp_endpoint`、`memory_roundtrip`；三项全 `ok` 才整体 `ok`，否则如实报 `degraded`/`absent`。结果在 `{data_root}/connect/access-selfcheck.json`，探针账本在 `{data_root}/connect/selfcheck-probes.jsonl`。默认退出码 0；加 `--hard-fail` 仅整体 `ok` 返回 0。
+- 安装后在 DSH 会话中用自带 Node 执行已安装包内 CLI 的 `apply` 与 `selfcheck`（`dsh-knowu-access` 不在 PATH；命令见 §5.7）；`apply` 在 `{DSH_HOME}/AGENTS.md` 写入 KnowU 托管块（`<!-- knowu:begin -->` … `<!-- knowu:end -->`，块外文本逐字保留），写前生成 `<目标>.bak_knowu_<UTC 时间戳>` 备份；并按需停用旧 hooks/竞争性 `knowu` MCP 条目（只停不删、写前备份，详见 §6）。正常运行时 `note_taking.*` 参数变化由插件自动刷新既有托管块（见 §4.1）；托管块缺失时仍须显式 `apply`，结构异常（标记非法/多个托管块）时自动刷新与 `apply` 都会拒绝写入并保留原字节，须按安装文档先备份再人工修复。
+- `selfcheck` 恰四项：`plugin_loaded`、`mcp_endpoint`、`memory_roundtrip`、`managed_block`；四项全 `ok` 才整体 `ok`，否则如实报 `degraded`/`absent`。`plugin_loaded` 验收插件已在当前 profile 安装并启用、宿主运行态激活标记有效；`managed_block` 验收提示词已接入——`{DSH_HOME}/AGENTS.md` 中托管块存在、合法且与当前有效参数（含热改 `note_taking.*`）渲染结果一致（只读检查，不创建/刷新/修复/写备份，不要求 apply 收据）。「插件已安装并启用」不等于「提示词已接入」。插件未安装时仍返回 4 条 checks，后三项 `skipped`/`blocked_by_plugin_not_installed`。结果在 `{data_root}/connect/access-selfcheck.json`，探针账本在 `{data_root}/connect/selfcheck-probes.jsonl`。默认退出码 0；加 `--hard-fail` 仅整体 `ok` 返回 0（缺块/异常/过期时整体 `degraded`、`--hard-fail` 返回 1）。
 
 首次启动后可以这样最小试用：
 
@@ -85,7 +85,9 @@ $env:ELECTRON_RUN_AS_NODE = "1"
   - 引擎 MCP `instructions`：下一次 `initialize` 时热重载更新。
   - `AGENTS.md` 托管块：由插件自动幂等刷新——插件启动/重载后异步刷新一次；下一次新 DSH 会话创建时（`agent/created`，会话就绪前）刷新；已开会话在下一轮用户输入开始（step 1）时微任务检查刷新（不阻塞当轮，step≥2 不触发；当轮是否已读旧块取决于宿主提示拼装时机，至少下一轮/下一会话可见）。
   - 仅当渲染内容相对现有托管块有变化时才写：写前备份、锁内原子替换；参数/内容未变时不写（字节稳定、无备份）；读取/渲染/锁失败时保留旧块并告警，不阻塞会话。
-  - 自动刷新不会创建或修复缺失/结构异常的托管块——初始接入或结构异常仍需显式执行 `dsh-knowu-access apply`。
+  - 自动刷新不会创建或修复缺失/结构异常的托管块——初始接入（缺失）仍需显式执行 `dsh-knowu-access apply`；结构异常（标记非法/多个托管块）时自动刷新与 apply 都会拒绝写入并保留原字节，须按安装文档先备份再人工修复。
+  - 首次会话提示：插件已加载但提示词尚未接入时，下一轮真实用户输入（`agent/pre-step` step 1）会向本轮决策追加一条一次性 KnowU 插件通知（`role:"user"`、`source.kind:"plugin:dsh-knowu"` 的会话内注入，不是用户发言；模型必然可见，人类界面是否直接展示取决于宿主，尚未经真实 DSH 验证）。提示不依赖记忆注入命中、工作区解析或引擎就绪：缺块（文件不存在或无托管块）要求模型用白话告诉用户「还差一步提示词接入」、说明影响并先征得明确同意，才按安装文档用 DSH 自带 Node 执行已安装包内 `bin/dsh-knowu-access.mjs` 的 `apply`（`dsh-knowu-access` 不在 PATH；写前自动备份、块外文本逐字保留）；结构异常（标记非法/重复块）告知自动刷新与 apply 都会拒绝写入并保留原字节、需按文档备份后人工修复，不会建议直接运行 apply；合法块仅过期（stale）不提示，由边界刷新修正、未修好时由 selfcheck 报 `managed_block_stale`；非法 UTF-8/不可读不提示，由 selfcheck 报 `prompt_file_unreadable`。
+  - 提示状态：同一 `data_root` 的每个缺失周期、每个 `notice_id`（`prompt_block_missing_v1` / `prompt_block_abnormal_v1`）只提示一次，状态原子写入 `{data_root}/connect/prompt-block-notice.json`（`schema_version=1`，`notices` 以 `notice_id` 为键，记录 `state: "delivered"|"declined"`、`reason_code`、`updated_at`，投递记录可带 `session_id`）；仅在消息确实追加进本轮决策后写 `delivered`，标记写失败时本进程仍至多提示一次且不影响会话。真实成功的 `apply`（含 `unchanged`）或刷新读到已存在且合法的块会清除/复位标记（之后再次缺失是新周期）；真实成功的 `unapply`（含本就无块时显式执行）与完整成功的 `rollback` 写入 `declined` 并不再提示；`--dry-run`、失败或部分失败不写，`runApply --dry-run` 不清标记。不需要新增配置开关。
 - 参数不变时两次渲染字节相同（KV 缓存保护）；参数变化后文本与 `rule_version` 行变化。引擎侧规则渲染失败时降级为内置安全默认文案并告警，不阻塞回答。
 - 稳定核心只保留必要规则与入口指引；详细手册与长清单不会进入每轮前缀，需要时按需读取随包手册 `plugin/user-guide.md`。
 
@@ -182,7 +184,7 @@ $cli = Join-Path $env:DSH_PROFILE_DIR "node_modules\dsh-knowu\bin\dsh-knowu-acce
 if (-not (Test-Path $cli)) { throw "未找到已安装的 dsh-knowu CLI：$cli（先安装插件，或把 DSH_PROFILE_DIR 指向目标 profile）" }
 $env:ELECTRON_RUN_AS_NODE = "1"
 & $env:DSH_NODE_EXECUTABLE $cli apply --json                 # 最小接入（幂等）
-& $env:DSH_NODE_EXECUTABLE $cli selfcheck --hard-fail --json # 三项接入自检（仅 ok 返回 0）
+& $env:DSH_NODE_EXECUTABLE $cli selfcheck --hard-fail --json # 四项接入自检（仅 ok 返回 0）
 & $env:DSH_NODE_EXECUTABLE $cli rollback --json              # 撤销 apply 的接入改动（托管块+停用行+bundle 恢复）
 & $env:DSH_NODE_EXECUTABLE $cli engine status --json         # 引擎 pid/port/health（来自 engine-runtime.json）
 & $env:DSH_NODE_EXECUTABLE $cli stop --json                  # 校验 pid+port 后安全停止引擎
@@ -306,7 +308,7 @@ dsh plugin --profile <目标profile> remove dsh-knowu
 写入、关键词检索、详情、反馈仍可用；语义检索会按状态降级。在 DSH 会话用包内 CLI（写法见 §5.7）执行 `model status --json` 看进度、`model retry` 重试，或 `model auto-download on` 重新开启自动下载。
 
 **Q：自检显示 `degraded`，是插件坏了吗？**
-不一定是。`selfcheck` 只要三项未全 `ok` 就如实报 `degraded`（例如引擎未启动、插件未加载、版本不一致、运行时尚未下载完成）。按 `reason_code` 与 `hint` 排查；不会把降级说成成功。
+不一定是。`selfcheck` 只要四项未全 `ok` 就如实报 `degraded`（例如引擎未启动、插件未加载、版本不一致、运行时尚未下载完成，或插件已加载但提示词托管块缺失/结构异常/与当前参数不一致）。按 `reason_code` 与 `hint` 排查；不会把降级说成成功。
 
 **Q：为什么模型说「没查到」？**
 可能是没有匹配记忆，或当前工作区对应的场景下没有相关内容。场景由当前调用者工作区自动识别，不需要助手先选场景；无命中会明确说明。
