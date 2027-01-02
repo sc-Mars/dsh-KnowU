@@ -37,6 +37,11 @@ _HOST_KIND = "dsh"
 _HOST_INSTANCE = "00a37488931e1c48"
 
 
+def _canonical_path(path: str | os.PathLike[str]) -> str:
+    """Normalize platform path spelling (Windows 8.3 short names, case)."""
+    return os.path.normcase(str(Path(path).resolve(strict=False)))
+
+
 def _new_workspace(prefix: str) -> Path:
     _WORKSPACE_ROOT.mkdir(parents=True, exist_ok=True)
     path = _WORKSPACE_ROOT / f"{prefix}-{uuid.uuid4().hex}"
@@ -231,8 +236,16 @@ class LogParametersPathTests(unittest.TestCase):
         app = create_app(self.config_path)
         self.addCleanup(app.stop)
         facade = CompositionEngineFacade(app, host_reader=_GatedHostReader(generation=1))
-        self.assertEqual(Path(app.parameters.source_path), self.root / "parameters.json")
-        fingerprint = fingerprint_parameters_path(app.parameters.source_path)
+        expected = self.root / "parameters.json"
+        self.assertEqual(
+            _canonical_path(app.parameters.source_path), _canonical_path(expected)
+        )
+        # Confirm the engine accepts the fingerprint of the file this test
+        # actually created, and rejects a wrong fingerprint.
+        fingerprint = fingerprint_parameters_path(expected)
+        self.assertEqual(
+            fingerprint, fingerprint_parameters_path(app.parameters.source_path)
+        )
         confirmed = facade.log_layer_status_view(candidate_parameters_fingerprint=fingerprint)
         self.assertTrue(confirmed["legacy_source"]["parameters_file_confirmed"])
         wrong = facade.log_layer_status_view(candidate_parameters_fingerprint="f" * 64)
@@ -261,7 +274,10 @@ class LogParametersPathTests(unittest.TestCase):
             app = create_app(self.config_path)
             self.addCleanup(app.stop)
             facade = CompositionEngineFacade(app, host_reader=_GatedHostReader(generation=2))
-            self.assertEqual(Path(app.parameters.source_path), env_params)
+            self.assertEqual(
+                _canonical_path(app.parameters.source_path),
+                _canonical_path(env_params),
+            )
             env_fingerprint = fingerprint_parameters_path(app.parameters.source_path)
             self.assertEqual(
                 env_fingerprint,

@@ -899,6 +899,14 @@ class LegacyMigrationTests(unittest.TestCase):
         )
         writer = sqlite3.connect(str(cache_path))
         try:
+            # Some SQLite builds (e.g. Debian/Ubuntu's libsqlite3) default
+            # secure_delete to ON, which zeroes the freed payload on UPDATE and
+            # leaves no pre-migration residue to recover. Pin the legacy state
+            # this test is about on every platform, and verify it explicitly.
+            writer.execute("PRAGMA secure_delete = OFF")
+            self.assertEqual(
+                writer.execute("PRAGMA secure_delete").fetchone()[0], 0
+            )
             with writer:
                 writer.execute(
                     "INSERT INTO query_actions(query_id, scene_id, session_id, created_at, expires_at, payload) "
@@ -914,7 +922,18 @@ class LegacyMigrationTests(unittest.TestCase):
                 )
         finally:
             writer.close()
-        self.assertTrue(marker_hits(root, marker))
+        # Precondition: the sanitized v2 row is already in place (so migration
+        # sees "clean" rows) while old raw bytes still sit in free pages.
+        probe = sqlite3.connect(str(cache_path))
+        try:
+            stored = probe.execute(
+                "SELECT payload FROM query_actions WHERE query_id = ?", (qid,)
+            ).fetchone()[0]
+            self.assertEqual(json.loads(stored), sanitize_action_payload(payload))
+        finally:
+            probe.close()
+        hits_before = marker_hits(root, marker)
+        self.assertTrue(hits_before, "precondition: free-page marker must be present before migration")
         summary = migrate_query_privacy_artifacts(cache_path=cache_path)
         self.assertTrue(summary["complete"], summary)
         self.assertEqual(summary["cache"]["migrated_actions"], 0)
@@ -926,10 +945,30 @@ class LegacyMigrationTests(unittest.TestCase):
             raw = check.execute(
                 "SELECT payload FROM query_actions WHERE query_id = ?", (qid,)
             ).fetchone()[0]
-            self.assertEqual(json.loads(raw)["query_fingerprint"], query_fingerprint(big_query))
+            preserved = json.loads(raw)
+            self.assertEqual(preserved, sanitize_action_payload(payload))
+            self.assertEqual(preserved["query_fingerprint"], query_fingerprint(big_query))
+            self.assertEqual(preserved["query_terms_count"], 1)
+            self.assertEqual(preserved["query_terms_fingerprints"], [term_fingerprint(marker)])
+            self.assertEqual(
+                preserved["non_sensitive_extra"],
+                {"keep": [1, 2, 3], "label": "保留字段"},
+            )
+            self.assertEqual(preserved["exposure_ids"], [])
+            self.assertEqual(preserved["matches"], {})
             self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         finally:
             check.close()
+        # Idempotent second pass: the completion marker is present and the row
+        # is already v2, so nothing is vacuumed or rewritten again.
+        cache_sha = sha256_file(cache_path)
+        again = migrate_query_privacy_artifacts(cache_path=cache_path)
+        self.assertTrue(again["complete"], again)
+        self.assertEqual(again["cache"]["migrated_actions"], 0)
+        self.assertTrue(again["cache"]["already_clean"])
+        self.assertFalse(again["cache"]["vacuumed"])
+        self.assertEqual(sha256_file(cache_path), cache_sha)
+        self.assertEqual(marker_hits(root, marker), [])
 
 
 if __name__ == "__main__":
