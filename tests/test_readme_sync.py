@@ -178,17 +178,20 @@ class RepositoryReadmeTests(unittest.TestCase):
         self.assertIn("相对链接全部有效", output)
 
     def test_repository_public_docs_use_current_release_wording(self) -> None:
-        """当前版本 5.1.2 的包内文档必须是发布就绪口径，不是候选/未发布草稿。"""
+        """当前版本 5.1.2 的包内文档反映正式发布真实事实，不含候选/未发布草稿或过期当前口径。"""
         package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         version = package["version"]
         self.assertRegex(version, r"^\d+\.\d+\.\d+$")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn(f"**当前版本**：`dsh-knowu@{version}`", readme)
         self.assertIn(f"安装请使用 `dsh-knowu@{version}`", readme)
+        self.assertIn("**正式发布**：**v5.1.2 已于 2027-01-02 正式发布**", readme)
+        self.assertIn("https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2", readme)
+        self.assertIn("npm latest 为 `dsh-knowu@5.1.2`", readme)
         self.assertNotIn("**最近一次正式发布**", readme)
+        self.assertNotIn("**上一个已正式发布版本**", readme)
         for stale in (
             "尚未正式发布",
-            "npm latest",
             "本候选文档",
             "候选文档生成时",
             "npm latest 仍为",
@@ -214,7 +217,6 @@ class RepositoryReadmeTests(unittest.TestCase):
                 text = text[: text.index("## 5.1.1 – ")]
             for stale in (
                 "尚未正式发布",
-                "npm latest",
                 f"v{version} 尚未",
                 "本候选文档",
                 "候选文档生成时",
@@ -222,6 +224,9 @@ class RepositoryReadmeTests(unittest.TestCase):
                 "发布前 npm latest",
             ):
                 self.assertNotIn(stale, text, f"{rel}: {stale}")
+            if rel == "CHANGELOG.md":
+                self.assertIn("npm latest 为 `dsh-knowu@5.1.2`", text, rel)
+                self.assertIn("https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2", text, rel)
             self.assertNotIn("User-Agent: dsh-knowu/5.1.1", text, rel)
             self.assertNotIn("（233 个文件", text, rel)
         for rel in ("docs/install.md", "docs/agent-install.md"):

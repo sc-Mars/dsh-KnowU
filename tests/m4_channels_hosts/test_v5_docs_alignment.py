@@ -177,7 +177,19 @@ class V5DocsAlignmentTests(unittest.TestCase):
         for needle in (
             "**当前版本**：`dsh-knowu@5.1.2`",
             "安装请使用 `dsh-knowu@5.1.2`",
-            "**上一个已正式发布版本**：**v5.1.1 已于 2027-01-01 正式发布**",
+            "**正式发布**：**v5.1.2 已于 2027-01-02 正式发布**",
+            "https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2",
+            "2027-01-02T04:57:02Z",
+            "2027-01-02T05:01:33.316Z",
+            "npm latest 为 `dsh-knowu@5.1.2`",
+            "53246220060",
+            "53247151809",
+            "53251065147",
+            "b0f08f114d53b12a586d163822b4559a877da191c52ee9762cca4ff22f6e8347",
+            "a881ad02…",
+            "9979bced…",
+            "303 个文件",
+            "**v5.1.1 已于 2027-01-01 正式发布**",
             "https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.1",
             "v5.1.1 发布时 npm 上该版本为 `dsh-knowu@5.1.1`",
             "15 个资产正式发布",
@@ -230,7 +242,6 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "本次未更新其中的 source.commit/tag",
             # 发布就绪口径：当前版本 5.1.2 的文档不得残留候选/未发布旧句。
             "尚未正式发布",
-            "npm latest",
             "v5.1.2 尚未",
             "npm latest 仍为",
             "发布前 npm latest",
@@ -239,13 +250,10 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "本候选文档",
             "候选文档生成时",
             "**最近一次正式发布**",
-            # 仅禁止虚构 v5.1.2 的 Release 资产/链接/发布时间等未发生事实；
-            # 不禁止“当前版本 5.1.2”这一发布就绪口径。
-            "GitHub Release v5.1.2",
-            "releases/tag/v5.1.2",
-            "v5.1.2 已发布",
-            "v5.1.2 已于",
-            "npm latest 为 `dsh-knowu@5.1.2`",
+            # 发布后：README 已按真实 Release/npm 事实回填，不再保留“上一个已正式发布版本 v5.1.1”旧口径。
+            "**上一个已正式发布版本**",
+            "**v5.1.2 已发布**",
+            "由发布通道在真实发生后据实补记",
         ):
             self.assertNotIn(stale, readme, stale)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -296,7 +304,17 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "不等同于 v5.1.1 最终包重验",
             # v5.1.2 新段（当前口径）
             "**版本状态**：本版为当前版本 **v5.1.2**，安装请使用 `dsh-knowu@5.1.2`",
-            "### 自验（2027-01-02，发布就绪工作树）",
+            "https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2",
+            "2027-01-02T04:57:02Z",
+            "2027-01-02T05:01:33.316Z",
+            "npm latest 为 `dsh-knowu@5.1.2`",
+            "53246220060",
+            "53247151809",
+            "53251065147",
+            "b0f08f114d53b12a586d163822b4559a877da191c52ee9762cca4ff22f6e8347",
+            "a881ad02ffa2c5fde44e98922d721a299c59e05af9e144cc42fdff940f258051",
+            "9979bced324d19fff3a94d6976768c053be4d9fbe5dc4ffdbc2b774511354109",
+            "### 自验（2027-01-02，最终 tag 树与正式发布）",
             "DSH 会话原文日志层（默认开启）",
             "dshSourceLogEnabled",
             "SETTINGS_KEY_DEPRECATED",
@@ -340,7 +358,6 @@ class V5DocsAlignmentTests(unittest.TestCase):
             # 发布就绪口径：当前版本 5.1.2 段不得残留候选/未发布旧句；
             # 历史 5.1.1/5.1.0 段中的真实历史事实不受此限制。
             "尚未正式发布",
-            "npm latest",
             "v5.1.2 尚未",
             "发布前 npm latest",
             "npm latest 仍是",
@@ -349,6 +366,8 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "发布前草稿",
             "待真实发布完成后据实回填",
             "本条目写入时为 v5.1.2 候选文档",
+            "由发布通道在真实发生后据实补记",
+            "发布就绪工作树",
         ):
             self.assertNotIn(stale, changelog_current, stale)
         common_status = (
@@ -379,9 +398,16 @@ class V5DocsAlignmentTests(unittest.TestCase):
             text = (ROOT / rel).read_text(encoding="utf-8")
             for needle in common_status:
                 self.assertIn(needle, text, f"{rel}: {needle}")
+        for rel in ("README.md", "docs/install.md", "docs/agent-install.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2", text, rel)
+            self.assertIn("npm latest 为 `dsh-knowu@5.1.2`", text, rel)
+            self.assertIn("2027-01-02T05:01:33.316Z", text, rel)
         for rel in ("docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("当前版本为 **v5.1.2**，安装请使用 `dsh-knowu@5.1.2`", text, rel)
+            self.assertIn("**正式发布（2027-01-02）**：v5.1.2 已正式发布", text, rel)
+            self.assertIn("non-draft/non-prerelease", text, rel)
             self.assertIn("v5.1.1 已于 2027-01-01 正式发布", text, rel)
             for stale in (
                 "真实公网安装与干净机首次启动尚未验证",
@@ -391,7 +417,6 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "dsh-knowu@5.0.1",
                 "当前 npm latest 为 `dsh-knowu@5.1.1`",
                 "尚未正式发布",
-                "npm latest",
                 "v5.1.2 尚未",
                 "本候选文档",
                 "候选文档生成时",
@@ -441,7 +466,6 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "真实公网安装与干净机首次启动尚未验证",
                 "v5.0.1 为当前补丁版本",
                 "尚未正式发布",
-                "npm latest",
                 "v5.1.2 尚未",
                 "npm latest 仍为",
                 "发布前 npm latest",
@@ -499,7 +523,7 @@ class V5DocsAlignmentTests(unittest.TestCase):
         for rel, needle in (
             ("README.md", "**当前版本**：`dsh-knowu@5.1.2`"),
             ("README.md", "安装请使用 `dsh-knowu@5.1.2`"),
-            ("README.md", "**上一个已正式发布版本**：**v5.1.1 已于 2027-01-01 正式发布**"),
+            ("README.md", "**正式发布**：**v5.1.2 已于 2027-01-02 正式发布**"),
             ("docs/user-guide.md", "# KnowU v5.1.2 用户指南"),
             ("plugin/user-guide.md", "# KnowU 用户手册（v5.1.2）"),
             ("plugin/user-guide.md", "当前版本 `5.1.2`；安装请使用 `dsh-knowu@5.1.2`"),
@@ -546,7 +570,6 @@ class V5DocsAlignmentTests(unittest.TestCase):
             scanned = text[: text.index("## 5.1.1 – ")] if rel == "CHANGELOG.md" else text
             for stale in (
                 "尚未正式发布",
-                "npm latest",
                 "v5.1.2 尚未",
                 "本候选文档",
                 "候选文档生成时",
@@ -554,12 +577,14 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "发布前 npm latest",
                 "本条目写入时为 v5.1.2 候选文档",
                 "发布前草稿可如实标注候选状态",
+                "发布就绪工作树",
                 "（233 个文件",
                 "User-Agent: dsh-knowu/5.1.1",
             ):
                 self.assertNotIn(stale, scanned, f"{rel}: {stale}")
         for rel, stale in (
             ("README.md", "**最近一次正式发布**"),
+            ("README.md", "**上一个已正式发布版本**"),
             ("README.md", "当前 npm latest 为 `dsh-knowu@5.1.1`"),
             ("docs/install.md", "本文适用于 `dsh-knowu` `5.1.1`"),
             ("docs/install.md", "dsh-knowu-5.1.1.tgz"),
@@ -803,7 +828,6 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "可校准暂定",
                 # 发布就绪口径：当前文档不得残留候选/未发布旧句。
                 "尚未正式发布",
-                "npm latest",
                 "v5.1.2 尚未",
                 "本候选文档",
                 "候选文档生成时",
