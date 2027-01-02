@@ -1,4 +1,4 @@
-# Third-Party Notices — dsh-knowu v5.1.2
+# Third-Party Notices — dsh-knowu v5.1.3
 
 This file summarizes third-party components that are redistributed in the
 `dsh-knowu` npm package, the portable Python runtime archive, or used as the
@@ -10,7 +10,7 @@ upstream wheel.
 
 ## 1. This project
 
-- Package: `dsh-knowu` version `5.1.2` (display name `dsh-KnowU`)
+- Package: `dsh-knowu` version `5.1.3` (display name `dsh-KnowU`)
 - License: `AGPL-3.0-only` (full text: `LICENSE`)
 - npm package: no `dependencies`; DSH host packages are not bundled.
 
@@ -79,9 +79,9 @@ https://www.modelscope.cn/models/BAAI/bge-m3 .
   `m6_experience`) ship inside the `dsh-knowu` plugin package and are copied into
   the verified runtime directory's `engine_src/` by the plugin at launch. They are
   part of `dsh-knowu` and are covered by `AGPL-3.0-only`.
-- Runtime network access in v5.1.2 is limited to downloading the portable
+- Runtime network access in v5.1.3 is limited to downloading the portable
   runtime (ModelScope public dataset primary, GitHub Releases fallback) and the
   configured bge-m3 model sources at runtime. Version checking and auto-upgrade
-  are not implemented or initiated in v5.1.2; they are planned for v5.4.0 under
+  are not implemented or initiated in v5.1.3; they are planned for v5.4.0 under
   the controlled egress allowlist KU-PRD-C-6005.
 - This file is a factual inventory, not legal advice.

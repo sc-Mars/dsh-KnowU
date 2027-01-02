@@ -1,4 +1,4 @@
-# KnowU v5.1.2 用户指南
+# KnowU v5.1.3 用户指南
 
 适用于 DSH 插件 `dsh-knowu`（显示名 `dsh-KnowU`）。安装、首次启动与回滚见[安装与回滚](install.md)。
 
@@ -8,7 +8,7 @@
 - 使用入口是 **DSH 对话**：你直接用自然语言提出需求，助手在需要时调用记忆工具完成查询、保存、修订与回写。DSH 插件设置页提供「DSH 会话原文检索」开关（见 §5.8）；其他参数仍经助手调用 `settings_*` 工具调整，KnowU 不自带独立应用面板。
 - 记忆内容以**节点**为单位保存；检索时先返回节点 id 与短标题，需要时再按 id **钻取**正文或查看**参考原文**。
 - 每轮对话会带上几条简短的「稳定规则」（当前默认参数下 1599 字符，上限 1600 字符），告诉助手何时该查记忆、怎么写、怎么回写；其中「主动记笔记」规则段由 `note_taking.*` 参数动态渲染，完整手册不常驻提示词，需要时按需查看。
-- KnowU 默认只在本机运行；只有两类白名单出网（模型下载、首次运行时下载），详见 §3；版本检查与自动升级已规划于 v5.4.0（KU-PRD-C-6005），本版（v5.1.2）不包含、不发起相关外联。
+- KnowU 默认只在本机运行；只有两类白名单出网（模型下载、首次运行时下载），详见 §3；版本检查与自动升级已规划于 v5.4.0（KU-PRD-C-6005），本版（v5.1.3）不包含、不发起相关外联。
 
 ## 2. 安装与首次使用
 
@@ -28,10 +28,10 @@
 
 ### 3.1 本版只有两类出网
 
-1. **嵌入模型下载（BAAI/bge-m3）**：只从配置的模型来源白名单获取（参数 `model.embedding.sources`，默认 `https://hf-mirror.com` → `https://modelscope.cn`（魔搭）→ `https://huggingface.co`，按顺序自动回退；ModelScope 使用清单声明的 `/models/.../resolve/master/...` 直链），且**只请求 `model_manifest.json` 清单内的 12 个文件，合计约 2.3GB（2,295,419,991 字节）**。每个文件按清单校验大小与 SHA-256。模型不随 npm 包、wheel、便携运行时归档或数据集分发；上游模型卡与元数据标注 MIT，提供方/版权方 BAAI（北京智源人工智能研究院），详见[第三方声明](../THIRD_PARTY_NOTICES.md)。请求不携带记忆内容、用户原文或查询，不带 Cookie / 鉴权，也不做版本检查或自动升级（本版（v5.1.2）不含版本检查/自动升级；该能力已规划于 v5.4.0 的受控出网白名单 KU-PRD-C-6005，本版不启用、不发起相关外联）。**v5.1.0 工作树候选包无缓存公网首启已验证（v5.1.0 历史证据，不等同于 v5.1.1 最终包重验）：默认 hf-mirror 下载约 21 分钟（12/12 校验）并自动 `ready`；其余模型源/CDN 未逐一实测。**
+1. **嵌入模型下载（BAAI/bge-m3）**：只从配置的模型来源白名单获取（参数 `model.embedding.sources`，默认 `https://hf-mirror.com` → `https://modelscope.cn`（魔搭）→ `https://huggingface.co`，按顺序自动回退；ModelScope 使用清单声明的 `/models/.../resolve/master/...` 直链），且**只请求 `model_manifest.json` 清单内的 12 个文件，合计约 2.3GB（2,295,419,991 字节）**。每个文件按清单校验大小与 SHA-256。模型不随 npm 包、wheel、便携运行时归档或数据集分发；上游模型卡与元数据标注 MIT，提供方/版权方 BAAI（北京智源人工智能研究院），详见[第三方声明](../THIRD_PARTY_NOTICES.md)。请求不携带记忆内容、用户原文或查询，不带 Cookie / 鉴权，也不做版本检查或自动升级（本版（v5.1.3）不含版本检查/自动升级；该能力已规划于 v5.4.0 的受控出网白名单 KU-PRD-C-6005，本版不启用、不发起相关外联）。**v5.1.0 工作树候选包无缓存公网首启已验证（v5.1.0 历史证据，不等同于 v5.1.1 最终包重验）：默认 hf-mirror 下载约 21 分钟（12/12 校验）并自动 `ready`；其余模型源/CDN 未逐一实测。**
 2. **便携运行时首次引导**：只在首次安装时按清单先从 ModelScope（魔搭，国内）公开数据集下载运行时归档（仅第三方运行环境：Python 解释器与依赖），失败后回退 GitHub Releases 资产，并校验归档 SHA-256 与逐文件清单。KnowU 自己的 Python 引擎源码随插件包分发，首次启动时由插件同步到运行时目录的 `engine_src/`，插件升级后新引擎源码在下次引擎启动 / 重启 DSH 后生效（旧引擎仍在运行时先复用现有进程），无需重下运行时；公开分发源与真实外网首次运行时下载已验证（v5.1.0 工作树候选包/隔离环境，属 v5.1.0 历史证据，不等同于 v5.1.1 最终包重验）：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞，ModelScope `scMars` 主源 runtime 约 10 秒完成（270,011,845B、SHA-256 一致），模型约 21 分钟自动 `ready`（下载超过 5 分钟仍保持 `warming`）；v5.0.0 已发布清单仍是旧地址、回退 GitHub Release 保底源；网页界面“下载中发送+停止按钮”未直接实测（下载中首条消息由 headless 真实会话覆盖；干净首启 Web 已直接点击停止 3 次，均由用户中止，另有自动化 abort 覆盖），候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
 
-复用已就绪模型时不再下载；其余本机回环通信不产生外部网络请求。本版（v5.1.2）不包含版本检查与自动升级，版本检查/自动升级已规划于 v5.4.0 的受控出网白名单（KU-PRD-C-6005），不属于本版已启用能力。
+复用已就绪模型时不再下载；其余本机回环通信不产生外部网络请求。本版（v5.1.3）不包含版本检查与自动升级，版本检查/自动升级已规划于 v5.4.0 的受控出网白名单（KU-PRD-C-6005），不属于本版已启用能力。
 
 ### 3.2 首次联网提示与查看下载进度
 
@@ -86,7 +86,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
   - `AGENTS.md` 托管块：由插件自动幂等刷新——插件启动/重载后异步刷新一次；下一次新 DSH 会话创建时（`agent/created`，会话就绪前）刷新；已开会话在下一轮用户输入开始（step 1）时微任务检查刷新（不阻塞当轮，step≥2 不触发；当轮是否已读旧块取决于宿主提示拼装时机，至少下一轮/下一会话可见）。
   - 仅当渲染内容相对现有托管块有变化时才写：写前备份、锁内原子替换；参数/内容未变时不写（字节稳定、无备份）；读取/渲染/锁失败时保留旧块并告警，不阻塞会话。
   - 自动刷新不会创建或修复缺失/结构异常的托管块——初始接入（缺失）仍需显式执行 `dsh-knowu-access apply`；结构异常（标记非法/多个托管块）时自动刷新与 apply 都会拒绝写入并保留原字节，须按安装文档先备份再人工修复。
-  - 首次会话提示：插件已加载但提示词尚未接入时，下一轮真实用户输入（`agent/pre-step` step 1）会向本轮决策追加一条一次性 KnowU 插件通知（`role:"user"`、`source.kind:"plugin:dsh-knowu"` 的会话内注入，不是用户发言；模型必然可见，人类界面是否直接展示取决于宿主，尚未经真实 DSH 验证）。提示不依赖记忆注入命中、工作区解析或引擎就绪：缺块（文件不存在或无托管块）要求模型用白话告诉用户「还差一步提示词接入」、说明影响并先征得明确同意，才按安装文档用 DSH 自带 Node 执行已安装包内 `bin/dsh-knowu-access.mjs` 的 `apply`（`dsh-knowu-access` 不在 PATH；写前自动备份、块外文本逐字保留）；结构异常（标记非法/重复块）告知自动刷新与 apply 都会拒绝写入并保留原字节、需按文档备份后人工修复，不会建议直接运行 apply；合法块仅过期（stale）不提示，由边界刷新修正、未修好时由 selfcheck 报 `managed_block_stale`；非法 UTF-8/不可读不提示，由 selfcheck 报 `prompt_file_unreadable`。
+  - 首次会话提示：插件已加载但提示词尚未接入时，下一轮真实用户输入（`agent/pre-step` step 1）会向本轮决策追加一条一次性 KnowU 插件通知（`role:"user"`、`source.kind:"plugin:dsh-knowu"` 的会话内注入，不是用户发言；在真实 DSH 头宿主（无界面）+ 本地脚本模型端点验证中，一次性通知进入请求对话存储；不保证真实模型必定转达，也不保证人类 GUI 直接可见；设置页/斜杠命令不在本版）。提示不依赖记忆注入命中、工作区解析或引擎就绪：缺块（文件不存在或无托管块）要求模型用白话告诉用户「还差一步提示词接入」、说明影响并先征得明确同意，才按安装文档用 DSH 自带 Node 执行已安装包内 `bin/dsh-knowu-access.mjs` 的 `apply`（`dsh-knowu-access` 不在 PATH；写前自动备份、块外文本逐字保留）；结构异常（标记非法/重复块）告知自动刷新与 apply 都会拒绝写入并保留原字节、需按文档备份后人工修复，不会建议直接运行 apply；合法块仅过期（stale）不提示，由边界刷新修正、未修好时由 selfcheck 报 `managed_block_stale`；非法 UTF-8/不可读不提示，由 selfcheck 报 `prompt_file_unreadable`。
   - 提示状态：同一 `data_root` 的每个缺失周期、每个 `notice_id`（`prompt_block_missing_v1` / `prompt_block_abnormal_v1`）只提示一次，状态原子写入 `{data_root}/connect/prompt-block-notice.json`（`schema_version=1`，`notices` 以 `notice_id` 为键，记录 `state: "delivered"|"declined"`、`reason_code`、`updated_at`，投递记录可带 `session_id`）；仅在消息确实追加进本轮决策后写 `delivered`，标记写失败时本进程仍至多提示一次且不影响会话。真实成功的 `apply`（含 `unchanged`）或刷新读到已存在且合法的块会清除/复位标记（之后再次缺失是新周期）；真实成功的 `unapply`（含本就无块时显式执行）与完整成功的 `rollback` 写入 `declined` 并不再提示；`--dry-run`、失败或部分失败不写，`runApply --dry-run` 不清标记。不需要新增配置开关。
 - 参数不变时两次渲染字节相同（KV 缓存保护）；参数变化后文本与 `rule_version` 行变化。引擎侧规则渲染失败时降级为内置安全默认文案并告警，不阻塞回答。
 - 稳定核心只保留必要规则与入口指引；详细手册与长清单不会进入每轮前缀，需要时按需读取随包手册 `plugin/user-guide.md`。
@@ -125,7 +125,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 该键 `reloadable=restart`，**需重启引擎/DSH 后生效**，`settings_set` 会返回 `restart_required=true`；
 调用仍返回「尚未接入」）。占位工具不是已交付功能，不要在说明里把它们当成可用能力。唯一参数源为 **1.2.0 / 238 键**。
 
-v5.1.2 的当前口径：`log_search` 是只读双层统一查询（DSH 原文日志默认开启，逐条标注记忆层/原文层；关闭或宿主不可用时结构化降级，详见 §5.8）；`promote_concept` 是概念升格的唯一显式受控入口（`concept.promote_edge_type` 默认 `related`，`none` 为关闭；保存、写后钩子、后台任务与定期反思均不自动触发；升格为快照式，不追新引用；详见 §5.9）。候选/巩固/维护/合并拆分/查重等工具沿用 v5.1.1 提供的实现：`label_pending` / `label_submit` / `label_confirm`、`consolidate`、`maintenance_preview` / `maintenance_apply` / `maintenance_rollback`（op 共 12 个枚举值，preview→一次性 token→apply/rollback；其中真实处理 5 类：`duplicates`、`duplicate_review`、`structural`、`rollback`、`history_backfill`，其余 7 类 `anchors`/`types`/`coretrieval`/`zombie_edges`/`evo`/`retitle`/`archive` 返回结构化错误，不伪成功、不半改库）、`memory_merge` / `memory_split`、`memory_duplicate_check`。`memory_feedback` 支持 `tier=T1..T7` 与 `tier_direction`，`query_memory` 支持 `include_low_weight`、四类检索/阻尼/替代链元数据，以及 `retrieval.assoc` 的 `iterations`/`converged`/`stop_reason`/`residual` 与 helped 反馈回执的权重字段。
+v5.1.3 的当前口径：`log_search` 是只读双层统一查询（DSH 原文日志默认开启，逐条标注记忆层/原文层；关闭或宿主不可用时结构化降级，详见 §5.8）；`promote_concept` 是概念升格的唯一显式受控入口（`concept.promote_edge_type` 默认 `related`，`none` 为关闭；保存、写后钩子、后台任务与定期反思均不自动触发；升格为快照式，不追新引用；详见 §5.9）。候选/巩固/维护/合并拆分/查重等工具沿用 v5.1.1 提供的实现：`label_pending` / `label_submit` / `label_confirm`、`consolidate`、`maintenance_preview` / `maintenance_apply` / `maintenance_rollback`（op 共 12 个枚举值，preview→一次性 token→apply/rollback；其中真实处理 5 类：`duplicates`、`duplicate_review`、`structural`、`rollback`、`history_backfill`，其余 7 类 `anchors`/`types`/`coretrieval`/`zombie_edges`/`evo`/`retitle`/`archive` 返回结构化错误，不伪成功、不半改库）、`memory_merge` / `memory_split`、`memory_duplicate_check`。`memory_feedback` 支持 `tier=T1..T7` 与 `tier_direction`，`query_memory` 支持 `include_low_weight`、四类检索/阻尼/替代链元数据，以及 `retrieval.assoc` 的 `iterations`/`converged`/`stop_reason`/`residual` 与 helped 反馈回执的权重字段。
 
 ### 5.1 查看状态与记忆健康
 
@@ -135,7 +135,7 @@ v5.1.2 的当前口径：`log_search` 是只读双层统一查询（DSH 原文�
 
 - 场景由系统从可信调用上下文（调用者 session 与工作区根路径）自动识别，无需先调用 `list_scenes`，也无需传 `scene_id`：一个场景=一个规范化绝对工作区路径，同一路径即同一场景，子目录不向上归并；新工作区首次调用会自动创建场景绑定。多工作区调用读取覆盖其场景集合，写入落在当前会话工作区；无唯一当前工作区的写入返回 `E_SCENE_AMBIGUOUS`，缺少可信上下文/路径不可解析/临时目录返回 `E_SCENE_UNRESOLVED`，不落到默认场景。兼容期旧客户端传 `scene_id`/`project_id` 时仅在与系统解析结果一致时接受并标记 deprecated，不一致返回 `E_SCENE_MISMATCH`。检索用 `query_memory`（默认最多返回 30 条；`include_content=false` 时 `matches[].content` 为简单档简短预览，按 `search.snippet.head_chars`/`tail_chars` 首尾截取，正文长度不超过两者之和（默认 80+80=160 码点）时预览即全文，不保证不下发全文；不默认强制下发完整正文；显式 `top_k` 正整数覆盖默认值，超过可配置安全上限会明确报错而非静默截断）；要确保取完整正文可传 `include_content=true`，或按返回的节点 id 调用 `read_memory` 钻取。
 - **自动注入块**只包含 `短id｜标题｜来源类别` 和 `rcpt`（可选一行当前工作区身份行），**严格不含正文或摘要**；需要正文时按注入里的节点 id 调 `read_memory`。`query_memory` 默认只返回标题与简单档简短预览（正文足够短时预览即全文），`include_content=true` 或按 id 调 `read_memory` 取完整正文。
-- 检索范围（v5.1.2）：关键词 + 语义 + 时间 + 结构 + 相关边阻尼扩散（多路种子、L0–L3 降级预算、带重启阻尼）+ 替代边链式检索（`supersede_search.enabled` 开关，默认关闭），按节点 id 钻取正文与参考原文；锚点默认不进入召回内容（仍参与图传播）。默认 `search.related.max_iters=64`（固定不派生，范围 1..200、热可调），带环/慢混合图默认应完成 L0 收敛；`retrieval.assoc` 暴露 `iterations`/`converged`/`stop_reason`/`residual`，其中 `residual` 仅在最终 `degraded_level=L0` 且 `method=B` 时为数值，A/seed 与 L1–L3（含 B 后转 A）为 `null`；超大/稠密慢混合图在时间片内仍可能降级并如实报告。空词壳不参与同名三选一，且排序时所有实质卡排在所有词壳之前（在 `top_k` 截断前分层）；仅词壳命中时仍可返回（`simple_tier.source_field=title`、`has_body=false`）。
+- 检索范围（v5.1.3）：关键词 + 语义 + 时间 + 结构 + 相关边阻尼扩散（多路种子、L0–L3 降级预算、带重启阻尼）+ 替代边链式检索（`supersede_search.enabled` 开关，默认关闭），按节点 id 钻取正文与参考原文；锚点默认不进入召回内容（仍参与图传播）。默认 `search.related.max_iters=64`（固定不派生，范围 1..200、热可调），带环/慢混合图默认应完成 L0 收敛；`retrieval.assoc` 暴露 `iterations`/`converged`/`stop_reason`/`residual`，其中 `residual` 仅在最终 `degraded_level=L0` 且 `method=B` 时为数值，A/seed 与 L1–L3（含 B 后转 A）为 `null`；超大/稠密慢混合图在时间片内仍可能降级并如实报告。空词壳不参与同名三选一，且排序时所有实质卡排在所有词壳之前（在 `top_k` 截断前分层）；仅词壳命中时仍可返回（`simple_tier.source_field=title`、`has_body=false`）。
 - 长列表默认最多展开 `chat.list.preview_items` 条（默认 8 条），每条给节点 id、短标题与相关性说明，并说明还有多少条；需要时再按 id 逐条钻取。
 - 详情与参考原文一律按 id 钻取，不臆造；无命中时会明确说「未找到匹配记忆」（带本次查询标识），不会静默。
 
@@ -168,7 +168,7 @@ v5.1.2 的当前口径：`log_search` 是只读双层统一查询（DSH 原文�
 | `note_taking.min_confidence` | `0.6` | 主动写入置信度门槛（提供 `confidence` 时运行时校验） |
 | `note_taking.require_source` | `true` | 主动写入来源/证据必填；false 仅放宽 agent 主动写入 |
 | `note_taking.max_writes_per_turn` / `max_writes_per_session` | `3` / `20` | 成功主动写入限流；按可信 caller 的 session/turn 计数，用户明示保存不计入（设计意图；source 为模型声明字段，非宿主认证） |
-| `note_taking.default_retention` | `long_term` | 保留口径指引（`task_context` 可标 `session`）；本版（v5.1.2）不做自动过期删除 |
+| `note_taking.default_retention` | `long_term` | 保留口径指引（`task_context` 可标 `session`）；本版（v5.1.3）不做自动过期删除 |
 | `note_taking.sensitive_capture` | `deny` | 仅支持 deny；常见凭据/密钥模式尽力检测并拒绝（非完整 DLP），请勿写入高敏信息 |
 | `note_taking.rule_version` | `1` | 规则版本整数；经 `settings_*` 修改其他 `note_taking.*` 参数时自动递增，也可显式回退 |
 | `note_taking.prompt_template_version` | `note-rules-v1` | 规则段模板版本标识，随模板变更更新 |
@@ -203,7 +203,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 - **检索与回读完整性**：`log_search` 逐条标注 `source_layer=memory|log`（另给记忆层/原文层标签）；memory 条带 `node_id`，log 条带 `ref_id`、`reference_pointers`、`readback_status`。`source_layer=memory` 不查询原文层、不报原文层降级；`source_layer=log` 不把记忆命中伪装为原文层；`source_layer=all` 只对回读校验通过的原文项给 `snippet`/`content`（`include_content=true` 才给正文）；同片段与记忆节点同时命中时去重并优先返回记忆节点。查询只读：不签 `query_id`、不写曝光、不连 P、不抽词回写、不自动建节点。指针包含 host（=dsh）、session、turn、offset（Unicode 码点）、sha256（精确回读切片的 UTF-8 字节）等定位与完整性要素；只有回读与完整性校验通过才给 `snippet`。篡改 1 字节、offset 越界/跨度不符、会话/指针缺失、索引损坏/不可用等分别返回明确可区分的错误/降级原因，失败项不排成正常命中、不返回伪造或错配文本；原文层失败不影响记忆层。`source_layer=memory` 与 `source_layer=log` 的结果不混。
 - **隐私与非阻塞**：KnowU 不把原文/派生数据发送到外部；索引与回读桥只使用本机回环与随机凭据，错误凭据被拒，不记录原文/查询文本到日志。**但检索返回的原文会作为工具结果进入当前模型上下文，可能随宿主对话发给模型提供方**；请避免发送敏感信息。索引异步、有界、幂等，重复同步不产生重复索引，内容/切片变化原子替换旧片段，会话删除只清理该会话派生行（一次删除多会话逐个清理、幂等、不阻塞宿主删除），索引实例变化时对账、旧数据可重建；关闭/打开/重启/卸载与会话删除期间不阻塞 DSH 主进程，不物理删除任何记忆、边或宿主会话。
 
-### 5.9 概念升格、抽词回写、锚点治理与 helped 反馈（v5.1.2 当前口径）
+### 5.9 概念升格、抽词回写、锚点治理与 helped 反馈（当前口径）
 
 - **概念升格（F1）**：`concept.promote_edge_type` 默认 `related`，`none` 为关闭值（仍完成节点/阈值/证据/操作记录但不写连接边），非法值拒绝、热生效；`concept.promote_min_refs` 默认 2、范围 2..20、越界拒绝、热改即时生效。同一场景同一名词被足够数量不同、有效、非空壳的源卡引用时，创建/复用一个普通上位节点并为每个“源卡—概念节点”对写一条普通 `related` 边；不新增节点/边类型，不建 hub/term 边，不写 `promote_bias`，不伪造 U/A。同卡多次提及只算一张；锚点、空壳词节点、空正文节点、异场景节点、概念节点自身不计；仅 active 且未被替代的普通节点有效。升格唯一显式入口是 MCP 工具 `promote_concept`（不接受伪造场景，入参不含 `scene_id`/`caller`/`host`）；保存记忆、写后钩子、后台任务、定期反思均不自动触发。升格是**快照式**：以操作记录固定的源卡集为准，后续新增引用卡不自动补边；重复升格只补齐记录源卡集的缺失边与受控 P。旧显式 `none` 保持关闭；旧 `none` 记录仅在显式再次升格（re-promote）且当前为 `related` 时按记录源卡补齐一次，启动/后台不回填，切回 `none` 后不再补边。规则型 P 经既有受控 P 入口写入、每对每操作至多一次、单边累计 ≤0.3、跨重启幂等。
 - **抽词回写与原文路线 P（F2/M-160 六条长期口径）**：①首轮/简单档的原文路线（沉淀节点 A ↔ 查询侧词节点 B）不连 P，只有完整档/钻取轮可连（最强路径等其它既有 P 路由不变）；②节点抽词回写总开关与首轮开关默认均为开且首轮运行，热可关（关首轮仅停首轮、完整档仍运行；关总开关两档都不写而查询结果照常；无影子模式）；③同轮重复节点对只加一次且持久成立——以持久边账本为权威，同一 `(edge, query_id, 轮次)` 的去重在同一次原子存储事务内完成（事务内账本精确回查 + 原子 P-link 写入，不依赖进程内存锁），跨重启/清缓存/并发/重试/正反序/两路同时命中均不双记，轮次键（`query_id` + 轮次）显式一致；④两路共用受控 P 入口、同一上限与饱和步长，单点累计始终 ≤0.3（默认步长 0.05），到 0.3 后 noop，两路不各记独立上限，U/A 通道不变；⑤原文片段不拆词，B 端只来自查询侧（关键词取被查关键词节点、语义取查询语句拆词节点），不从片段/参考原文抽词或派生词节点/边，查询侧无词返回 `no_query_terms` 且零写入；⑥不自动建沉淀节点——没有 active、带参考原文且指针命中该片段的既有沉淀节点时整条原文路线 no-op。T10 抽词回写默认仍开启并写 P，但复用实质卡作为词条时不改写该实质卡任何内容/来源/状态/revision（见 §5.3）。
@@ -333,16 +333,16 @@ KnowU 不自带独立应用或自有面板；使用入口仍是 DSH 对话 + MCP
 可以执行（幂等、写前备份、失败零写入），但宿主不会自动重载；如需生效请在安全窗口重启/重载 DSH。建议先在隔离 profile 上验证。
 
 **Q：本版不做什么？**
-v4 → v5 旧库数据迁移不在 V1 必跑范围；完整两层动态提示词、快慢路、完整任务树种子、结构边向上三级、自有 GUI/面板、完整非 DSH 宿主适配、自进化/冷热分层等均不在 v5.1.2，不宣称已支持；DSH 插件设置页仅提供原文日志开关，不含独立应用面板。
+v4 → v5 旧库数据迁移不在 V1 必跑范围；完整两层动态提示词、快慢路、完整任务树种子、结构边向上三级、自有 GUI/面板、完整非 DSH 宿主适配、自进化/冷热分层等均不在 v5.1.3，不宣称已支持；DSH 插件设置页仅提供原文日志开关，不含独立应用面板。
 
-## 10. v5.1.2 已知限制与验证边界
+## 10. v5.1.3 已知限制与验证边界
 
-- **真实 DSH E2E 与最终制品**：原文日志默认开/设置页开关/重启/迁移/关闭即停/删除会话、锚点真实双会话自动创建等真实 DSH 端到端验收由版本级独立验证在隔离临时 profile 执行；最终 Release 制品与干净 VM 首启回归以发布通道的实际制品与验证留档为准，本文档不预写未验证的通过结论。干净首启的隔离验证使用本地 OpenAI 兼容桩（已验证 DSH / 运行时 / 注入 / 停止链路），未在隔离首启环境使用真实 LLM；真实模型对话以 dev Web 端到端为准。
+- **真实 DSH E2E 与最终制品**：原文日志默认开/设置页开关/重启/迁移/关闭即停/删除会话、锚点真实双会话自动创建等真实 DSH 端到端验收以对应版本的隔离验证记录为准；最终 Release 制品与干净 VM 首启回归以发布通道的实际制品与验证留档为准，本文档不预写未验证的通过结论。干净首启的隔离验证使用本地 OpenAI 兼容桩（已验证 DSH / 运行时 / 注入 / 停止链路），未在隔离首启环境使用真实 LLM。**首次会话提示的真实宿主边界**：在真实 DSH 头宿主（无界面）+ 本地脚本模型端点验证中，一次性通知进入请求对话存储（会话内 `role:"user"`、`source.kind:"plugin:dsh-knowu"` 的插件注入，不是用户发言）；不保证真实模型必定转达，也不保证人类 GUI 直接可见；设置页/斜杠命令不在本版。
 - **原文日志边界**：默认开启只作用于 DSH 的 append 来源用户本人原文；不覆盖其他宿主；不包含助手回答、工具结果、系统消息、注入或 surface 替换副本。KnowU 只存指针与可重建派生索引，不另存原文全文；原文由宿主回读。该链路不自动脱敏；检索返回的原文会进入模型上下文，可能随宿主对话发给模型提供方。关闭后立即停新采集/索引并显式降级，不删除会话或记忆，重开补齐。旧 `capture.log_layer` 已退役、仅作迁移输入。
 - **阻尼**：默认 `search.related.max_iters=64` 固定不派生（范围 1..200、热可调）；`residual` 仅在最终 `degraded_level=L0` 且 `method=B` 时为数值，其余为 `null`。超大/稠密慢混合图仍可能在默认时间片内 `b_timeout` 降级到 L1–L3，不承诺任何规模带环图都无条件 L0。
 - **空词壳与历史数据**：历史库中空壳与实质卡并存、词条索引仍指向空壳的脏数据规模未扫描，本版不自动清洗/删除/批量改造旧数据，按读时排序分层与门禁处理。新行为（首次同名实质保存原子退役空词壳并重绑词条、实质卡排在词壳前、T10 不改写实质卡）见 §5.3 与 §5.2。
 - **helped 反馈**：helped 后不保证每张卡原始总分严格上升——种子自身、单出边归一化抵消、竞争边再分配、U/权重饱和均为可复现的正确行为；回执中的权重与未生效原因字段仅响应内联，不写账本、不改 `g_t` 与权重公式。
-- **Web 未直接触发的功能**：时间/结构/相关检索模式、负反馈静默与恢复、合并/拆分、维护 apply/rollback、`consolidate`、候选 reject 等由独立后端/集成测试覆盖，不代表真实 Web 端到端直接通过；原文日志与锚点等真实 DSH 端到端以版本级独立验证为准。
+- **Web 未直接触发的功能**：时间/结构/相关检索模式、负反馈静默与恢复、合并/拆分、维护 apply/rollback、`consolidate`、候选 reject 等由独立后端/集成测试覆盖，不代表真实 Web 端到端直接通过；原文日志与锚点等真实 DSH 端到端以对应版本的隔离验证记录为准。
 - **候选 confirm 两事务**：先写节点、再置 confirmed；单进程 RLock，跨进程不保证原子；第二步失败可能留下已写节点 + 候选 submitted，需重试/对账。
 - **维护 op 仅 5/12 真接**：仅 `duplicates`、`duplicate_review`、`structural`、`rollback`、`history_backfill` 真实处理；其余 7 类返回结构化 `internal_error`（带 capability/op），不伪成功。
 - **多指针出处尾校验**：多指针仅按累计 span 切片比对，未校验 span 之和覆盖 `reference_text` 全文；当前单指针引用强制且不受影响，启用多指针前须补充全文覆盖校验与回归。

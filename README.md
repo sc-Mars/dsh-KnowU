@@ -19,19 +19,20 @@ KnowU 的 v5 版本：面向 DeepSeek Harness（DSH）的**本地优先长期记
 | 磁盘 | 首次运行约需 1.35GB 运行时（归档约 258MiB / 270MB + 解压约 906MB + 256MiB 预留）与约 2.3GB 模型，建议预留约 3.5GB 以上空闲 |
 | 网络 | 首次安装/启动需要联网下载便携运行时与嵌入模型；之后仅按需访问白名单源 |
 
-> **当前版本**：`dsh-knowu@5.1.2`（本仓库当前产品版本；安装请使用 `dsh-knowu@5.1.2`）。本版为 v5.1.1 之上的 b 级增量版本：DSH 会话原文日志默认开启并可在 DSH 插件设置页关闭、F2/M-160 抽词回写与原文片段 P 长期口径、概念升格默认以普通 related 边连普通上位节点、锚点容量默认 256/16/8 与 IDE/全局自动创建、默认阻尼上限固定 64 等；完整口径见 [CHANGELOG](CHANGELOG.md) 与[用户指南](docs/user-guide.md)。
+> **当前版本**：`dsh-knowu@5.1.3`（本仓库当前产品版本；安装请使用 `dsh-knowu@5.1.3`）。本版为 v5.1.2 之上的修复版本：`selfcheck` 新增第 4 项只读 `managed_block` 检查（四项全 `ok` 才整体 `ok`），并新增首次会话一次性提示词接入通知（需用户明确同意才执行 `apply`，不静默写 `AGENTS.md`）；完整口径见 [CHANGELOG](CHANGELOG.md) 与[用户指南](docs/user-guide.md)。
 
-> **正式发布**：**v5.1.2 已于 2027-01-02 正式发布**（[GitHub Release v5.1.2](https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2)，non-draft/non-prerelease，published `2027-01-02T04:57:02Z`，15 个资产；附注 tag `v5.1.2` 对象 `afcf9bec…` → peeled `15b2c384…`，代码提交 `00e7264b…`、索引提交 `15b2c384…`）。npm latest 为 `dsh-knowu@5.1.2`（`dist-tags.latest=5.1.2`），发布时间 `2027-01-02T05:01:33.316Z`；npm tarball 与 Release 的 `dsh-knowu-5.1.2.tgz` 逐字节一致（2,216,448B、SHA-256 `b0f08f114d53b12a586d163822b4559a877da191c52ee9762cca4ff22f6e8347`、303 个文件），provenance/attestations（npm publish attestation + SLSA provenance v1）已核对。代码 CI run `53246220060` 三 job success（38/38 steps；Python 1228 OK、skip 1；Node 196/196），索引 CI run `53247151809` 三 job success（38/38 steps），`event=release` 的 publish run `53251065147` success（12 steps success、1 条件 skip；registry 轮询验证步骤按设计在未即时可见时 warning 后 exit 0）。最终 Release 资产：tgz `b0f08f11…`、wheel `a881ad02…`（768,310B）、runtime zip `9979bced…`（270,011,845B，沿用未重打）、delivery-manifest `0f9834f9…`（7,002B）、SHA256SUMS.txt `f1f203ef…`（1,245B）、runtime-build-info `702134ca…`（1,892B）；完整哈希与资产清单见 [CHANGELOG](CHANGELOG.md) 5.1.2 段。
+> **上一正式发布版本**：**v5.1.2 已于 2027-01-02 正式发布**（[GitHub Release v5.1.2](https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2)，non-draft/non-prerelease，published `2027-01-02T04:57:02Z`，15 个资产；附注 tag `v5.1.2` 对象 `afcf9bec…` → peeled `15b2c384…`，代码提交 `00e7264b…`、索引提交 `15b2c384…`）。v5.1.2 发布时 npm 上该版本为 `dsh-knowu@5.1.2`，发布时间 `2027-01-02T05:01:33.316Z`；npm tarball 与 Release 的 `dsh-knowu-5.1.2.tgz` 逐字节一致（2,216,448B、SHA-256 `b0f08f114d53b12a586d163822b4559a877da191c52ee9762cca4ff22f6e8347`、303 个文件），provenance/attestations（npm publish attestation + SLSA provenance v1）已核对。代码 CI run `53246220060` 三 job success（38/38 steps；Python 1228 OK、skip 1；Node 196/196），索引 CI run `53247151809` 三 job success（38/38 steps），`event=release` 的 publish run `53251065147` success（12 steps success、1 条件 skip；registry 轮询验证步骤按设计在未即时可见时 warning 后 exit 0）。最终 Release 资产：tgz `b0f08f11…`、wheel `a881ad02…`（768,310B）、runtime zip `9979bced…`（270,011,845B，沿用未重打）、delivery-manifest `0f9834f9…`（7,002B）、SHA256SUMS.txt `f1f203ef…`（1,245B）、runtime-build-info `702134ca…`（1,892B）；完整哈希与资产清单见 [CHANGELOG](CHANGELOG.md) 5.1.2 段。
 
 > **先前正式发布版本 v5.1.1**：**v5.1.1 已于 2027-01-01 正式发布**（[GitHub Release v5.1.1](https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.1)，15 个资产正式发布；v5.1.1 发布时 npm 上该版本为 `dsh-knowu@5.1.1`；CI run `53083819192` 三 job success，`event=release` 发布 run `53086886277` success）。原定 v5.1.0 因 Windows CI 失败未发布：`v5.1.0` tag 保留历史、不发布，GitHub Release/npm 无 5.1.0，活动 `index.json` 已撤回 5.1.0 条目（当时仅保留 5.0.1/5.0.0；后于 `c2eb653` 新增置顶 5.1.1 条目，仍未加回 5.1.0）；用户已明确选择方案 A，以 v5.1.1 补丁版正式交付，功能范围仍为完整 V2（10 个父范围/55 条 leaf 条款，验收口径不变）。最终 v5.1.1 tag 制品重打、隔离安装/迁移/ToolCatalog 44/list_tools 32/自检、UA=5.1.1 真实下载与干净首启回归已完成。v5.0.1 的 runtime manifest 主源已修正为 `scMars`；ModelScope 运行时数据集 `scMars/knowu-runtime` 已上传（匿名 resolve 地址可下载），v5.0.0 已发布清单仍是旧地址，首次运行时会回退 GitHub Release 保底源。v5.1.1 沿用现有运行时归档 `knowu-runtime-5.0.0-win-x64.zip`（270,011,845B / SHA-256 `9979bced…4109` / 26,824 个文件，不重打）与未变的模型清单。**真实公网/无缓存首启验证已完成（v5.1.0 实现的工作树候选包、隔离环境）**，属 v5.1.0 历史证据，不等同于 v5.1.1 最终包重验：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞；从 ModelScope 主源下载 runtime 约 10 秒（270,011,845B、SHA-256 一致），模型从默认 hf-mirror 下载约 21 分钟（12/12 校验），超过 5 分钟预热阈值仍保持 `warming`、完成后自动 `ready`（无需 retry）；selfcheck 三项 ok、工具 32；真实 dev Web 完成 3 个会话、30 次记忆工具调用与 3 次真实用户停止。网页界面“下载中发送+停止按钮”未直接实测（下载中首条消息由 headless 真实会话覆盖；干净首启 Web 已直接点击停止 3 次，均 aborted/user，并由自动化覆盖 abort/停止语义）；候选包/隔离环境验证不等同于最终 Release 制品在干净 VM 实测。
 
-> **v5.1.1（2027-01-01 已发布，补丁版）**：不新增产品需求，功能范围与 55 条验收口径继承 v5.1.0；v5.1.0 历史证据为 55 条验收矩阵 46 PASS / 9 PASS_WITH_EXCEPTION / 0 FAIL，v5.1.1 的版本定稿、tag 制品重打与正式发布均已完成。v5.1.1 当时的功能与工具/参数计数以 [CHANGELOG](CHANGELOG.md) 的 5.1.1 段为准；本版（v5.1.2）的当前口径以本 README、[CHANGELOG](CHANGELOG.md) 5.1.2 段与[用户指南](docs/user-guide.md)为准。
+> **v5.1.1（2027-01-01 已发布，补丁版）**：不新增产品需求，功能范围与 55 条验收口径继承 v5.1.0；v5.1.0 历史证据为 55 条验收矩阵 46 PASS / 9 PASS_WITH_EXCEPTION / 0 FAIL，v5.1.1 的版本定稿、tag 制品重打与正式发布均已完成。v5.1.1 当时的功能与工具/参数计数以 [CHANGELOG](CHANGELOG.md) 的 5.1.1 段为准；当前（v5.1.3）的口径以本 README、[CHANGELOG](CHANGELOG.md) 5.1.3 段与[用户指南](docs/user-guide.md)为准。
 
-> **5.0.0 对照**：npm 5.0.0 在默认 10 秒连接超时下首次公网下载可能失败；调大 `model.embedding.connect_timeout_ms` 后可经 GitHub Release 保底源完成首启（runtime 约 30 分钟、模型 ready、自检通过），但其主源旧 `sc-Mars` 地址 404、默认 10 秒超时过紧且仍会卡首条消息，建议升级到当前版本 v5.1.2。
+> **5.0.0 对照**：npm 5.0.0 在默认 10 秒连接超时下首次公网下载可能失败；调大 `model.embedding.connect_timeout_ms` 后可经 GitHub Release 保底源完成首启（runtime 约 30 分钟、模型 ready、自检通过），但其主源旧 `sc-Mars` 地址 404、默认 10 秒超时过紧且仍会卡首条消息，建议升级到当前版本 v5.1.3。
 
-**v5.1.2 已知限制与验证边界**
+**v5.1.3 已知限制与验证边界**
 
-- **真实 DSH E2E 与最终制品**：原文日志默认开/设置页开关/重启/迁移/关闭即停/删除会话、锚点真实双会话自动创建等真实 DSH 端到端验收由版本级独立验证在隔离临时 profile 执行；最终 Release 制品与干净 VM 首启回归以发布通道的实际制品与验证留档为准，本版文档不预写未验证的通过结论。干净首启隔离验证使用本地 OpenAI 兼容桩，真实模型对话以 dev Web 端到端为准。
+- **首次会话提示与 selfcheck 边界**：一次性提示只在插件已加载且提示词尚未接入时出现于下一轮真实用户输入；缺块时提示模型先说明影响并征得用户明确同意，才执行已安装包内 CLI 的 `apply`，不静默写 `AGENTS.md`；结构异常（标记非法/多个托管块）只提示备份后人工修复，不提示直接运行 `apply`；`stale` 与不可读不提示。`selfcheck` 新增的 `managed_block` 为只读检查（不创建/刷新/修复、不写备份、不要求 apply 收据），四项全 `ok` 才整体 `ok`；缺块/异常/过期/不可读时整体 `degraded`，`--hard-fail` 由 0→1，默认仍返回 0、结果写失败返回 2。在真实 DSH 头宿主（无界面）+ 本地脚本模型端点验证中，一次性通知进入请求对话存储（会话内 `role:"user"`、`source.kind:"plugin:dsh-knowu"` 的插件注入，不是用户发言）；不保证真实模型必定转达，也不保证人类 GUI 直接可见；设置页/斜杠命令不在本版。
+- **真实 DSH E2E 与最终制品**：原文日志默认开/设置页开关/重启/迁移/关闭即停/删除会话、锚点真实双会话自动创建等真实 DSH 端到端验收以对应版本的隔离验证记录为准；最终 Release 制品与干净 VM 首启回归以发布通道的实际制品与验证留档为准，本版文档不预写未验证的通过结论。干净首启隔离验证使用本地 OpenAI 兼容桩。
 - **原文日志边界**：默认开启只作用于 DSH 的 append 来源用户本人原文，不覆盖其他宿主，不包含助手/工具/系统/注入或 surface 替换副本；KnowU 只存指针与可重建派生索引，不另存原文全文，原文由宿主回读。不自动脱敏；检索返回的原文会作为工具结果进入模型上下文，可能随宿主对话发给模型提供方。关闭后立即停新采集/索引并显式降级，不删除会话或记忆，重新开启后补齐。
 - **阻尼**：默认 `search.related.max_iters=64` 固定不派生（范围 1..200、热可调）；`residual` 仅最终 `degraded_level=L0` 且 `method=B` 时为数值，其余为 `null`。超大/稠密慢混合图仍可能在默认时间片内 `b_timeout` 降级到 L1–L3，不承诺任何规模带环图都无条件 L0。
 - **空词壳与历史数据**：空词壳不参与同名三选一、不排在实质卡之前，首次同名实质保存会在同一原子提交内退役同标题空词壳并重绑词条；历史库中空壳与实质卡并存、词条索引仍指向空壳的脏数据规模未扫描，本版不自动清洗/删除/批量改造，按读时分层与门禁处理。
@@ -60,7 +61,7 @@ github:sc-Mars/dsh-KnowU
 ```
 
 - 仓库根目录即插件本身，**不要**追加 `#path:` 子目录写法；
-- npm 包名 `dsh-knowu` 可直接填（[npm 包页](https://www.npmjs.com/package/dsh-knowu)，npm latest 为 `dsh-knowu@5.1.2`）；安装本版（v5.1.2）请使用 `dsh-knowu@5.1.2`（已发布版本以 npm registry 为准），原定 v5.1.0 未发布（v5.1.0 tag 保留历史、索引已撤回）；也可使用上面的仓库地址。
+- npm 包名 `dsh-knowu` 可直接填（[npm 包页](https://www.npmjs.com/package/dsh-knowu)）；安装本版请使用 `dsh-knowu@5.1.3`（以 npm registry 实际可用版本为准），原定 v5.1.0 未发布（v5.1.0 tag 保留历史、索引已撤回）；也可使用上面的仓库地址。
 
 ### 方式三：通过自定义插件索引发现
 
@@ -83,7 +84,7 @@ git+https://github.com/sc-Mars/dsh-KnowU.git
 npm pack
 
 # 用官方 CLI 安装到目标 profile（tgz 绝对路径、解包后的目录或 link:<目录> 均可）
-dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.1.2.tgz
+dsh plugin --profile <目标profile> add <绝对路径>\dsh-knowu-5.1.3.tgz
 ```
 
 安装后确认该 profile 的 `package.json` 中 `dsh.profile.bundles` 包含 `dsh-knowu`，并在
@@ -117,7 +118,7 @@ Agent 应执行：
    `https://www.modelscope.cn/datasets/scMars/knowu-runtime/resolve/master/knowu-runtime-5.0.0-win-x64.zip`，
    失败后回退 GitHub Releases 资产
    `https://github.com/sc-Mars/dsh-KnowU/releases/download/v5.0.0/knowu-runtime-5.0.0-win-x64.zip`；
-   请求携带 `User-Agent: dsh-knowu/5.1.2`）。归档**仅含第三方运行环境**（嵌入式 Python 3.11.9 与 CPU
+   请求携带 `User-Agent: dsh-knowu/5.1.3`）。归档**仅含第三方运行环境**（嵌入式 Python 3.11.9 与 CPU
    torch / sentence-transformers / transformers 等第三方依赖，共 26,824 个文件，不含 KnowU 源码）；校验归档
    SHA-256 与逐文件清单后解压到 `{DSH_HOME}\knowu\runtime\<runtime-version>\`（当前版本号后缀 `-2`）；
 2. 解压校验通过后、启动引擎前，插件把**随包自带**的 Python 引擎源码（`common/`、`composition/`、
@@ -131,7 +132,7 @@ Agent 应执行：
    （`model.embedding.sources` 可配置）。ModelScope 的直链是 `/models/{model_id}/resolve/master/{path}`，
    由清单的 `source_url_templates` / `source_revisions` 声明；其余源沿用 HF 布局。下载器只在 https 下
    跟随重定向（最多 5 跳），目标主机限配置源主机或同厂商许可 CDN（`*.huggingface.co`、`*.hf.co`、
-    `*.modelscope.cn`、`*.modelscope.ai`），请求统一带 `User-Agent: dsh-knowu/5.1.2`；
+    `*.modelscope.cn`、`*.modelscope.ai`），请求统一带 `User-Agent: dsh-knowu/5.1.3`；
 4. 模型不随 npm 包、wheel、便携运行时归档或数据集分发，只从上游源下载清单内文件，逐文件校验大小与 SHA-256；上游模型卡/元数据标注 MIT，提供方/版权方 BAAI（北京智源人工智能研究院），详见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 > **验证状态**：已随 v5.1.0 工作树候选包完成无缓存公网首启验证——模型从默认顺序的 hf-mirror 实际下载约 21 分钟、12/12 校验并自动 `ready`（`model-status` 在超过 5 分钟预热阈值时保持 `warming`）；其余模型源、CDN 重定向与 ModelScope 直链未逐一实测，目前只完成本地回环下载管线与各源文件元数据（size/sha256）核验。
@@ -208,7 +209,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 并保留原字节，须按安装文档先备份再人工修复。
 
 提示词尚未接入时，插件会在下一轮真实用户输入的 step 1（`agent/pre-step`）向本轮决策追加一条一次性 KnowU 插件通知
-（`role:"user"`、`source.kind:"plugin:dsh-knowu"` 的会话内注入，不是用户发言；模型必然可见，人类界面是否直接展示取决于宿主，尚未经真实 DSH 验证）。
+（`role:"user"`、`source.kind:"plugin:dsh-knowu"` 的会话内注入，不是用户发言；在真实 DSH 头宿主（无界面）+ 本地脚本模型端点验证中，一次性通知进入请求对话存储；不保证真实模型必定转达，也不保证人类 GUI 直接可见；设置页/斜杠命令不在本版）。
 提示不依赖记忆注入是否命中、工作区解析或引擎是否就绪：缺块（文件不存在或无托管块）要求模型用白话告诉用户「还差一步提示词接入」、
 说明影响并先征得明确同意，才按安装文档用 DSH 自带 Node 执行已安装包内 `bin/dsh-knowu-access.mjs` 的 `apply`（`dsh-knowu-access` 不在 PATH；
 写前自动备份、块外文本逐字保留）；结构异常（标记非法/重复块）告知自动刷新与 apply 都会拒绝写入并保留原字节、需按文档备份后人工修复，
@@ -233,7 +234,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 仅作为兼容期 deprecated override：匹配才接受，不匹配返回 `E_SCENE_MISMATCH`。
 工具一览、典型流程与常见问题见[用户指南](docs/user-guide.md)。
 
-**当前工具面（v5.1.2）**：45 个契约名；默认 `tools/list` 可见 33 个（29 个已接线规范工具 + 4 个兼容别名），未接线占位 12 个默认隐藏；唯一参数源 1.2.0 / 238 键；内部 HTTP 路由 11 条（2 条公开 + 9 条内部）。新增受控写工具 `promote_concept`（概念升格唯一显式入口；保存/写后钩子/后台不自动触发，快照式不追新引用），`log_search` 按 DSH 原文日志语义更新。`query_memory` 的 `retrieval.assoc` 公开 `iterations`/`converged`/`stop_reason`/`residual`；`memory_feedback`/`query_memory` 的 helped 回执含权重前后与未生效原因，仅在响应内联。关键参数：`concept.promote_edge_type` 默认 `related`（`none` 关闭）、`concept.promote_min_refs` 默认 2（范围 2..20）、`search.related.max_iters` 默认 64（范围 1..200）、`anchor.max_per_session`/`max_per_ide`/`max_per_global` 默认 256/16/8、`anchor.create_rate_per_day` 默认 50（只告警不拦新建）、`anchor.host_auto_create_enabled` 默认开。
+**当前工具面（v5.1.3）**：45 个契约名；默认 `tools/list` 可见 33 个（29 个已接线规范工具 + 4 个兼容别名），未接线占位 12 个默认隐藏；唯一参数源 1.2.0 / 238 键；内部 HTTP 路由 11 条（2 条公开 + 9 条内部）。沿自 v5.1.2 的受控写工具 `promote_concept`（概念升格唯一显式入口；保存/写后钩子/后台不自动触发，快照式不追新引用），`log_search` 按 DSH 原文日志语义更新。`query_memory` 的 `retrieval.assoc` 公开 `iterations`/`converged`/`stop_reason`/`residual`；`memory_feedback`/`query_memory` 的 helped 回执含权重前后与未生效原因，仅在响应内联。关键参数：`concept.promote_edge_type` 默认 `related`（`none` 关闭）、`concept.promote_min_refs` 默认 2（范围 2..20）、`search.related.max_iters` 默认 64（范围 1..200）、`anchor.max_per_session`/`max_per_ide`/`max_per_global` 默认 256/16/8、`anchor.create_rate_per_day` 默认 50（只告警不拦新建）、`anchor.host_auto_create_enabled` 默认开。
 
 ### DSH 会话原文日志（默认开启）
 
@@ -268,7 +269,7 @@ $env:ELECTRON_RUN_AS_NODE = "1"
   不带 Cookie/鉴权。复用已就绪模型时不再下载。
 - **便携运行时首次引导**：仅首次安装/启动时按清单先从 ModelScope（国内）下载运行时归档，失败后回退 GitHub Releases 资产，并校验归档 SHA-256 与逐文件清单；运行时归档只含第三方运行环境，KnowU 引擎源码随插件包分发、不经网络额外下载，不碰记忆数据。
 
-本版（v5.1.2）不包含版本检查与自动升级，不发起版本检查/升级外联。版本检查与自动升级规划在 v5.4.0 的受控出网白名单（KU-PRD-C-6005），本版不启用；规划包含开关、告知、版本元数据与升级包校验、失败回滚。
+本版（v5.1.3）不包含版本检查与自动升级，不发起版本检查/升级外联。版本检查与自动升级规划在 v5.4.0 的受控出网白名单（KU-PRD-C-6005），本版不启用；规划包含开关、告知、版本元数据与升级包校验、失败回滚。
 
 **降级**：模型未就绪（未下载、下载中或失败）不阻塞引擎启动、写入与关键词检索；语义检索按状态如实降级为
 关键词检索。关闭自动下载后，可在 DSH 会话执行包内 CLI 的 `model retry` 手动重试。运行时尚未就绪时插件如实报告

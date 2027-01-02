@@ -9,7 +9,7 @@
 - `loopback/`（`m4_channels_hosts.loopback`）：回环 IP 字面量约束与 `engine_port` 编解码。
 - `runtime/`（`m4_channels_hosts.runtime`）：端口选择/监听后原子发布端口文件、`PortResolver` 单源解析、
   socket HTTP/1.1 回环传输、`LoopbackHttpClient` 漂移重读自愈、`RuntimeStatus`（六态 + warmup）。
-- `mcp/`（`m4_channels_hosts.mcp`）：`tool_specs.json` 共 45 个契约名（当前 v5.1.2：29 个已接线规范工具、4 个已接线兼容别名、12 个未接线占位；规范名 `archive_memory`/`restore_memory`，旧名 `delete_memory`/`restore_card` 为 deprecated 兼容别名）；12 个未接线占位为 conditional（`mcp.tools.unwired.enabled` 默认 false，默认隐藏），`memory_feedback` 亦为 conditional（`mcp.tools.memory_feedback.enabled` 默认 true，默认可见）；默认 `tools/list` 暴露 33 个可调用工具（29 规范 + 4 兼容别名）；`ToolCatalog` 生成 `tools/list`
+- `mcp/`（`m4_channels_hosts.mcp`）：`tool_specs.json` 共 45 个契约名（当前 v5.1.3：29 个已接线规范工具、4 个已接线兼容别名、12 个未接线占位；规范名 `archive_memory`/`restore_memory`，旧名 `delete_memory`/`restore_card` 为 deprecated 兼容别名）；12 个未接线占位为 conditional（`mcp.tools.unwired.enabled` 默认 false，默认隐藏），`memory_feedback` 亦为 conditional（`mcp.tools.memory_feedback.enabled` 默认 true，默认可见）；默认 `tools/list` 暴露 33 个可调用工具（29 规范 + 4 兼容别名）；`ToolCatalog` 生成 `tools/list`
   与同源描述（`stable_core.py` 由 CT-3 生成）；`ToolDispatcher` 三分级/危险默认拒绝/别名路由；`query_memory`
   `query_id` 与无命中结构；`feedback.py` 曝光归因、限速、幂等、证据账本；`protocol.py` JSON-RPC；
   `proxy.py` `--port-file` stdio 轻代理；`facade.py` 引擎门面端口。
