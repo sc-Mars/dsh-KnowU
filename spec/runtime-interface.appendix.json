@@ -1080,7 +1080,8 @@
     "freeze_version": "v5.1.0-1",
     "tool_surface": {
       "new_tools": [
-        "log_search"
+        "log_search",
+        "promote_concept"
       ],
       "wired_from_placeholder": [
         "consolidate",
@@ -1108,8 +1109,8 @@
         "delete_project",
         "set_project_archived"
       ],
-      "default_visible": 32,
-      "full_catalog": 44
+      "default_visible": 33,
+      "full_catalog": 45
     },
     "breaking_changes": [
       {
@@ -1137,7 +1138,10 @@
         "matches.supersede_path",
         "matches.structural_paths",
         "low_weight_edges",
-        "hierarchy_summaries"
+        "hierarchy_summaries",
+        "retrieval.assoc.residual (number|null; numeric only when final degraded_level=L0 and method=B)",
+        "feedback_receipt.channel_deltas[].weight_before/weight_after/weight_cap/weight_saturated/weight_delta (response inline only)",
+        "feedback_receipt.not_effective_reasons (response inline only; never written to ledger/mirror)"
       ],
       "read_memory": [
         "provenance",
@@ -1152,7 +1156,9 @@
         "correction_required",
         "supersede_candidate_node_ids",
         "warnings",
-        "forgetting"
+        "forgetting",
+        "channel_deltas[].weight_before/weight_after/weight_cap/weight_saturated/weight_delta (response inline only; ledger/mirror unchanged)",
+        "not_effective_reasons (response inline only; ledger/mirror unchanged)"
       ],
       "memory_status": [
         "anchor_count",
@@ -1168,7 +1174,12 @@
         "write_state=proposed -> candidate_id/status=pending",
         "duplicate_decision.keep_title/confirm/confirm_token/confirmed_by/preview/merge_basis",
         "merge receipt status/result_node_id/operation_id/supersede_edges/archived_node_ids",
-        "supersede relation op record"
+        "supersede relation op record",
+        "error.details.issues[] (code/path/index/allowed/expected/message), sub_reason, field; legacy reason_code/findings retained",
+        "explicit non-array evidence reclassified evidence_missing -> evidence_invalid(not_an_array) (compat disclosure)",
+        "source_refs/source_ref -> citation convenience only when evidence key is completely absent",
+        "duplicate_decision subreasons: decision_not_object/unknown_fields/action_missing_or_invalid/candidate_missing_or_not_in_receipt/evidence_not_array/evidence_item_invalid/reason_not_string/keep_title_invalid/confirm_flag_not_boolean/confirm_token_invalid/confirmed_by_not_string + merge flow",
+        "transport /mcp schema errors stay invalid_argument (details.path only) before handler/gate issues"
       ],
       "list_memory": [
         "effective status filter (default excludes derived superseded/archived/rejected)"
@@ -1178,19 +1189,117 @@
         "preview->one-time token->apply",
         "history_backfill",
         "relation rollback"
+      ],
+      "log_search": [
+        "results[].source_layer_label (记忆层|原文层)",
+        "results[].ref_id/readback_status/reference_pointers",
+        "retrieval.log_layer.reason/disabled_cause/source_layer_label",
+        "default host_reader_unavailable with disabled_cause=capture_state_missing (fail-closed); log_layer_disabled with cause when capture is off"
+      ],
+      "settings_get": [
+        "deprecated/deprecated_message/replacement (retired keys such as capture.log_layer remain readable)"
+      ],
+      "settings_list": [
+        "retired keys hidden from items (capture.log_layer); registry key retained as read-only migration input"
+      ],
+      "settings_set": [
+        "SETTINGS_KEY_DEPRECATED for retired keys; zero write and no confirmation token issued"
+      ],
+      "settings_confirm": [
+        "SETTINGS_KEY_DEPRECATED for retired keys; no write and pending token not consumed"
+      ],
+      "settings_reset": [
+        "SETTINGS_KEY_DEPRECATED for retired keys; zero write and no confirmation token issued"
+      ],
+      "update_memory": [
+        "error.details.issues[]/sub_reason/field; legacy E_CARD_GATE_BLOCKED/reason_code/findings retained",
+        "duplicate_decision is never silently dropped; gate rejects with duplicate_decision_only_for_save/decision_not_object; /mcp schema rejects non-object first (details.path only)"
       ]
     },
     "internal_http": {
-      "routes_added": [],
+      "routes_added": [
+        "/internal/log-layer/status",
+        "/internal/log-layer/sync",
+        "/internal/log-layer/purge-session"
+      ],
       "additive_response_fields": {
         "/internal/retrieval/query": "query_memory additive fields (retrieval metadata/matches fields)",
         "/internal/feedback/record": "memory_feedback additive fields (tier/ledger_event_id/applied_edges/...)"
-      }
+      },
+      "route_count": 11,
+      "route_table": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "public",
+          "tier": "read-only"
+        },
+        {
+          "method": "POST",
+          "path": "/mcp",
+          "auth": "public",
+          "tier": "mcp-transport"
+        },
+        {
+          "method": "POST",
+          "path": "/internal/retrieval/query",
+          "auth": "internal",
+          "tier": "read-only"
+        },
+        {
+          "method": "POST",
+          "path": "/internal/feedback/record",
+          "auth": "internal",
+          "tier": "controlled-write"
+        },
+        {
+          "method": "POST",
+          "path": "/internal/status",
+          "auth": "internal",
+          "tier": "read-only"
+        },
+        {
+          "method": "POST",
+          "path": "/internal/model/status",
+          "auth": "internal",
+          "tier": "read-only"
+        },
+        {
+          "method": "POST",
+          "path": "/internal/model/retry",
+          "auth": "internal",
+          "tier": "controlled-write"
+        },
+        {
+          "method": "POST",
+          "path": "/internal/model/auto-download",
+          "auth": "internal",
+          "tier": "controlled-write"
+        },
+        {
+          "method": "POST",
+          "path": "/internal/log-layer/status",
+          "auth": "internal",
+          "tier": "read-only"
+        },
+        {
+          "method": "POST",
+          "path": "/internal/log-layer/sync",
+          "auth": "internal",
+          "tier": "controlled-write"
+        },
+        {
+          "method": "POST",
+          "path": "/internal/log-layer/purge-session",
+          "auth": "internal",
+          "tier": "controlled-write"
+        }
+      ]
     },
     "parameters": {
-      "registry_version": "1.1.0",
-      "total_keys": 237,
-      "v1_active": 237,
+      "registry_version": "1.2.0",
+      "total_keys": 238,
+      "v1_active": 238,
       "inactive_keys": [],
       "reference": "docs/reference/parameters.md"
     },

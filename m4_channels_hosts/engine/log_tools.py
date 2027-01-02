@@ -22,6 +22,48 @@ from m1_memory_core.retrieval import (
 from ..mcp.errors import ToolError
 
 _INVALID_CODES = ("invalid_argument", "invalid_query", "invalid_top_k")
+_LAYER_LABELS = {"memory": "记忆层", "log": "原文层"}
+
+
+def _log_search_additive(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Pass through v5.1.2 additive fields while keeping the legacy envelope intact.
+
+    The engine service already emits ``source_layer_label``, the log item fields
+    (``reference_pointers``/``readback_status``/...) and
+    ``retrieval.log_layer.{reason,disabled_cause,source_layer_label}``.  This
+    wrapper copies the mapping (no legacy key is dropped or rewritten) and only
+    fills the additive layer label when an older/partial service payload lacks
+    it, so the handler stays backward compatible.
+    """
+
+    payload = dict(result)
+    results = payload.get("results")
+    if isinstance(results, list):
+        normalized: list[Any] = []
+        for item in results:
+            if isinstance(item, Mapping):
+                entry = dict(item)
+                layer = entry.get("source_layer")
+                if (
+                    "source_layer_label" not in entry
+                    and isinstance(layer, str)
+                    and layer in _LAYER_LABELS
+                ):
+                    entry["source_layer_label"] = _LAYER_LABELS[layer]
+                normalized.append(entry)
+            else:
+                normalized.append(item)
+        payload["results"] = normalized
+    retrieval = payload.get("retrieval")
+    if isinstance(retrieval, Mapping):
+        retrieval_view = dict(retrieval)
+        log_layer = retrieval_view.get("log_layer")
+        if isinstance(log_layer, Mapping):
+            layer_view = dict(log_layer)
+            layer_view.setdefault("source_layer_label", _LAYER_LABELS["log"])
+            retrieval_view["log_layer"] = layer_view
+        payload["retrieval"] = retrieval_view
+    return payload
 
 
 def _tool_error(exc: Exception) -> ToolError:
@@ -169,7 +211,7 @@ class LogSearchTools:
             result = service.query(scene_id, query, **query_kwargs)
         except RetrievalError as exc:
             raise _tool_error(exc) from exc
-        return dict(result)
+        return _log_search_additive(result)
 
     def drill(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         """Internal full-tier drill by log ref id/pointer (not a new MCP tool)."""
@@ -193,7 +235,7 @@ class LogSearchTools:
             )
         except RetrievalError as exc:
             raise _tool_error(exc) from exc
-        payload = dict(result)
+        payload = _log_search_additive(result)
         # Writable full-tier drill call site for the 5754 fragment -> query-side
         # term P-link chain.  Only runs when the caller supplies the confirming
         # query context (query_id + scene): readback itself stays read-only, and

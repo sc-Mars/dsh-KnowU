@@ -10,7 +10,7 @@ from .facade import MemoryEnginePort
 from .feedback import ExposureRegistry, FeedbackService
 from .registry import ToolCatalog, ToolMeta
 from .schema import SchemaViolation, validate_instance
-from .caller import CallerContext
+from .caller import CallerContext, normalize_host_identity
 from .scenes import READ_MODE, WRITE_MODE, SceneResolution, SceneResolver
 
 _TIER_DANGEROUS = "dangerous"
@@ -58,9 +58,22 @@ _WRITE_SCENE_TOOLS = frozenset(
         "label_submit",
         "label_confirm",
         "consolidate",
+        "promote_concept",
     }
 )
 _SCENE_TOOLS = _READ_SCENE_TOOLS | _WRITE_SCENE_TOOLS
+# Model-controlled argument names that must never become trusted host facts.
+# query_memory accepts additive JSON fields, so strip these before copying the
+# real host identity from the authenticated caller context only.
+_MODEL_HOST_ARGUMENT_KEYS = (
+    "caller",
+    "caller_context",
+    "host",
+    "host_kind",
+    "host_instance",
+    "__anchor_host_kind",
+    "__anchor_host_instance",
+)
 _ENGINE_CODE_MAP = {
     "E_CARD_GATE_BLOCKED": "invalid_argument",
     "E_CHANNEL_EVIDENCE_REQUIRED": "invalid_argument",
@@ -277,6 +290,16 @@ class ToolDispatcher:
             except SchemaViolation as exc:
                 raise ToolError("invalid_argument", exc.message, details={"path": exc.path}) from exc
         if effective_name == "query_memory":
+            # Trusted host identity for the IDE/global anchor layers: only from
+            # the authenticated caller context, never from model arguments.
+            for key in _MODEL_HOST_ARGUMENT_KEYS:
+                prepared.pop(key, None)
+            host_kind = getattr(caller, "host_kind", None) if caller is not None else None
+            host_instance = getattr(caller, "host_instance", None) if caller is not None else None
+            host_kind, host_instance = normalize_host_identity(host_kind, host_instance)
+            if host_kind is not None and host_instance is not None:
+                prepared["__anchor_host_kind"] = host_kind
+                prepared["__anchor_host_instance"] = host_instance
             return self._query(prepared, session_id=effective_session, resolution=resolution)
         if effective_name == "read_memory":
             return self._read(prepared, session_id=effective_session, resolution=resolution)
@@ -485,6 +508,18 @@ class ToolDispatcher:
             "count": self._pending_feedback_count(feedback_args, scene, session_id)
         }
         receipt["error_code"] = applied.get("error_code")
+        # Additive receipt-only observability from the engine feedback receipt.
+        applied_deltas = applied.get("channel_deltas")
+        if isinstance(applied_deltas, (list, tuple)):
+            receipt["channel_deltas"] = [
+                dict(item) for item in applied_deltas if isinstance(item, Mapping)
+            ]
+        applied_reasons = applied.get("not_effective_reasons")
+        if isinstance(applied_reasons, Mapping):
+            receipt["not_effective_reasons"] = {
+                str(key): list(value) if isinstance(value, (list, tuple)) else []
+                for key, value in applied_reasons.items()
+            }
         return receipt
 
     def _pending_feedback_count(self, feedback_args: Mapping[str, Any], scene: str, session_id: str) -> int:

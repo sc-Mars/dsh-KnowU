@@ -11,12 +11,33 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Mapping
 
 CALLER_CONTEXT_HEADER = "x-knowu-caller-context"
 _MAX_ROOTS = 64
 _MAX_PATH_CHARS = 4096
+_HOST_KIND_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
+_HOST_INSTANCE_RE = re.compile(r"^[0-9a-f]{16,64}$")
+
+
+def normalize_host_identity(host_kind: Any, host_instance: Any) -> tuple[str | None, str | None]:
+    """Normalize the optional trusted host identity (IDE/profile scope).
+
+    Both fields must be present and well-formed after NFC + trim + lowercase;
+    a missing, half or malformed identity yields ``(None, None)`` and the host
+    layers are skipped (never guessed from session/workspace/agent/PID).
+    """
+
+    if not isinstance(host_kind, str) or not isinstance(host_instance, str):
+        return None, None
+    kind = unicodedata.normalize("NFC", host_kind).strip().lower()
+    instance = unicodedata.normalize("NFC", host_instance).strip().lower()
+    if not _HOST_KIND_RE.fullmatch(kind) or not _HOST_INSTANCE_RE.fullmatch(instance):
+        return None, None
+    return kind, instance
 
 
 class CallerContextError(ValueError):
@@ -45,6 +66,14 @@ class CallerContext:
     current_workspace: str | None = None
     source: str = "host-adapter"
     turn_id: int | None = None
+    host_kind: str | None = None
+    host_instance: str | None = None
+
+    def __post_init__(self) -> None:
+        # Host identity is all-or-nothing: a missing/half/invalid value is None.
+        kind, instance = normalize_host_identity(self.host_kind, self.host_instance)
+        object.__setattr__(self, "host_kind", kind)
+        object.__setattr__(self, "host_instance", instance)
 
     def to_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -56,6 +85,9 @@ class CallerContext:
         }
         if self.turn_id is not None:
             payload["turn_id"] = self.turn_id
+        if self.host_kind is not None and self.host_instance is not None:
+            payload["host_kind"] = self.host_kind
+            payload["host_instance"] = self.host_instance
         return payload
 
     def encode(self) -> str:
@@ -101,12 +133,17 @@ class CallerContext:
             if isinstance(raw_turn, bool) or not isinstance(raw_turn, int) or raw_turn < 0:
                 raise CallerContextError("caller_context_malformed", "turn_id must be a non-negative integer")
             turn_id = raw_turn
+        host_kind, host_instance = normalize_host_identity(
+            payload.get("host_kind"), payload.get("host_instance")
+        )
         return cls(
             agent_id=agent_id,
             session_id=session_id,
             workspace_roots=tuple(roots),
             current_workspace=current,
             turn_id=turn_id,
+            host_kind=host_kind,
+            host_instance=host_instance,
         )
 
     @classmethod

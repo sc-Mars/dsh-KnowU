@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
+from ..terms.shell import is_term_shell
 from .params import PolicyParams
 from .text import (
     body_similarity,
@@ -21,7 +22,7 @@ from .text import (
     string_similarity,
     view_get,
 )
-from .validation import is_valid_evidence_item
+from .validation import validate_evidence_item
 
 _CATEGORY_ORDER = ("exact", "same_title", "near_title")
 _SAME_TITLE_REASONS = ("same_title_body_similar", "same_title_body_differs")
@@ -116,6 +117,11 @@ def classify_candidates(req: Mapping[str, Any], existing: Sequence[Any], params:
     req_title_norm = normalize_title(req.get("title"), params)
     req_body_norm = normalize_body_exact(req.get("body"))
     req_scene = req.get("scene_id")
+    # KU-PRD-C-6030: a non-empty-body (substantive) request must never treat
+    # active same-scene/same-title ``term_shell`` nodes as same-title/exact
+    # candidates.  The read-only duplicate_check and the write gate both go
+    # through this classifier, so both share the same content layer.
+    request_substantive = req_body_norm != ""
     found: list[dict[str, Any]] = []
     for node in existing or ():
         if node is None:
@@ -134,6 +140,8 @@ def classify_candidates(req: Mapping[str, Any], existing: Sequence[Any], params:
         scene_id = view_get(node, "scene_id")
         same_scene = scene_id == req_scene
         same_title = normalize_title(title, params) == req_title_norm
+        if same_scene and same_title and request_substantive and is_term_shell(node):
+            continue
         if same_scene and same_title and normalize_body_exact(body) == req_body_norm:
             found.append(_candidate("exact", card_id, title, 1.0, "update_existing", "exact_duplicate", False, body_score=1.0))
             continue
@@ -295,21 +303,61 @@ def duplicate_check_report(
     }
 
 
+def _decision_failure(
+    *,
+    code: str,
+    path: str,
+    message: str,
+    field: str | None = None,
+    details: Mapping[str, Any] | None = None,
+    issues: Sequence[Mapping[str, Any]] | None = None,
+    suggestion: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a duplicate_decision failure with a stable sub-reason and issue list."""
+
+    issue_list = [dict(item) for item in (issues or ())]
+    if not issue_list:
+        issue_list = [{"code": code, "path": path, "message": message}]
+    merged = dict(details or {})
+    merged["field"] = field if isinstance(field, str) and field else str(path)
+    merged["sub_reason"] = code
+    merged["issues"] = issue_list
+    return {
+        "ok": False,
+        "chosen_action": None,
+        "reason_code": "duplicate_decision_invalid",
+        "message": message,
+        "issues": issue_list,
+        "details": merged,
+        "suggestion": dict(suggestion) if suggestion is not None else _choose_suggestion(),
+    }
+
+
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
 def apply_duplicate_decision(
     decision: Mapping[str, Any] | None,
     candidates: Sequence[Mapping[str, Any]],
     params: PolicyParams,
 ) -> dict[str, Any]:
-    """Validate an explicit keep/supersede/merge choice against this receipt's same-title candidates."""
+    """Validate an explicit keep/supersede/merge choice against this receipt's same-title candidates.
+
+    Returns ``message``/``issues`` on failure with a stable ``sub_reason`` (the
+    legacy top-level ``reason_code`` stays ``duplicate_decision_invalid``).
+    """
 
     if not isinstance(decision, Mapping):
-        return {
-            "ok": False,
-            "chosen_action": None,
-            "reason_code": "duplicate_decision_invalid",
-            "details": {"reason": "decision_missing"},
-            "suggestion": _choose_suggestion(),
-        }
+        return _decision_failure(
+            code="decision_not_object",
+            path="duplicate_decision",
+            field="duplicate_decision",
+            message=f"duplicate_decision 必须是对象（实际类型：{type(decision).__name__}）",
+            details={"reason": "decision_missing"},
+        )
     unknown = sorted(str(key) for key in decision if key not in _DECISION_KEYS)
     if unknown:
         legacy = sorted(key for key in unknown if key in _LEGACY_DECISION_FIELDS)
@@ -319,98 +367,246 @@ def apply_duplicate_decision(
             if legacy
             else "duplicate_decision 含未支持字段：" + ", ".join(unknown)
         )
-        return {
-            "ok": False,
-            "chosen_action": None,
-            "reason_code": "duplicate_decision_invalid",
-            "details": {"unknown_fields": unknown, "legacy_fields": legacy, "hint": hint},
-            "suggestion": {"action": "choose_duplicate_action", "hint": hint},
-        }
+        first_unknown = unknown[0]
+        return _decision_failure(
+            code="unknown_fields",
+            path=f"duplicate_decision.{first_unknown}",
+            field=f"duplicate_decision.{first_unknown}",
+            message=hint,
+            details={"unknown_fields": unknown, "legacy_fields": legacy, "hint": hint},
+            issues=[
+                {
+                    "code": "unknown_fields",
+                    "path": f"duplicate_decision.{first_unknown}",
+                    "unknown_fields": unknown,
+                    "legacy_fields": legacy,
+                    "allowed": sorted(_DECISION_KEYS),
+                    "message": hint,
+                }
+            ],
+            suggestion={"action": "choose_duplicate_action", "hint": hint},
+        )
     action = decision.get("action")
     candidate_id = decision.get("candidate_card_id")
     same_ids = [c.get("card_id") for c in candidates if c.get("reason") in _SAME_TITLE_REASONS]
-    if action not in _ALLOWED_ACTIONS or candidate_id not in same_ids:
-        return {
-            "ok": False,
-            "chosen_action": None,
-            "reason_code": "duplicate_decision_invalid",
-            "details": {"action": action, "candidate_card_id": candidate_id, "same_title_ids": same_ids},
-            "suggestion": _choose_suggestion(),
-        }
+    shared = {"action": action, "candidate_card_id": candidate_id, "same_title_ids": same_ids}
+    if action not in _ALLOWED_ACTIONS:
+        message = (
+            f"duplicate_decision.action 缺失或非法（实际：{action!r}）；"
+            f"允许 {list(_ALLOWED_ACTIONS)}"
+        )
+        return _decision_failure(
+            code="action_missing_or_invalid",
+            path="duplicate_decision.action",
+            field="duplicate_decision.action",
+            message=message,
+            details=shared,
+            issues=[
+                {
+                    "code": "action_missing_or_invalid",
+                    "path": "duplicate_decision.action",
+                    "allowed": list(_ALLOWED_ACTIONS),
+                    "expected": "merge|supersede|keep",
+                    "actual": _json_safe(action),
+                    "message": message,
+                }
+            ],
+        )
+    if candidate_id not in same_ids:
+        message = (
+            "duplicate_decision.candidate_card_id 缺失或不属于本次同标题候选"
+            f"（实际：{candidate_id!r}；允许 {same_ids}）"
+        )
+        return _decision_failure(
+            code="candidate_missing_or_not_in_receipt",
+            path="duplicate_decision.candidate_card_id",
+            field="duplicate_decision.candidate_card_id",
+            message=message,
+            details=shared,
+            issues=[
+                {
+                    "code": "candidate_missing_or_not_in_receipt",
+                    "path": "duplicate_decision.candidate_card_id",
+                    "allowed": same_ids,
+                    "actual": _json_safe(candidate_id),
+                    "message": message,
+                }
+            ],
+        )
     evidence = decision.get("evidence")
     if evidence is not None:
         if not isinstance(evidence, (list, tuple)):
-            return {
-                "ok": False,
-                "chosen_action": None,
-                "reason_code": "duplicate_decision_invalid",
-                "details": {"field": "evidence"},
-                "suggestion": _choose_suggestion(),
-            }
-        if len(evidence) > 0 and not all(is_valid_evidence_item(item) for item in evidence):
-            return {
-                "ok": False,
-                "chosen_action": None,
-                "reason_code": "duplicate_decision_invalid",
-                "details": {"field": "evidence"},
-                "suggestion": _choose_suggestion(),
-            }
+            message = f"duplicate_decision.evidence 必须是数组（实际类型：{type(evidence).__name__}）"
+            return _decision_failure(
+                code="evidence_not_array",
+                path="duplicate_decision.evidence",
+                field="evidence",
+                message=message,
+                details={"field": "evidence"},
+                issues=[
+                    {
+                        "code": "evidence_not_array",
+                        "path": "duplicate_decision.evidence",
+                        "expected": "array",
+                        "message": message,
+                    }
+                ],
+            )
+        item_issues: list[dict[str, Any]] = []
+        for index, item in enumerate(evidence):
+            for inner in validate_evidence_item(
+                item, f"duplicate_decision.evidence[{index}]", index
+            ):
+                mapped: dict[str, Any] = {
+                    "code": "evidence_item_invalid",
+                    "reason": inner.get("code"),
+                    "path": inner.get("path"),
+                    "index": index,
+                    "message": inner.get("message"),
+                }
+                if "allowed" in inner:
+                    mapped["allowed"] = inner["allowed"]
+                if "expected" in inner:
+                    mapped["expected"] = inner["expected"]
+                item_issues.append(mapped)
+        if item_issues:
+            first = item_issues[0]
+            message = "duplicate_decision.evidence 非法：" + str(
+                first.get("message") or "证据项不可解析"
+            )
+            return _decision_failure(
+                code="evidence_item_invalid",
+                path=str(first.get("path") or "duplicate_decision.evidence"),
+                field="evidence",
+                message=message,
+                details={"field": "evidence"},
+                issues=item_issues,
+            )
     reason = decision.get("reason")
     if reason is not None and not isinstance(reason, str):
-        return {
-            "ok": False,
-            "chosen_action": None,
-            "reason_code": "duplicate_decision_invalid",
-            "details": {"field": "reason"},
-            "suggestion": _choose_suggestion(),
-        }
+        message = f"duplicate_decision.reason 必须是字符串（实际类型：{type(reason).__name__}）"
+        return _decision_failure(
+            code="reason_not_string",
+            path="duplicate_decision.reason",
+            field="reason",
+            message=message,
+            details={"field": "reason"},
+            issues=[
+                {
+                    "code": "reason_not_string",
+                    "path": "duplicate_decision.reason",
+                    "expected": "string",
+                    "message": message,
+                }
+            ],
+        )
     if action == "keep":
         keep_title = decision.get("keep_title")
         if keep_title is not None:
-            if not isinstance(keep_title, str) or not keep_title.strip() or len(keep_title.strip()) > params.title_max_chars:
-                return {
-                    "ok": False,
-                    "chosen_action": None,
-                    "reason_code": "duplicate_decision_invalid",
-                    "details": {
+            if (
+                not isinstance(keep_title, str)
+                or not keep_title.strip()
+                or len(keep_title.strip()) > params.title_max_chars
+            ):
+                if not isinstance(keep_title, str):
+                    why = "必须是字符串"
+                elif not keep_title.strip():
+                    why = "不能为空"
+                else:
+                    why = f"超过 {params.title_max_chars} 字上限"
+                hint = (
+                    f"keep_title 必须是 1..{params.title_max_chars} 字的可区分新标题，"
+                    "或省略由系统自动生成“（区分N）”"
+                )
+                message = f"duplicate_decision.keep_title 非法：{why}"
+                return _decision_failure(
+                    code="keep_title_invalid",
+                    path="duplicate_decision.keep_title",
+                    field="keep_title",
+                    message=message,
+                    details={
                         "field": "keep_title",
                         "keep_title_reason": "keep_title_invalid",
                         "max_chars": params.title_max_chars,
                     },
-                    "suggestion": {
-                        "action": "choose_duplicate_action",
-                        "hint": f"keep_title 必须是 1..{params.title_max_chars} 字的可区分新标题，或省略由系统自动生成“（区分N）”",
-                    },
-                }
+                    issues=[
+                        {
+                            "code": "keep_title_invalid",
+                            "path": "duplicate_decision.keep_title",
+                            "max_chars": params.title_max_chars,
+                            "message": message,
+                        }
+                    ],
+                    suggestion={"action": "choose_duplicate_action", "hint": hint},
+                )
     if action == "merge":
         for flag in ("confirm", "preview"):
             if flag in decision and not isinstance(decision.get(flag), bool):
-                return {
-                    "ok": False,
-                    "chosen_action": None,
-                    "reason_code": "duplicate_decision_invalid",
-                    "details": {"field": flag},
-                    "suggestion": _choose_suggestion(),
-                }
+                message = f"duplicate_decision.{flag} 必须是布尔值"
+                return _decision_failure(
+                    code="confirm_flag_not_boolean",
+                    path=f"duplicate_decision.{flag}",
+                    field=flag,
+                    message=message,
+                    details={"field": flag},
+                    issues=[
+                        {
+                            "code": "confirm_flag_not_boolean",
+                            "path": f"duplicate_decision.{flag}",
+                            "expected": "boolean",
+                            "actual": _json_safe(decision.get(flag)),
+                            "message": message,
+                        }
+                    ],
+                )
         token = decision.get("confirm_token")
         if token is not None and (not isinstance(token, str) or not token.strip()):
-            return {
-                "ok": False,
-                "chosen_action": None,
-                "reason_code": "duplicate_decision_invalid",
-                "details": {"field": "confirm_token"},
-                "suggestion": _choose_suggestion(),
-            }
+            message = "duplicate_decision.confirm_token 非法（需为非空字符串）"
+            return _decision_failure(
+                code="confirm_token_invalid",
+                path="duplicate_decision.confirm_token",
+                field="confirm_token",
+                message=message,
+                details={"field": "confirm_token"},
+                issues=[
+                    {
+                        "code": "confirm_token_invalid",
+                        "path": "duplicate_decision.confirm_token",
+                        "expected": "non_empty_string",
+                        "message": message,
+                    }
+                ],
+            )
         confirmed_by = decision.get("confirmed_by")
         if confirmed_by is not None and not isinstance(confirmed_by, str):
-            return {
-                "ok": False,
-                "chosen_action": None,
-                "reason_code": "duplicate_decision_invalid",
-                "details": {"field": "confirmed_by"},
-                "suggestion": _choose_suggestion(),
-            }
-    return {"ok": True, "chosen_action": action, "reason_code": None, "details": {}, "suggestion": None}
+            message = (
+                "duplicate_decision.confirmed_by 必须是字符串"
+                f"（实际类型：{type(confirmed_by).__name__}）"
+            )
+            return _decision_failure(
+                code="confirmed_by_not_string",
+                path="duplicate_decision.confirmed_by",
+                field="confirmed_by",
+                message=message,
+                details={"field": "confirmed_by"},
+                issues=[
+                    {
+                        "code": "confirmed_by_not_string",
+                        "path": "duplicate_decision.confirmed_by",
+                        "expected": "string",
+                        "message": message,
+                    }
+                ],
+            )
+    return {
+        "ok": True,
+        "chosen_action": action,
+        "reason_code": None,
+        "details": {},
+        "suggestion": None,
+        "message": None,
+        "issues": [],
+    }
 
 
 def resolve_keep_title(

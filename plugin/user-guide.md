@@ -1,4 +1,4 @@
-# KnowU 用户手册（v5.1.1）
+# KnowU 用户手册（v5.1.2）
 
 > 逻辑标识：`plugin:user-guide`。本手册随包交付，按需读取；不会作为稳定核心常驻文本注入每轮提示词。
 
@@ -11,13 +11,17 @@
 - 自动提醒由 DSH 插件接口驱动，**以最新一条用户消息为检索种子**（不是时间线任务计划/任务名/下一步描述）；命中后把相关记忆标题与 id 注入当前步上下文（不增加模型轮次），按 id 钻取正文即可。
 - 自动注入块只含 `短id｜标题｜来源类别` 与 `rcpt`，**不含正文**；默认只注入来源类别为 `user_direct`/`user_confirmed` 的节点，`agent_inferred`/`external_import` 只标注来源、不自动注入但可被 `query_memory` 主动查询。场景由会话工作区路径自动识别/首次创建，不需要先 `list_scenes`，也不传 `scene_id`。
 
-## v5.1.1（2027-01-01 已发布）工具面、参数与已知限制
+## v5.1.2 当前版本：工具面、参数、新增能力与已知限制
 
-- 工具契约 44 个名字：28 个已接线规范工具 + 4 个已接线兼容别名 + 12 个仍未接线占位；默认 `mcp.tools.unwired.enabled=false` 时 `tools/list` 暴露 32 个可调用工具，占位默认隐藏。
-- 新增只读 `log_search`（`capture.log_layer=false` 默认时显式返回 degraded=log_layer_disabled，仅查记忆层），以及维护/候选/巩固/合并拆分/查重接线；反馈支持 T1–T7 分级与静默归零恢复，检索支持时间/结构/相关阻尼扩散/替代链与多路种子。
-- 参数唯一源 237 键全部 V1 生效；`prompt.feedback.retry_max` 已接线可覆盖（restart 生效）；`edge.channel_step.*` 仅用于创建时信号与检索 P 增量。
+- 当前版本 `5.1.2`；安装请使用 `dsh-knowu@5.1.2`。工具契约 45 个名字：29 个已接线规范工具 + 4 个已接线兼容别名 + 12 个仍未接线占位；默认 `mcp.tools.unwired.enabled=false` 时 `tools/list` 暴露 33 个可调用工具，占位默认隐藏。新增受控写工具 `promote_concept`（概念升格唯一显式入口）。
+- **DSH 会话原文日志默认开启**：设置页提供「DSH 会话原文检索」开关（字段 `dshSourceLogEnabled`，默认显示开启、持久化到当前 DSH profile、可键盘操作/读屏）；旧 `capture.log_layer` 已退役（列表隐藏、只读回显标 `deprecated`、写入/确认/重置返回 `SETTINGS_KEY_DEPRECATED`、仅迁移输入、不双写）；旧显式关闭保持关闭，旧无覆盖/旧开按新默认开，迁移不改旧参数文件，无法判定/失败闭闸。只索引 DSH 会话中本人以 append 方式发送的原文，不含助手/工具/系统/注入或 surface 替换副本；KnowU 只存指针与可重建派生索引，不另存原文全文；指针回读校验 offset/sha256，篡改/越界/缺失/损坏明确失败；`log_search` 区分记忆层/原文层、只读不签 `query_id`；不自动脱敏，返回的原文会进入模型上下文；关闭提交后立即停新采集/索引并显式降级（`log_layer_disabled`+原因），不删会话/记忆，重开补齐；索引异步有界幂等、非阻塞、只用本机回环与随机凭据、不记录原文/查询到日志。完整说明见仓库 `docs/user-guide.md` §5.8。
+- **概念升格（F1）**：`concept.promote_edge_type` 默认 `related`、`none` 为关闭；`concept.promote_min_refs` 默认 2（2..20，热可调）；只复用普通上位节点与普通 related 边、不新增节点/边类型、不写 `promote_bias`、不伪造 U/A；仅 distinct、有效、非空壳源卡计数；唯一显式入口 `promote_concept`（不接受伪造场景）；保存/写后钩子/后台/定期反思不自动触发；升格快照式不追新引用；旧 `none` 记录仅显式 re-promote 且当前 `related` 时按记录源卡补齐一次，启动/后台不回填，切回 `none` 不再补；规则型 P 经既有受控 P 入口、每对每操作至多一次、单边累计 ≤0.3、跨重启幂等。
+- **F2/M-160 六条长期口径**：①首轮/简单档原文路线不连 P（A—B），仅完整档/钻取可连；②节点抽词回写总开关与首轮开关默认开且首轮运行（热可关，无影子）；③同轮重复节点对只加一次且持久成立（持久边账本权威；同一 `(edge, query_id, 轮次)` 在一次原子存储事务内去重，不依赖内存锁；跨重启/清缓存/并发/重试/正反序重放不双记）；④两路共用受控 P、单点累计始终 ≤0.3（默认步长 0.05），U/A 不变；⑤原文片段不拆词，B 端只来自查询侧，无查询侧词返回 `no_query_terms` 且零写入；⑥不自动建沉淀节点。T10 复用实质卡作为词条时不改写该实质卡任何内容/来源/状态/revision（`source_refs_added=0`）。参数描述中旧的“暂定”措辞已删除，本版写入长期口径。
+- **锚点治理（F3）**：分层容量默认 **256/16/8**（热可调），场景锚点不占三层容量、不被容量归档但计入日告警；降低默认/升级不清理存量；超限只走 `archive_lru`（零删除、可恢复）；`reject_new` 已停用、旧显式值兼容加载并归一 `archive_lru`、新写被拒；`anchor.create_rate_per_day` 默认 50，是**全库全种类 UTC 自然日告警阈值**，只追加 warning、不拒绝不拦新建，复用/恢复/补绑定不计；IDE/全局锚点由可信宿主身份在正常 `query_memory` 链自动创建且唯一（IDE 父=全局、session 父=场景），临时/非法身份跳过不报错；单热开关 `anchor.host_auto_create_enabled` 默认开，关闭只停新建不删已有。
+- **体验**：默认 `search.related.max_iters` 固定 64（不派生、范围 1..200、热可调），带环/慢混合图默认应完成 L0 收敛；`residual` 仅最终 `degraded_level=L0` 且 `method=B` 时为数值，其余 `null`；超大/稠密慢混合图仍可能 `b_timeout` 降级到 L1–L3。空词壳不参与同名三选一、不排在实质卡前（在 `top_k` 截断前分层）；同标题仅有词壳时首次同名实质保存直接成功，并在同一原子提交中把同标题全部活动空词壳以可回溯替代关系退役（不删除）并重绑词条，失败全回滚；历史空壳脏数据规模未扫描、本版不自动清洗。写入错误保留 `E_CARD_GATE_BLOCKED`/`reason_code`/`findings`/`field`，新增 `details.issues[]`（code/path/必要时 index/allowed/expected/message）、`details.sub_reason`、`details.field`，message 指首因；证据缺失/非法与 `duplicate_decision` 各子因分因；入口不静默改写显式非法 evidence、不丢弃非法 decision；真实 `/mcp` 传输层保持严格输入 schema（类型错误先 `invalid_argument`，仅 path）；**兼容变更**：显式非数组 `evidence` 由 `evidence_missing` 改归 `evidence_invalid`（`not_an_array`，`path=evidence`）；仅 `evidence` 完全缺省才由 `source_refs` 生成 citation。helped 反馈账本/U/权重同事务一致，`g_t` 只累计实际生效 U；权重 before/after、饱和与 `not_effective_reasons` 等仅在响应回执内联（不写账本、不改 schema/回放/重算、不改 `g_t`/公式）；helped 后不保证单卡总分严格上升（种子自身/单出边归一化/竞争边再分配/饱和为合法正确行为）。
+- 参数唯一源升级为 **1.2.0 / 238 键**全部 V1 生效（`inactive_keys=[]`）；`prompt.feedback.retry_max` 已接线可覆盖（restart 生效）；`edge.channel_step.*` 仅用于创建时信号与检索 P 增量。
 - 维护工具 `maintenance_*` 的 op 枚举共 12 个值，但当前仅 5 类真实处理：`duplicates`、`duplicate_review`、`structural`、`rollback`、`history_backfill`；其余 7 类（`anchors`、`types`、`coretrieval`、`zombie_edges`、`evo`、`retitle`、`archive`）返回结构化错误，不伪成功、不半改库。
-- 已知边界：真实宿主 `capture.log_layer=true` / DSH 原文读取器回读未端到端验证（默认关闭，不属默认交付范围）；真实 Web 未直接触发时间/结构/相关检索、负反馈静默/恢复、合并/拆分、维护 apply/rollback、`consolidate`、候选 reject（由独立后端/集成测试覆盖）；干净首启用本地 OpenAI 兼容桩验证链路（dev Web 另有真实模型会话）。概念升格暂定不写连接边（部分落实）；抽词回写默认 A（首轮写词节点、不写原文 P）；锚点上限 16/64/256、50/日、`archive_lru` 为暂定初值；默认阻尼参数下带环图常落 L1 而非 L0；候选确认两事务（跨进程不保证原子）；多指针出处未校验覆盖全文（当前单指针不受影响）；超过 8 个连续无标点 CJK 字符不抽词；默认模型首启较慢（约 20 分钟）、`.part` 曾 0B 停留、下载中 `model retry` 可能超时、`plugin-engine.json` 可能仍显示 warming、长句种子可能不注入；抽词可能生成空正文词壳并与同名保存冲突，helped 后下一轮同卡分数可能不变。完整限制见仓库 `README.md` 与 `docs/user-guide.md`。
+- 其他已知边界（继承）：真实 DSH E2E 与最终 Release 制品/干净 VM 首启回归由版本级独立验证承接，本版文档不预写未验证的通过结论；先前的真实 Web 未直接触发时间/结构/相关检索、负反馈静默/恢复、合并/拆分、维护 apply/rollback、`consolidate`、候选 reject（由独立后端/集成测试覆盖）；干净首启用本地 OpenAI 兼容桩验证链路（dev Web 另有真实模型会话）；候选确认两事务（跨进程不保证原子）；多指针出处未校验覆盖全文（当前单指针不受影响）；超过 8 个连续无标点 CJK 字符不抽词；默认模型首启较慢（约 20 分钟）、`.part` 曾 0B 停留、下载中 `model retry` 可能超时、`plugin-engine.json` 可能仍显示 warming、长句种子可能不注入；旧仓 10 张同标题归档候选保持挂起。完整限制见仓库 `README.md` 与 `docs/user-guide.md`。
 
 ## 工具命名与兼容（v5.0.0）
 
@@ -27,7 +31,7 @@
 
 ## 模型获取与联网例外
 
-KnowU 默认只在本机运行。记忆写入、检索、详情、反馈与注入的本机处理在 KnowU 自身完成，**KnowU 不把记忆内容、用户原文或查询上传外部服务器、无额外上报**；但记忆标题/正文被宿主选入上下文后会随宿主对话进入你正在使用的模型（若宿主模型是云端，模型提供方会收到该对话内容，属宿主通道，不归 KnowU 控制）。本版（v5.1.1）由 KnowU 发起的出网只有两类白名单例外（版本检查与自动升级已规划于 v5.4.0 的受控出网白名单 KU-PRD-C-6005，本版不包含、不发起相关外联）：
+KnowU 默认只在本机运行。记忆写入、检索、详情、反馈与注入的本机处理在 KnowU 自身完成，**KnowU 不把记忆内容、用户原文或查询上传外部服务器、无额外上报**；但记忆标题/正文被宿主选入上下文后会随宿主对话进入你正在使用的模型（若宿主模型是云端，模型提供方会收到该对话内容，属宿主通道，不归 KnowU 控制）。本版（v5.1.2）由 KnowU 发起的出网只有两类白名单例外（版本检查与自动升级已规划于 v5.4.0 的受控出网白名单 KU-PRD-C-6005，本版不包含、不发起相关外联）：
 
 1. **嵌入模型下载（BAAI/bge-m3）**：只从配置的模型分发源白名单获取（`model.embedding.sources`，
    默认 `https://hf-mirror.com` → `https://modelscope.cn`（魔搭）→ `https://huggingface.co`，按顺序自动回退；
@@ -37,7 +41,7 @@ KnowU 默认只在本机运行。记忆写入、检索、详情、反馈与注�
    模型不随 npm 包、wheel、便携运行时归档或数据集分发；上游模型卡与元数据标注 MIT，提供方/版权方 BAAI（北京智源人工智能研究院），详见根目录 `THIRD_PARTY_NOTICES.md`。v5.1.0 工作树候选包公网首启已验证（属 v5.1.0 历史证据，不等同于 v5.1.1 最终包重验）：默认 hf-mirror 下载约 21 分钟、12/12 校验并自动 `ready`（其余源未逐一实测）。
 2. **V1 便携运行时首次引导**：只在首次安装时按清单先从 ModelScope（魔搭，国内）公开数据集下载运行时归档（仅第三方运行环境：Python 解释器与第三方依赖，26,824 个文件），失败后回退 GitHub Releases 资产，校验归档 SHA-256 与逐文件清单；KnowU 自己的 Python 引擎源码随插件包分发，首次启动时由插件同步到运行时目录的 `engine_src/`（插件升级后新引擎源码在下次引擎启动 / 重启 DSH 后生效，旧引擎运行中先复用现有进程，无需重下运行时），不碰记忆数据。公开分发与真实外网下载已验证（v5.1.0 工作树候选包/隔离环境，属 v5.1.0 历史证据，不等同于 v5.1.1 最终包重验）：首条真实 headless 会话消息在 runtime 尚未下载时即时回复、不被 bootstrap 阻塞，ModelScope `scMars` 主源 runtime 约 10 秒完成（270,011,845B、SHA-256 一致），模型约 21 分钟自动 `ready`（下载超过 5 分钟仍保持 `warming`）；v5.0.0 已发布清单仍是旧地址、回退 GitHub Release 保底源；网页停止按钮未直接实测（由 headless 真实会话与自动化 abort 覆盖；干净首启 Web 已直接点击停止 3 次，均为用户中止），候选包验证不等同于最终 Release 制品在干净 VM 实测。
 
-复用宿主已有模型或已安装就绪的模型时不再下载。本版（v5.1.1）不包含版本检查与自动升级；版本检查/自动升级已规划于 v5.4.0 的受控出网白名单（KU-PRD-C-6005），不属于本版已启用能力。
+复用宿主已有模型或已安装就绪的模型时不再下载。本版（v5.1.2）不包含版本检查与自动升级；版本检查/自动升级已规划于 v5.4.0 的受控出网白名单（KU-PRD-C-6005），不属于本版已启用能力。
 
 ### 首次运行联网提示
 

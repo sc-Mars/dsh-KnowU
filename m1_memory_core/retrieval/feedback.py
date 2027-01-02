@@ -380,6 +380,19 @@ class FeedbackProcessor:
             "idempotent_replay": False,
             "pending_feedback": {"count": pending_value},
         }
+        # Additive receipt-only observability: pass the engine receipt's inline weight /
+        # not-effective fields through unchanged; they are never part of any ledger row.
+        port_channel_deltas = port_result.get("channel_deltas")
+        if isinstance(port_channel_deltas, (list, tuple)):
+            receipt["channel_deltas"] = [
+                dict(item) for item in port_channel_deltas if isinstance(item, Mapping)
+            ]
+        port_reasons = port_result.get("not_effective_reasons")
+        if isinstance(port_reasons, Mapping):
+            receipt["not_effective_reasons"] = {
+                str(key): list(value) if isinstance(value, (list, tuple)) else []
+                for key, value in port_reasons.items()
+            }
         connection.execute(
             "INSERT OR REPLACE INTO feedback_receipts(idem_key, scene_key, created_at, expires_at, receipt) "
             "VALUES (?, ?, ?, ?, ?)",

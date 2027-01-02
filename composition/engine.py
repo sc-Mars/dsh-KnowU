@@ -19,6 +19,7 @@ from m1_memory_core.retrieval import (
 )
 from m1_memory_core.storage import Actor, MemoryEngine
 from m2_memory_policy.candidates import CandidateService
+from m2_memory_policy.concepts import ConceptPromotionService
 from m2_memory_policy.consolidation import ConsolidationService
 from m2_memory_policy.duplicates import DuplicateReviewService, TitlePatrolService
 from m2_memory_policy.feedback import (
@@ -52,6 +53,12 @@ from .app import App
 
 _BANK_ID = "main"
 _ACTOR = Actor("agent", "mcp:knowu")
+
+
+def migrate_legacy_anchor_overflow(settings_service: SettingsService) -> dict[str, Any]:
+    """Delegate legacy anchor overflow migration to the public SettingsService API."""
+
+    return settings_service.migrate_legacy_anchor_overflow()
 
 
 class _StrongestPathLinkPort:
@@ -101,10 +108,15 @@ def _wire_engine_services(
             engine, ttl_seconds=float(ttl), parameters=parameters
         )
     write = WritePolicyService(engine, parameters, relation_ops=relation_ops)
+    concept_promotion = ConceptPromotionService(engine, parameters, write_service=write)
     settings_service = SettingsService(
         parameters,
         audit_path=Path(app.config.data_root) / "connect" / "settings-audit.jsonl",
     )
+    try:
+        migrate_legacy_anchor_overflow(settings_service)
+    except Exception:  # noqa: BLE001 - legacy migration must not block startup
+        pass
     try:
         archive: ArchiveService | None = app.open_archive(bank_id)
     except RuntimeError:
@@ -141,6 +153,10 @@ def _wire_engine_services(
         AnchorPolicyService(engine, parameters=parameters),
         parameters=parameters,
     )
+    try:
+        anchor_policy.reconcile_anchor_bindings()
+    except Exception:  # noqa: BLE001 - startup binding repair must not block startup
+        pass
     structural_edges = StructuralEdgeService(
         engine,
         parameters=parameters,
@@ -210,6 +226,7 @@ def _wire_engine_services(
         "engine": engine,
         "retrieval": retrieval,
         "write_service": write,
+        "concept_promotion": concept_promotion,
         "settings_service": settings_service,
         "archive": archive,
         "actor": actor,

@@ -18,6 +18,31 @@ def _term_key(scene_id: str, normalized_title: str) -> str:
     return scene_id + "\u0000" + normalized_title
 
 
+def _is_retrieval_shell(node: Any) -> bool:
+    """Layer-local mirror of the frozen ``term_shell`` definition (v5.1.2).
+
+    The canonical predicate lives in ``m2_memory_policy.terms.shell`` but the
+    M1 storage layer must not import M2 (foundation import-direction redline),
+    so this mirrors the exact definition: active + non-anchor +
+    source_kind == "retrieval_event" + empty body.  Keep in sync with
+    ``is_term_shell`` / KU-PRD-C-6030.
+    """
+
+    if node is None:
+        return False
+    node_id = getattr(node, "id", "")
+    if isinstance(node_id, str) and node_id.startswith("anchor:v1:"):
+        return False
+    if str(getattr(node, "status", "") or "").strip().lower() != "active":
+        return False
+    if (
+        str(getattr(node, "source_kind", "") or "").strip().lower()
+        != "retrieval_event"
+    ):
+        return False
+    return not str(getattr(node, "body", "") or "").strip()
+
+
 def _term_draft(
     *,
     term_key: str,
@@ -85,28 +110,48 @@ def handle_term_upsert(env: TxEnv, op: TermUpsertOp) -> OpOutcome:
     record = None
     drafts: list[StoreLogDraft] = []
 
-    if row is not None:
-        candidate_id = row["node_id"]
-        candidate_row = env.conn.execute(
-            "SELECT * FROM nodes WHERE id = ?", (candidate_id,)
-        ).fetchone()
-        if candidate_row is not None and candidate_row["status"] == "active":
-            target_id = candidate_id
-            record = node_from_row(candidate_row)
-            reused = True
-            via = "term_keys"
+    # A node that already has an active supersede edge is read-derived
+    # superseded and must not be reused as the term target (v5.1.2 shell/card
+    # retirement rebinds term_keys to the landing card inside one transaction).
+    superseded_ids = {
+        item["src_id"]
+        for item in env.conn.execute(
+            "SELECT e.src_id AS src_id FROM edges e"
+            " JOIN edge_effective_state s ON s.edge_id = e.id"
+            " WHERE e.type = 'supersede' AND s.state = 'active'"
+        ).fetchall()
+    }
 
-    if target_id is None and op.preferred_node_id:
+    if op.preferred_node_id:
         preferred = op.preferred_node_id
         if isinstance(preferred, str) and preferred and not preferred.startswith("anchor:v1:"):
             preferred_row = env.conn.execute(
                 "SELECT * FROM nodes WHERE id = ?", (preferred,)
             ).fetchone()
-            if preferred_row is not None and preferred_row["status"] == "active":
+            if (
+                preferred_row is not None
+                and preferred_row["status"] == "active"
+                and preferred_row["id"] not in superseded_ids
+            ):
                 target_id = preferred
                 record = node_from_row(preferred_row)
                 reused = True
                 via = "preferred"
+
+    if target_id is None and row is not None:
+        candidate_id = row["node_id"]
+        candidate_row = env.conn.execute(
+            "SELECT * FROM nodes WHERE id = ?", (candidate_id,)
+        ).fetchone()
+        if (
+            candidate_row is not None
+            and candidate_row["status"] == "active"
+            and candidate_row["id"] not in superseded_ids
+        ):
+            target_id = candidate_id
+            record = node_from_row(candidate_row)
+            reused = True
+            via = "term_keys"
 
     if target_id is None:
         create_outcome = handle_node_create(env, NodeCreateOp(node))
@@ -132,7 +177,12 @@ def handle_term_upsert(env: TxEnv, op: TermUpsertOp) -> OpOutcome:
         )
 
     added_refs = 0
-    if reused and record is not None:
+    # v5.1.2 KU-PRD-C-6030: reusing a substantive node as a term only binds /
+    # rebinds term_keys (+ existing P edges elsewhere); it must never rewrite
+    # the knowledge card (title/body/type/source_kind/source_refs/reference
+    # fields/status/revision/updated_at).  Empty retrieval_event shells keep the
+    # legacy source_refs accumulation so repeated queries remain auditable.
+    if reused and record is not None and _is_retrieval_shell(record):
         merged = [dict(item) for item in record.source_refs]
         for ref in node.source_refs:
             candidate = dict(ref)

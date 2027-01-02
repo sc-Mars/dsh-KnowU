@@ -184,7 +184,7 @@ class LogSearchToolsContractTests(unittest.TestCase):
             tools.drill({"ref_id": "x", "include_content": "no"})
         self.assertEqual(ctx.exception.code, "invalid_argument")
 
-    def test_real_default_disabled_log_search_is_memory_only_with_degradation(self) -> None:
+    def test_real_default_without_host_reader_is_memory_only_with_degradation(self) -> None:
         stack = make_stack(self)
         store = make_parameter_store(self)  # capture.log_layer defaults to false
         service = LogSearchService(
@@ -208,10 +208,151 @@ class LogSearchToolsContractTests(unittest.TestCase):
         self.assertGreaterEqual(out["memory_count"], 1)
         self.assertEqual(out["log_count"], 0)
         self.assertTrue(out["degraded"])
-        self.assertEqual(out["degraded_reasons"], ["log_layer_disabled"])
+        self.assertEqual(out["degraded_reasons"], ["host_reader_unavailable"])
         self.assertTrue(all(item["source_layer"] == "memory" for item in out["results"]))
+        self.assertTrue(
+            all(item["source_layer_label"] == "记忆层" for item in out["results"])
+        )
         self.assertNotIn("query_id", out)
         self.assertEqual(out["retrieval"]["source_layer_requested"], "all")
+        self.assertTrue(out["retrieval"]["read_only"])
+        self.assertFalse(out["retrieval"]["query_id_issued"])
+        log_layer = out["retrieval"]["log_layer"]
+        self.assertFalse(log_layer["enabled"])
+        self.assertFalse(log_layer["available"])
+        self.assertEqual(log_layer["reason"], "host_reader_unavailable")
+        self.assertEqual(log_layer["disabled_cause"], "capture_state_missing")
+        self.assertEqual(log_layer["source_layer_label"], "原文层")
+
+    def test_additive_fields_pass_through_without_breaking_legacy_envelope(self) -> None:
+        class _AdditiveStub(_StubLogService):
+            def query(
+                self, scene_id, query, *, source_layer="all", top_k=None, include_content=False
+            ):
+                self.calls.append(
+                    {
+                        "scene_id": scene_id,
+                        "query": query,
+                        "source_layer": source_layer,
+                        "top_k": top_k,
+                        "include_content": include_content,
+                    }
+                )
+                return {
+                    "ok": True,
+                    "results": [
+                        {
+                            "source_layer": "memory",
+                            "source_layer_label": "记忆层",
+                            "score": 0.9,
+                            "node_id": "node:1",
+                            "title": "标题",
+                            "snippet": "摘要",
+                        },
+                        {
+                            "source_layer": "log",
+                            "source_layer_label": "原文层",
+                            "score": 0.8,
+                            "ref_id": "orig:v1:" + "b" * 32,
+                            "reference_pointers": [
+                                {
+                                    "host": "dsh",
+                                    "session": "s",
+                                    "turn": "1",
+                                    "offset": {"start": 0, "end": 2},
+                                    "sha256": "c" * 64,
+                                }
+                            ],
+                            "readback_status": "verified",
+                            "snippet": "片段",
+                        },
+                    ],
+                    "memory_count": 1,
+                    "log_count": 1,
+                    "degraded": False,
+                    "degraded_reasons": [],
+                    "empty": False,
+                    "message_code": None,
+                    "scene_ids": [scene_id],
+                    "retrieval": {
+                        "source_layer_requested": source_layer,
+                        "read_only": True,
+                        "query_id_issued": False,
+                        "log_layer": {
+                            "enabled": True,
+                            "available": True,
+                            "host": "dsh",
+                            "reason": None,
+                            "disabled_cause": None,
+                            "source_layer_label": "原文层",
+                            "modes_used": ["keyword"],
+                            "deduped_log_hits": 0,
+                        },
+                    },
+                }
+
+        out = LogSearchTools(_AdditiveStub()).log_search(
+            {"scene_id": "sc", "query": "片段", "source_layer": "log"}
+        )
+        self.assertTrue(out["ok"])
+        # Legacy fields stay intact.
+        self.assertEqual(out["memory_count"], 1)
+        self.assertEqual(out["log_count"], 1)
+        self.assertFalse(out["degraded"])
+        self.assertEqual(out["scene_ids"], ["sc"])
+        self.assertEqual(out["retrieval"]["source_layer_requested"], "log")
+        # Additive labels / log item fields / retrieval.log_layer pass through.
+        self.assertEqual(out["results"][0]["source_layer_label"], "记忆层")
+        log_item = out["results"][1]
+        self.assertEqual(log_item["source_layer_label"], "原文层")
+        self.assertEqual(log_item["readback_status"], "verified")
+        self.assertEqual(len(log_item["reference_pointers"]), 1)
+        self.assertEqual(len(log_item["reference_pointers"][0]["sha256"]), 64)
+        log_layer = out["retrieval"]["log_layer"]
+        self.assertIn("reason", log_layer)
+        self.assertIsNone(log_layer["reason"])
+        self.assertIn("disabled_cause", log_layer)
+        self.assertIsNone(log_layer["disabled_cause"])
+        self.assertEqual(log_layer["source_layer_label"], "原文层")
+
+    def test_additive_layer_labels_fill_partial_legacy_payloads(self) -> None:
+        class _OldShapeStub(_StubLogService):
+            def query(
+                self, scene_id, query, *, source_layer="all", top_k=None, include_content=False
+            ):
+                return {
+                    "ok": True,
+                    "results": [
+                        {"source_layer": "memory", "node_id": "node:1", "score": 0.5},
+                        {"source_layer": "log", "ref_id": "orig:v1:" + "d" * 32, "score": 0.4},
+                    ],
+                    "memory_count": 1,
+                    "log_count": 1,
+                    "degraded": True,
+                    "degraded_reasons": ["log_layer_disabled"],
+                    "empty": False,
+                    "scene_ids": [scene_id],
+                    "retrieval": {
+                        "source_layer_requested": source_layer,
+                        "log_layer": {
+                            "enabled": False,
+                            "reason": "log_layer_disabled",
+                            "disabled_cause": "user",
+                        },
+                    },
+                }
+
+        out = LogSearchTools(_OldShapeStub()).log_search(
+            {"scene_id": "sc", "query": "旧结构"}
+        )
+        self.assertEqual(out["results"][0]["source_layer_label"], "记忆层")
+        self.assertEqual(out["results"][1]["source_layer_label"], "原文层")
+        log_layer = out["retrieval"]["log_layer"]
+        # Passthrough never rewrites the existing reason / disabled_cause.
+        self.assertEqual(log_layer["reason"], "log_layer_disabled")
+        self.assertEqual(log_layer["disabled_cause"], "user")
+        self.assertEqual(log_layer["source_layer_label"], "原文层")
+        self.assertEqual(out["degraded_reasons"], ["log_layer_disabled"])
 
 
 class ProvenanceToolsContractTests(unittest.TestCase):

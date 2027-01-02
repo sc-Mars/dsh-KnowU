@@ -73,6 +73,24 @@ class RelatedDeltaOp:
 
 
 @dataclass(frozen=True)
+class RetrievalPLinkOp:
+    """Atomic retrieval P-link: same-round check + edge get/create + P append.
+
+    Handled inside one engine write transaction; the check reads the
+    ``edge_events`` ledger, so dedupe is persistent across cache clears,
+    restarts and independent processes.  ``query_round_id=None`` keeps the
+    legacy no-round behaviour (no round dedupe, only the per-call pair set).
+    """
+
+    a_id: str
+    b_id: str
+    query_id: str
+    query_round_id: str | None
+    evidence: Sequence[Mapping[str, Any]]
+    step: float
+
+
+@dataclass(frozen=True)
 class StructuralCreateOp:
     src_id: str
     dst_id: str
@@ -421,6 +439,7 @@ WriteOperation = (
     | NodeRestoreOp
     | RelatedCreateOp
     | RelatedDeltaOp
+    | RetrievalPLinkOp
     | StructuralCreateOp
     | SupersedeCreateOp
     | EdgeArchiveOp

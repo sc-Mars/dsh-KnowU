@@ -136,7 +136,12 @@ class BudgetAndDedupeTests(unittest.TestCase):
         )
         self.assertEqual(entry_keys(latin), ["B"])
 
-    def test_sort_order_is_score_desc_with_node_id_tie_break(self):
+    def test_input_order_is_preserved_and_not_resorted_by_score(self):
+        # v5.1.2 KU-PRD-C-6030 (T-1866): the upstream retrieval result set is
+        # already stably tiered (substantive cards first, term_shell last;
+        # (-score, node_id) inside each tier).  Injection must consume that
+        # exact order: it may filter but must never re-sort by score, which
+        # would promote a higher-scoring shell ahead of a substantive card.
         candidates = [
             {"node_id": "node:b", "title": "B", "source_category": "user_direct", "score": 2},
             {"node_id": "node:c", "title": "C", "source_category": "user_direct", "score": 5},
@@ -144,7 +149,69 @@ class BudgetAndDedupeTests(unittest.TestCase):
             {"node_id": "node:d", "title": "D", "source_category": "user_direct"},
         ]
         result = select_injection(candidates, InjectionContext(rcpt="rcpt:abc"), default_policy())
-        self.assertEqual(entry_keys(result), ["c", "a", "b", "d"])
+        self.assertEqual(entry_keys(result), ["b", "c", "a", "d"])
+
+    def test_max_titles_one_keeps_upstream_substantive_before_higher_scoring_shell(self):
+        candidates = [
+            {
+                "node_id": "node:card1",
+                "title": "实质知识卡",
+                "source_category": "user_confirmed",
+                "score": 0.226514,
+            },
+            {
+                "node_id": "node:shell1",
+                "title": "V512KW01",
+                "source_category": "user_confirmed",
+                "score": 0.5,
+            },
+        ]
+        policy = make_policy(max_titles=1)
+        one = select_injection(candidates, InjectionContext(rcpt="rcpt:abc"), policy)
+        self.assertEqual([item.id for item in one.items], ["card1"])
+        self.assertEqual(one.stats.truncated_by_budget, 1)
+        self.assertEqual(one.items[0].score, 0.226514)
+
+        # max_titles >= 2 keeps the same upstream result set: the substantive
+        # card stays first and the shell is still returned after it (not
+        # excluded, and the score is carried through unchanged).
+        two = select_injection(candidates, InjectionContext(rcpt="rcpt:abc"), make_policy(max_titles=2))
+        self.assertEqual(
+            [item.id for item in two.items], ["card1", "shell1"]
+        )
+        self.assertEqual([item.score for item in two.items], [0.226514, 0.5])
+
+    def test_shell_only_candidates_are_still_selectable(self):
+        shell = {
+            "node_id": "node:shell1",
+            "title": "V512KW01",
+            "source_category": "user_confirmed",
+            "score": 0.5,
+        }
+        one = select_injection(
+            [shell], InjectionContext(rcpt="rcpt:abc"), make_policy(max_titles=1)
+        )
+        self.assertEqual([item.id for item in one.items], ["shell1"])
+        self.assertFalse(one.empty)
+        self.assertEqual(one.stats.injected, 1)
+        self.assertEqual(one.stats.truncated_by_budget, 0)
+
+    def test_tiered_budget_does_not_backfill_past_max_titles(self):
+        # Upstream top-2 of a tiered result set are card1 + shell1.  Dedupe of
+        # card1 must not pull card2 from rank 3 into the injection budget.
+        candidates = [
+            {"id": "node:card1", "title": "实质卡一", "source_category": "user_confirmed", "score": 0.3},
+            {"id": "node:shell1", "title": "V512KW01", "source_category": "user_confirmed", "score": 0.5},
+            {"id": "node:card2", "title": "实质卡二", "source_category": "user_confirmed", "score": 0.2},
+        ]
+        result = select_injection(
+            candidates,
+            InjectionContext(rcpt="rcpt:abc", injected_ids=("node:card1",)),
+            make_policy(max_titles=2),
+        )
+        self.assertEqual([item.id for item in result.items], ["shell1"])
+        self.assertEqual(result.stats.deduped, 1)
+        self.assertEqual(result.stats.truncated_by_budget, 1)
 
 
 class SourceGateAndAnchorTests(unittest.TestCase):

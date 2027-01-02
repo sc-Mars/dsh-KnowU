@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from m1_memory_core.retrieval import (
+    FullTierLinkRequest,
     RetrievalService,
     build_original_index_ref,
     make_log_pointer,
@@ -55,7 +56,7 @@ def make_parameter_store(testcase, overrides: dict | None = None) -> ParameterSt
     return store
 
 
-def make_link_stack(testcase, *, embedder=None):
+def make_link_stack(testcase, *, embedder=None, with_terms=False):
     root = Path(tempfile.mkdtemp(prefix="knowu-t1833-plink-"))
     testcase.addCleanup(shutil.rmtree, root, True)
     clock = MutableClock()
@@ -81,7 +82,9 @@ def make_link_stack(testcase, *, embedder=None):
         embedder=embedder if embedder is not None else FakeEmbedder(dim=2),
         host_reader=reader,
         link_port=link_port,
-        terms_port=None,  # keep T10 writeback out of the 5754 P-timing assertions
+        # Default keeps T10 writeback out of the pure 5754 P-timing assertions;
+        # with_terms=True wires production-equivalent T10 + original-fragment routes.
+        terms_port=terms_port if with_terms else None,
         clock=clock,
     )
     scene = engine.scenes.bind_workspace(
@@ -385,6 +388,218 @@ class OriginalChainPTimingTests(unittest.TestCase):
         self.assertEqual(len(stack.link_port.calls), 0)
         self.assertIn(node.id, [item["node_id"] for item in env["matches"]])
         self.assertEqual(len(related_edges(stack)), 2)
+
+    def test_both_ports_first_round_only_term_writeback_and_full_tier_shares_round(self):
+        stack = make_link_stack(self, with_terms=True)
+        fragment = "片段专属词XYZ与量子内容，不得拆成节点"
+        node, _pointer = add_deposited_node(
+            stack,
+            fragment=fragment,
+            body="量子记忆 的沉淀结论正文",
+        )
+        env = stack.retrieval.query(stack.scene_id, "量子 记忆")
+        qid = env["query_id"]
+        self.assertIn(node.id, [item["node_id"] for item in env["matches"]])
+        # First round: T10 runs, the original-fragment route is never called.
+        self.assertEqual(stack.link_port.calls, [])
+        wb_first = env["retrieval"]["term_writeback"]
+        self.assertFalse(wb_first["skipped"])
+        self.assertEqual(wb_first["round_kind"], "first")
+        self.assertEqual(wb_first["query_round_id"], f"{qid}:first")
+        self.assertEqual(wb_first["pairs"], 2)
+        self.assertEqual(wb_first["links_created"], 2)
+        self.assertEqual(stack.retrieval.observations()["p_link_failures"], 0)
+        self.assertEqual(stack.retrieval.observations()["term_writeback_failures"], 0)
+        edges = related_edges(stack)
+        self.assertEqual(len(edges), 2)
+        term_ids = set(wb_first["node_ids"])
+        self.assertEqual(len(term_ids), 2)
+        term_nodes = [stack.engine.nodes.get(term_id) for term_id in term_ids]
+        self.assertEqual({item.title for item in term_nodes}, {"量子", "记忆"})
+        for item in term_nodes:
+            self.assertEqual(item.body, "")
+            self.assertEqual(item.source_kind, "retrieval_event")
+            self.assertIsNone(item.type)
+        for edge in edges:
+            other_id = edge.dst_id if edge.src_id == node.id else edge.src_id
+            self.assertIn(other_id, term_ids)
+            snapshot = stack.engine.edges.get_snapshot(edge.id, stack.engine.edge_params)
+            self.assertAlmostEqual(snapshot.p, 0.05, places=9)
+            self.assertEqual(snapshot.u, 0.0)
+            self.assertEqual(snapshot.a, 0.0)
+            events = [
+                ev
+                for ev in stack.engine.ledger.read_events(edge.id, view="all")
+                if ev.kind == "related_delta"
+            ]
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0].actor_kind, "P")
+            event_item = next(
+                item for item in events[0].evidence if item.get("kind") == "event"
+            )
+            observation = next(
+                item
+                for item in events[0].evidence
+                if item.get("kind") == "observation"
+            )
+            self.assertEqual(event_item["event_id"], qid)
+            self.assertEqual(observation["source"], "query_term_extraction_backlink")
+            self.assertEqual(observation["query_id"], qid)
+            self.assertEqual(observation["query_round_id"], f"{qid}:first")
+            self.assertIn(f"query_round_id={qid}:first", observation["note"])
+        all_titles = {
+            item.title for item in stack.engine.nodes.list(exclude_anchors=True)
+        }
+        self.assertFalse(
+            any("XYZ" in title or "片段专属词" in title for title in all_titles)
+        )
+
+        # Full tier: original route runs, then T10 shares the same (qid, full) round.
+        detail = stack.retrieval.read_node(node.id, query_id=qid)
+        self.assertEqual(detail["node_id"], node.id)
+        self.assertEqual(detail["content"]["reference_text"], fragment)
+        self.assertEqual(len(stack.link_port.calls), 1)
+        self.assertIsInstance(stack.link_port.calls[0], FullTierLinkRequest)
+        self.assertEqual(stack.link_port.calls[0].query_id, qid)
+        wb_full = detail["term_writeback"]
+        self.assertFalse(wb_full["skipped"])
+        self.assertEqual(wb_full["round_kind"], "full")
+        self.assertEqual(wb_full["query_round_id"], f"{qid}:full")
+        self.assertEqual(wb_full["deduped"], 2)
+        self.assertEqual(wb_full["links_created"], 0)
+        self.assertEqual(wb_full["links_strengthened"], 0)
+        self.assertEqual(stack.retrieval.observations()["p_link_failures"], 0)
+        self.assertEqual(len(related_edges(stack)), 2)
+        for edge in related_edges(stack):
+            snapshot = stack.engine.edges.get_snapshot(edge.id, stack.engine.edge_params)
+            self.assertAlmostEqual(snapshot.p, 0.10, places=9)  # 0.10, not 0.15
+            self.assertEqual(snapshot.u, 0.0)
+            self.assertEqual(snapshot.a, 0.0)
+            events = [
+                ev
+                for ev in stack.engine.ledger.read_events(edge.id, view="all")
+                if ev.kind == "related_delta"
+            ]
+            self.assertEqual(len(events), 2)  # one per round: first + full
+            full_events = [
+                ev
+                for ev in events
+                if any(
+                    item.get("kind") == "observation"
+                    and item.get("query_round_id") == f"{qid}:full"
+                    for item in ev.evidence
+                )
+            ]
+            self.assertEqual(len(full_events), 1)
+            full_observation = next(
+                item
+                for item in full_events[0].evidence
+                if item.get("kind") == "observation"
+            )
+            self.assertEqual(
+                full_observation["source"], "query_term_extraction_backlink"
+            )
+            self.assertEqual(full_observation["query_id"], qid)
+            self.assertEqual(full_observation["query_round_id"], f"{qid}:full")
+            self.assertIn(f"query_round_id={qid}:full", full_observation["note"])
+
+        # Repeating the same read_node/query_id keeps P and event counts unchanged.
+        after_full = counts(stack)
+        again = stack.retrieval.read_node(node.id, query_id=qid)
+        self.assertEqual(len(stack.link_port.calls), 1)
+        self.assertEqual(again["term_writeback"]["deduped"], 2)
+        self.assertEqual(again["term_writeback"]["links_created"], 0)
+        self.assertEqual(again["term_writeback"]["links_strengthened"], 0)
+        for edge in related_edges(stack):
+            snapshot = stack.engine.edges.get_snapshot(edge.id, stack.engine.edge_params)
+            self.assertAlmostEqual(snapshot.p, 0.10, places=9)
+        self.assertEqual(counts(stack), after_full)
+
+    def test_cross_route_cumulative_p_never_exceeds_0_3_with_both_ports(self):
+        stack = make_link_stack(self, with_terms=True)
+        fragment = "跨路累计原文片段"
+        node, _pointer = add_deposited_node(
+            stack,
+            fragment=fragment,
+            body="量子记忆 跨路累计正文",
+        )
+        first_env = stack.retrieval.query(stack.scene_id, "量子 记忆")
+        stack.retrieval.read_node(node.id, query_id=first_env["query_id"])
+        baseline_counts = counts(stack)
+        self.assertEqual(baseline_counts["edges"], 2)
+        term_ids = {
+            (edge.dst_id if edge.src_id == node.id else edge.src_id)
+            for edge in related_edges(stack)
+        }
+        self.assertEqual(len(term_ids), 2)
+        for _ in range(11):
+            env = stack.retrieval.query(stack.scene_id, "量子 记忆")
+            stack.retrieval.read_node(node.id, query_id=env["query_id"])
+            edges = related_edges(stack)
+            self.assertEqual(len(edges), 2)
+            for edge in edges:
+                snapshot = stack.engine.edges.get_snapshot(
+                    edge.id, stack.engine.edge_params
+                )
+                self.assertGreaterEqual(snapshot.p, 0.0)
+                self.assertLessEqual(snapshot.p, 0.3 + 1e-12)
+                self.assertEqual(snapshot.u, 0.0)
+                self.assertEqual(snapshot.a, 0.0)
+        final_counts = counts(stack)
+        self.assertEqual(final_counts["edges"], baseline_counts["edges"])
+        self.assertEqual(final_counts["nodes"], baseline_counts["nodes"])
+        self.assertEqual(final_counts["term_keys"], baseline_counts["term_keys"])
+        for edge in related_edges(stack):
+            snapshot = stack.engine.edges.get_snapshot(edge.id, stack.engine.edge_params)
+            self.assertAlmostEqual(snapshot.p, 0.3, places=9)
+        self.assertEqual(
+            scalar(stack.engine, "SELECT COUNT(*) FROM edges WHERE type != 'related'"), 0
+        )
+        self.assertEqual(len(stack.engine.edges.list(edge_type="related")), 2)
+        self.assertEqual(stack.retrieval.observations()["p_link_failures"], 0)
+        self.assertEqual(stack.retrieval.observations()["term_writeback_failures"], 0)
+
+    def test_restarted_service_degrades_p_link_and_writeback_explicitly(self) -> None:
+        stack = make_link_stack(self, with_terms=True)
+        fragment = "重启降级P链路参考原文片段"
+        node, _pointer = add_deposited_node(
+            stack,
+            fragment=fragment,
+            body="量子记忆 跨会话重启降级正文",
+        )
+        env = stack.retrieval.query(stack.scene_id, "量子 记忆")
+        qid = env["query_id"]
+        self.assertIn(node.id, [item["node_id"] for item in env["matches"]])
+        self.assertEqual(stack.link_port.calls, [])
+        restarted_link = CountingLinkPort(stack.link_port.inner)
+        restarted = RetrievalService(
+            stack.engine,
+            stack.settings,
+            embedder=FakeEmbedder(dim=2),
+            host_reader=stack.reader,
+            link_port=restarted_link,
+            terms_port=stack.terms_port,
+            clock=stack.clock,
+        )
+        before = counts(stack)
+        detail = restarted.read_node(node.id, query_id=qid)
+        self.assertEqual(detail["retrieval_tier"], "full")
+        self.assertEqual(detail["content"]["reference_text"], fragment)
+        self.assertEqual(
+            detail["p_link"],
+            {"enabled": True, "skipped": True, "reason": "query_context_unavailable"},
+        )
+        self.assertEqual(
+            detail["term_writeback"],
+            {"enabled": True, "skipped": True, "reason": "query_context_unavailable"},
+        )
+        self.assertEqual(restarted_link.calls, [])
+        self.assertEqual(len(related_edges(stack)), 2)
+        self.assertEqual(counts(stack), before)
+        self.assertEqual(restarted.observations()["p_link_context_unavailable"], 1)
+        self.assertEqual(
+            restarted.observations()["term_writeback_context_unavailable"], 1
+        )
 
 
 if __name__ == "__main__":

@@ -458,6 +458,7 @@ class WritePolicyServiceTests(unittest.TestCase):
     def test_retrieval_word_upsert_reuses_existing_and_creates_shell(self):
         existing_id = self.save_ok("标题甲", body="这是一个可独立检索的结论内容。")
         before = self.engine.nodes.count()
+        before_node = self.engine.nodes.get(existing_id)
         reuse = self.service.retrieval_word_upsert(
             {
                 "title": "标题甲",
@@ -475,8 +476,15 @@ class WritePolicyServiceTests(unittest.TestCase):
         self.assertEqual(node.title, "标题甲")
         self.assertEqual(node.body, "这是一个可独立检索的结论内容。")
         self.assertEqual(node.source_kind, "agent")
-        self.assertIn(EVT, list(node.source_refs))
-        self.assertGreater(node.revision, 1)
+        # v5.1.2 KU-PRD-C-6030: reusing a substantive card as a term only binds
+        # term_keys; it never rewrites the card's source_refs/revision.
+        self.assertNotIn(EVT, list(node.source_refs))
+        self.assertEqual(list(node.source_refs), list(before_node.source_refs))
+        self.assertEqual(node.revision, before_node.revision)
+        self.assertEqual(reuse["source_refs_added"], 0)
+        self.assertEqual(
+            self.engine.term_keys.node_id_for(self.scene_id, "标题甲"), existing_id
+        )
         self.assertEqual(self.engine.edges.list(edge_type="supersede"), ())
 
         created = self.service.retrieval_word_upsert(
@@ -776,6 +784,16 @@ class WritePolicyServiceTests(unittest.TestCase):
             self.assertEqual(event.direction, "+")
             self.assertEqual(event.evidence[0], {"kind": "event", "event_id": "q1"})
             self.assertTrue(any(item.get("kind") == "observation" and "retrieval_full_tier_p_link" in item.get("note", "") for item in event.evidence))
+            observation = next(
+                item for item in event.evidence if item.get("kind") == "observation"
+            )
+            self.assertEqual(observation["source"], "co_retrieval")
+            self.assertEqual(observation["query_id"], "q1")
+            self.assertNotIn("query_round_id", observation)
+            self.assertEqual(
+                observation["note"],
+                "retrieval_full_tier_p_link; 共检索/同上下文共现",
+            )
         with self.assertRaises(PolicyError) as ctx:
             self.service.apply_retrieval_p_links("", [(a_id, b_id)], actor=self.actor)
         self.assertEqual(ctx.exception.code, CHANNEL_EVIDENCE_REQUIRED_CODE)

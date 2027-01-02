@@ -1,10 +1,23 @@
-"""ConceptPromotionService: >=N referencing nodes -> one ordinary upper node.
+"""ConceptPromotionService: >=N eligible referencing nodes -> one ordinary upper node.
 
-v5.1 delivers only the ordinary-node reuse, external threshold, evidence and an
-append-only promote record.  ``concept.promote_edge_type`` is restricted to
-``"none"`` and no connecting edge is ever written here; the edge type remains a
-user decision (M-158).  No periodic reflection, scheduler, hub table or bias is
-introduced.
+v5.1.2 (F1/M-158): concept promotion still reuses ordinary nodes and ordinary
+``related`` edges only.  ``concept.promote_edge_type`` is ``related`` (default,
+from the parameter registry) or ``none`` (promotion without connecting edges);
+any other value is rejected with ``E_PARAM_INVALID_VALUE``.  Rule-based P for the
+source-card -> concept-node pairs is written exclusively through the single
+controlled entry ``WritePolicyService.apply_retrieval_p_links`` with
+``source="concept_promotion"``, ``query_id=f"concept_promote:{op_id}"`` and
+``query_round_id=f"{op_id}:promote"`` so the shared cap/step/evidence/ledger rules
+apply unchanged (U/A are never touched).
+
+Write order is node -> op (append-only commit point carrying the fixed
+``source_node_ids`` snapshot, ``metadata.edge_type`` and
+``after_snapshot.concept_pairs``) -> P.  Later calls for an existing promotion
+only repair missing P links for the recorded snapshot; new referencing cards are
+never absorbed, and repeated calls are idempotent through the edge ledger.  A
+``none`` record is repaired only when the caller explicitly promotes again while
+the current parameter is ``related``.  No save hook, scheduler, periodic
+reflection or startup backfill is implemented here.
 """
 
 from __future__ import annotations
@@ -23,6 +36,11 @@ from ..terms.service import TermExtractionService
 from ..write.errors import WRITE_REQUEST_INVALID_CODE, PolicyError
 from ..write.text import is_anchor_id
 
+P_SOURCE = "concept_promotion"
+_EDGE_TYPES = ("related", "none")
+_MIN_REFS_LOWER = 2
+_MIN_REFS_UPPER = 20
+
 
 def _node_snapshot(node: NodeRecord) -> dict[str, Any]:
     return {
@@ -36,6 +54,32 @@ def _node_snapshot(node: NodeRecord) -> dict[str, Any]:
         "revision": node.revision,
         "updated_at": node.updated_at,
     }
+
+
+def _empty_p_links(
+    op_id: str | None = None,
+    *,
+    reason: str | None = None,
+    node_id: str | None = None,
+) -> dict[str, Any]:
+    """Summary shape matching ``apply_retrieval_p_links`` with zero delta written."""
+
+    summary: dict[str, Any] = {
+        "query_id": f"concept_promote:{op_id}" if op_id else None,
+        "links_created": 0,
+        "links_strengthened": 0,
+        "noops": 0,
+        "actions": [],
+        "source": P_SOURCE,
+        "query_round_id": f"{op_id}:promote" if op_id else None,
+        "deduped": 0,
+        "skipped": [],
+    }
+    if reason is not None:
+        summary["reason"] = reason
+    if node_id is not None:
+        summary["node_id"] = node_id
+    return summary
 
 
 class ConceptPromotionService:
@@ -54,6 +98,13 @@ class ConceptPromotionService:
                 engine, parameter_source, write_service=write_service
             )
         self._terms = term_service
+        if write_service is None:
+            write_service = getattr(term_service, "write_service", None)
+        if write_service is None:
+            from ..write.service import WritePolicyService
+
+            write_service = WritePolicyService(engine, parameter_source)
+        self._write = write_service
 
     @property
     def engine(self) -> Any:
@@ -62,6 +113,10 @@ class ConceptPromotionService:
     @property
     def terms(self) -> TermExtractionService:
         return self._terms
+
+    @property
+    def write_service(self) -> Any:
+        return self._write
 
     # ------------------------------------------------------------------ parameters
     def _bool_param(self, key: str) -> bool:
@@ -80,17 +135,32 @@ class ConceptPromotionService:
 
     def _edge_type(self) -> str:
         value = self._parameters.get("concept.promote_edge_type")
-        if value != "none":
+        if value not in _EDGE_TYPES:
             raise PolicyError(
                 "E_PARAM_INVALID_VALUE",
-                "concept.promote_edge_type 在 v5.1 仅允许 none（M-158 待用户决定，不静默写连接边）",
+                "concept.promote_edge_type 仅允许 related 或 none",
                 details={
                     "parameter": "concept.promote_edge_type",
                     "value": value,
-                    "allowed": ["none"],
+                    "allowed": list(_EDGE_TYPES),
                 },
             )
-        return "none"
+        return value
+
+    def _min_refs(self) -> int:
+        value = self._int_param("concept.promote_min_refs")
+        if value < _MIN_REFS_LOWER or value > _MIN_REFS_UPPER:
+            raise PolicyError(
+                "E_PARAM_INVALID_VALUE",
+                "concept.promote_min_refs 必须在 2..20 之间",
+                details={
+                    "parameter": "concept.promote_min_refs",
+                    "value": value,
+                    "allowed_min": _MIN_REFS_LOWER,
+                    "allowed_max": _MIN_REFS_UPPER,
+                },
+            )
+        return value
 
     # ------------------------------------------------------------------ references
     def _superseded_ids(self) -> set[str]:
@@ -101,24 +171,60 @@ class ConceptPromotionService:
             )
         }
 
+    def _reference_eligible(
+        self,
+        node: NodeRecord | None,
+        *,
+        scene_id: str,
+        normalized_name: str,
+        superseded_ids: set[str],
+        concept_node_id: str | None = None,
+    ) -> bool:
+        """Shared eligibility predicate for auto discovery and explicit references.
+
+        Only active, non-anchor, non-superseded ordinary nodes in the same scene
+        with a non-empty body count.  The concept node itself and nodes whose
+        normalized title equals the concept name never count as references.
+        """
+
+        if node is None or node.status != "active":
+            return False
+        if is_anchor_id(node.id):
+            return False
+        if node.id in superseded_ids:
+            return False
+        if node.scene_id != scene_id:
+            return False
+        if concept_node_id is not None and node.id == concept_node_id:
+            return False
+        if self._terms.normalize_title(node.title) == normalized_name:
+            return False
+        body = node.body if isinstance(node.body, str) else ""
+        if not body.strip():
+            return False
+        return True
+
     def _discover_references(
         self, scene_id: str, normalized_name: str
     ) -> list[NodeRecord]:
         superseded = self._superseded_ids()
         references: list[NodeRecord] = []
+        seen: set[str] = set()
         for node in self._engine.nodes.list(status="active", exclude_anchors=True):
-            if node.id in superseded or is_anchor_id(node.id):
+            if node.id in seen:
                 continue
-            if node.scene_id != scene_id:
-                continue
-            # Empty-body word nodes (retrieval_event shells) are the vocabulary
-            # itself, not evidence of a concept's use in concrete facts.
-            if node.source_kind == "retrieval_event" and not node.body.strip():
-                continue
-            if self._terms.normalize_title(node.title) == normalized_name:
+            seen.add(node.id)
+            if not self._reference_eligible(
+                node,
+                scene_id=scene_id,
+                normalized_name=normalized_name,
+                superseded_ids=superseded,
+            ):
                 continue
             haystack_title = self._terms.normalize_title(node.title)
-            haystack_body = self._terms.normalize_title(node.body)
+            haystack_body = self._terms.normalize_title(
+                node.body if isinstance(node.body, str) else ""
+            )
             if normalized_name in haystack_title or normalized_name in haystack_body:
                 references.append(node)
         return sorted(references, key=lambda node: node.id)
@@ -128,9 +234,11 @@ class ConceptPromotionService:
         node_ids: Sequence[str],
         scene_id: str,
         normalized_name: str,
-    ) -> list[NodeRecord]:
+    ) -> tuple[list[NodeRecord], list[str]]:
         references: list[NodeRecord] = []
+        ignored: list[str] = []
         seen: set[str] = set()
+        superseded = self._superseded_ids()
         for raw_id in node_ids:
             if not isinstance(raw_id, str) or not raw_id.strip():
                 raise PolicyError(
@@ -162,12 +270,78 @@ class ConceptPromotionService:
                         "reason": "referenced_node_scene_mismatch",
                     },
                 )
-            if is_anchor_id(node.id):
-                continue
-            if self._terms.normalize_title(node.title) == normalized_name:
+            # Hard validation above is kept; ineligible same-scene nodes are
+            # filtered by the shared predicate and surfaced as ignored ids.
+            if not self._reference_eligible(
+                node,
+                scene_id=scene_id,
+                normalized_name=normalized_name,
+                superseded_ids=superseded,
+            ):
+                ignored.append(raw_id)
                 continue
             references.append(node)
-        return references
+        return references, ignored
+
+    # ------------------------------------------------------------------ controlled P links
+    def _ensure_promotion_links(
+        self,
+        op_id: str,
+        node_id: str | None,
+        source_node_ids: Sequence[str],
+        actor: Actor,
+    ) -> dict[str, Any]:
+        """Repair/append P links for the recorded snapshot through the single P entry."""
+
+        target = (
+            self._engine.nodes.get(node_id)
+            if isinstance(node_id, str) and node_id
+            else None
+        )
+        if target is None or target.status != "active":
+            return {
+                "edges_written": 0,
+                "edge_ids": [],
+                "p_links": _empty_p_links(
+                    op_id, reason="concept_node_inactive", node_id=node_id
+                ),
+                "reason": "concept_node_inactive",
+            }
+        pairs: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for src in source_node_ids:
+            if not isinstance(src, str) or not src or src == node_id or src in seen:
+                continue
+            seen.add(src)
+            pairs.append((src, node_id))
+        if not pairs:
+            return {
+                "edges_written": 0,
+                "edge_ids": [],
+                "p_links": _empty_p_links(op_id),
+                "reason": None,
+            }
+        summary = self._write.apply_retrieval_p_links(
+            f"concept_promote:{op_id}",
+            pairs,
+            actor=actor,
+            source=P_SOURCE,
+            query_round_id=f"{op_id}:promote",
+        )
+        edge_ids: list[str] = []
+        for action in summary.get("actions") or ():
+            edge_id = action.get("edge_id") if isinstance(action, Mapping) else None
+            if isinstance(edge_id, str) and edge_id and edge_id not in edge_ids:
+                edge_ids.append(edge_id)
+        edges_written = int(summary.get("links_created", 0)) + int(
+            summary.get("links_strengthened", 0)
+        )
+        return {
+            "edges_written": edges_written,
+            "edge_ids": edge_ids,
+            "p_links": dict(summary),
+            "reason": None,
+        }
 
     # ------------------------------------------------------------------ idempotent result
     def _existing_result(
@@ -179,26 +353,56 @@ class ConceptPromotionService:
         scene_id: str,
         min_refs: int,
         edge_type: str,
+        enabled: bool,
+        actor: Actor,
     ) -> dict[str, Any]:
         target_ids = list(existing.target_node_ids)
+        node_id = target_ids[0] if target_ids else None
+        target = (
+            self._engine.nodes.get(node_id)
+            if isinstance(node_id, str) and node_id
+            else None
+        )
+        edges_written = 0
+        edge_ids: list[str] = []
+        links_reason: str | None = None
+        p_links = _empty_p_links(existing.op_id)
+        # Only an explicit re-promote reaches this branch.  When the current
+        # parameter is related (and the feature is enabled), repair missing
+        # pairs for the recorded snapshot; never absorb newly referencing cards.
+        if enabled and edge_type == "related":
+            outcome = self._ensure_promotion_links(
+                existing.op_id, node_id, existing.source_node_ids, actor
+            )
+            edges_written = outcome["edges_written"]
+            edge_ids = outcome["edge_ids"]
+            p_links = outcome["p_links"]
+            if outcome.get("reason") == "concept_node_inactive":
+                links_reason = "concept_node_inactive"
         return {
             "promoted": True,
             "idempotent": True,
-            "reason": "already_promoted",
+            "reason": links_reason or "already_promoted",
             "op_id": existing.op_id,
             "action": "promote",
-            "node_id": target_ids[0] if target_ids else None,
+            "node_id": node_id,
             "target_node_ids": target_ids,
             "source_node_ids": list(existing.source_node_ids),
             "basis": existing.basis,
             "reviewer_kind": existing.reviewer_kind,
             "edge_type": edge_type,
-            "edges_written": 0,
+            "edges_written": edges_written,
+            "edge_ids": edge_ids,
+            "p_links": p_links,
+            "ignored_reference_ids": [],
+            "links_reason": links_reason,
             "ref_count": len(existing.source_node_ids),
             "min_refs": min_refs,
             "scene_id": scene_id,
             "name": name,
             "normalized_name": normalized_name,
+            "node_created": False,
+            "node_reused": target is not None,
         }
 
     # ------------------------------------------------------------------ promote
@@ -215,8 +419,10 @@ class ConceptPromotionService:
 
         ``referenced_node_ids`` is an optional explicit reference list; when omitted
         active ordinary nodes in the same scene whose normalized title/body contain
-        the normalized name are auto-discovered.  Repeated calls for the same scene
-        and name are idempotent (same node, same deterministic op id/record).
+        the normalized name are auto-discovered.  Both paths share one eligibility
+        predicate.  Repeated calls for the same scene and name are idempotent (same
+        deterministic op id/record, fixed source snapshot) and only repair missing
+        P links of the recorded snapshot when enabled and ``edge_type=related``.
         """
 
         op_actor = actor or Actor("program", "program:concept-promotion")
@@ -241,7 +447,7 @@ class ConceptPromotionService:
                 details={"field": "name"},
             )
         enabled = self._bool_param("concept.promote_enabled")
-        min_refs = self._int_param("concept.promote_min_refs")
+        min_refs = self._min_refs()
         op_id = (
             "cpo_"
             + sha256_hex(
@@ -257,6 +463,8 @@ class ConceptPromotionService:
                 scene_id=scene_id,
                 min_refs=min_refs,
                 edge_type=edge_type,
+                enabled=enabled,
+                actor=op_actor,
             )
         base: dict[str, Any] = {
             "promoted": False,
@@ -268,14 +476,20 @@ class ConceptPromotionService:
             "source_node_ids": [],
             "edge_type": edge_type,
             "edges_written": 0,
+            "edge_ids": [],
+            "p_links": _empty_p_links(),
+            "ignored_reference_ids": [],
             "ref_count": 0,
             "min_refs": min_refs,
             "scene_id": scene_id,
             "name": name,
             "normalized_name": normalized_name,
+            "node_created": False,
+            "node_reused": False,
         }
         if not enabled:
             return {**base, "reason": "concept_promote_disabled"}
+        ignored_reference_ids: list[str] = []
         if referenced_node_ids is not None:
             if isinstance(referenced_node_ids, (str, bytes)) or not isinstance(
                 referenced_node_ids, Sequence
@@ -285,7 +499,7 @@ class ConceptPromotionService:
                     "referenced_node_ids must be an array of node ids",
                     details={"field": "referenced_node_ids"},
                 )
-            references = self._explicit_references(
+            references, ignored_reference_ids = self._explicit_references(
                 referenced_node_ids, scene_id, normalized_name
             )
             discovery = "explicit"
@@ -295,6 +509,7 @@ class ConceptPromotionService:
         reference_ids = sorted({node.id for node in references})
         base["source_node_ids"] = list(reference_ids)
         base["ref_count"] = len(reference_ids)
+        base["ignored_reference_ids"] = list(ignored_reference_ids)
         if len(reference_ids) < min_refs:
             return {**base, "reason": "below_threshold"}
 
@@ -352,8 +567,14 @@ class ConceptPromotionService:
                 },
             }
         after_node = self._engine.nodes.get(node_id)
+        pairs = (
+            [[ref_id, node_id] for ref_id in reference_ids if ref_id != node_id]
+            if edge_type == "related"
+            else []
+        )
         basis = (
-            f"concept.promote_min_refs={min_refs}; concept.promote_edge_type=none; "
+            f"concept.promote_min_refs={min_refs}; "
+            f"concept.promote_edge_type={edge_type}; "
             f"name={normalized_name}; ref_count={len(reference_ids)}"
         )
         metadata = {
@@ -362,8 +583,10 @@ class ConceptPromotionService:
             "scene_id": scene_id,
             "threshold": min_refs,
             "ref_count": len(reference_ids),
-            "edge_type": "none",
+            "edge_type": edge_type,
             "discovery": discovery,
+            "p_source": P_SOURCE,
+            "edge_pair_count": len(pairs),
         }
         op_evidence: list[dict[str, Any]] = [
             {"kind": "event", "event_id": evidence_event}
@@ -396,8 +619,9 @@ class ConceptPromotionService:
                 "name": name,
                 "normalized_name": normalized_name,
                 "source_node_ids": list(reference_ids),
-                "edge_type": "none",
+                "edge_type": edge_type,
             },
+            "concept_pairs": pairs,
         }
         append_operation_id = operation_id or op_id
         try:
@@ -428,8 +652,20 @@ class ConceptPromotionService:
                     scene_id=scene_id,
                     min_refs=min_refs,
                     edge_type=edge_type,
+                    enabled=enabled,
+                    actor=op_actor,
                 )
             raise
+        outcome: dict[str, Any] = {
+            "edges_written": 0,
+            "edge_ids": [],
+            "p_links": _empty_p_links(op_id),
+            "reason": None,
+        }
+        if edge_type == "related":
+            outcome = self._ensure_promotion_links(
+                op_id, node_id, reference_ids, op_actor
+            )
         return {
             **base,
             "promoted": True,
@@ -441,7 +677,9 @@ class ConceptPromotionService:
             "reviewer_kind": "rule",
             "node_created": bool(receipt.get("created")),
             "node_reused": bool(receipt.get("reused")),
+            "edges_written": outcome["edges_written"],
+            "edge_ids": outcome["edge_ids"],
+            "p_links": outcome["p_links"],
+            "ignored_reference_ids": ignored_reference_ids,
         }
-
-
-__all__ = ["ConceptPromotionService"]
+__all__ = ["ConceptPromotionService", "P_SOURCE", "_empty_p_links"]

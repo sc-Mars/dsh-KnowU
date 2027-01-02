@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { PARAMETER_DEFAULTS, PARAMETER_SPECS } from "../generated/parameters.mjs";
+import { PARAMETER_DEFAULTS, PARAMETER_REGISTERED, PARAMETER_SPECS } from "../generated/parameters.mjs";
 
 function fail(code, message) {
   const error = new Error(message);
@@ -98,8 +98,14 @@ function buildEffective(file) {
   const overrides = loadOverrides(file);
   const effective = { ...PARAMETER_DEFAULTS };
   for (const [key, value] of Object.entries(overrides)) {
+    if (!Object.hasOwn(PARAMETER_REGISTERED, key)) {
+      fail("parameters_invalid", `未知或未开放给插件侧的参数键：${key}`);
+    }
+    if (PARAMETER_REGISTERED[key] === false) fail("parameters_invalid", `参数不可覆盖：${key}`);
     const spec = PARAMETER_SPECS[key];
-    if (!spec) fail("parameters_invalid", `未知或未开放给插件侧的参数键：${key}`);
+    // Registered engine-only key: accepted as-is; the plugin does not consume
+    // it and the engine ParameterStore validates its type/range on load.
+    if (!spec) continue;
     if (spec.overridable === false) fail("parameters_invalid", `参数不可覆盖：${key}`);
     effective[key] = checkType(spec, key, value);
   }

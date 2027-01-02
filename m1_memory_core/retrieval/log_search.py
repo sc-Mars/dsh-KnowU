@@ -1,34 +1,44 @@
 """Double-layer ``log_search``: consolidated memory layer + original log layer.
 
-Implements KU-PRD-C-5696 / 5697 for T-1833:
+Implements KU-PRD-C-5696 / 5697 (T-1833) and the v5.1.2 DSH original-log layer
+engine side (KU-PRD-C-6010 / 6011 / 6012, T-1855):
 
 * memory layer reuses :class:`RetrievalService` in ``read_only=True`` mode (no
   query_id issued, no query action/exposure/T10 writeback/P link);
 * log layer searches the derived :class:`LogReferenceIndex` (hashed keyword
   tokens + vectors + pointers, never a full original copy) and verifies every
   returned fragment through the injected host reader before exposing text;
-* ``capture.log_layer`` is read hot from the injected parameter source and is
-  fail-closed (missing source / false -> ``log_layer_disabled``);
+* the runtime gate is the DSH plugin's double-ended capture state
+  (``originals.enabled + generation``) obtained through the same injected host
+  reader (``capture_state()``) or an injected ``gate_provider``.  The legacy
+  ``capture.log_layer`` parameter is no longer a runtime authority; it is only
+  a migration input for the plugin settings switch.  Missing gate state is
+  fail-closed (``host_reader_unavailable`` / ``capture_state_missing``);
 * only DSH is a supported host (other hosts degrade with ``host_not_supported``).
-
-The default ``log_layer`` switch is false: the service still works and returns
-memory results with explicit ``degraded_reasons=["log_layer_disabled"]``.
 """
 
 from __future__ import annotations
 
+import json
+import math
+import os
+import re
+import secrets
 import sqlite3
+import unicodedata
 from datetime import timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from ..storage import SystemClock
+from ..storage import Actor, SystemClock, sha256_hex
 from .defaults import FailClosedHostOriginalReader
 from .embeddings import EmbeddingRuntime
 from .errors import RetrievalError
 from .log_reference_index import (
     LOG_INDEX_FILE_NAME,
+    LOG_INDEX_SCHEMA_VERSION,
     LogReferenceIndex,
+    keyword_token_hashes,
     make_log_pointer,
     parse_timestamp,
     pointer_timestamp,
@@ -46,10 +56,36 @@ LOG_SOURCE_LAYERS = ("all", "memory", "log")
 LOG_MODES = ("keyword", "semantic", "time")
 SUPPORTED_HOSTS = ("dsh",)
 LOG_LAYER_DISABLED = "log_layer_disabled"
+LOG_LAYER_GATE_CHANGED = "log_layer_gate_changed"
 HOST_READER_UNAVAILABLE = "host_reader_unavailable"
 HOST_NOT_SUPPORTED = "host_not_supported"
 READBACK_FAILED = "readback_failed"
 LOG_INDEX_UNAVAILABLE = "log_index_unavailable"
+SCENE_UNRESOLVED = "scene_unresolved"
+SOURCE_LAYER_LABELS = {"memory": "记忆层", "log": "原文层"}
+
+# Hard protocol limits (design §8.2 / §4.5) — must never be silently relaxed.
+SYNC_MAX_TURNS = 16
+SYNC_MAX_POINTERS = 128
+SYNC_MAX_BODY_BYTES = 256 * 1024
+MAX_POINTER_CODEPOINTS = 8192
+
+_TURN_ID_RE = re.compile(r"^(0|[1-9][0-9]*)$")
+
+
+def fingerprint_parameters_path(path: str | Path) -> str:
+    """Canonical path fingerprint used to confirm the engine's parameters file.
+
+    Normalisation: NFC → ``normcase`` → ``realpath(abspath(expanduser()))`` and
+    backslashes folded to ``/``; the fingerprint is the sha256 of the UTF-8
+    canonical string.  Paths are never returned to callers; only boolean
+    comparison results leave the engine.
+    """
+
+    raw = os.path.expanduser(str(path))
+    resolved = os.path.realpath(os.path.abspath(raw))
+    canonical = unicodedata.normalize("NFC", os.path.normcase(resolved)).replace("\\", "/")
+    return sha256_hex(canonical)
 
 
 class LogSearchService:
@@ -71,14 +107,17 @@ class LogSearchService:
         terms_port: Any | None = None,
         p_link_port: Any | None = None,
         actor: Any | None = None,
+        gate_provider: Any | None = None,
     ) -> None:
         self._engine = engine
         self._settings = settings
         self._retrieval = retrieval
         self._host_reader = host_reader
         self._parameters = parameter_source
+        self._gate_provider = gate_provider
         self._clock = clock or SystemClock()
         self._host = host
+        self._actor = actor
         self._embeddings = EmbeddingRuntime(settings, embedder, self._clock)
         path = Path(index_path) if index_path is not None else Path(engine.bank_dir) / LOG_INDEX_FILE_NAME
         busy_timeout = 5000
@@ -117,22 +156,78 @@ class LogSearchService:
     def observations(self) -> dict[str, Any]:
         summary = dict(self._observations)
         try:
-            summary["log_index_entries"] = self._index.count()
+            if self._index.path.exists():
+                stats = self._index.peek_stats()
+                summary["log_index_entries"] = int(stats.get("segments") or 0)
         except sqlite3.Error:
             pass
         return summary
 
-    def _capture_enabled(self) -> bool:
-        source = self._parameters
-        if source is None:
-            return False
-        getter = getattr(source, "get_bool", None)
-        if not callable(getter):
-            return False
+    # ------------------------------------------------------------------ gate (double-ended)
+    @staticmethod
+    def _unavailable_gate(code: str = "capture_state_missing") -> dict[str, Any]:
+        return {
+            "available": False,
+            "enabled": False,
+            "generation": None,
+            "cause": None,
+            "error_code": str(code or "capture_state_missing"),
+        }
+
+    @classmethod
+    def _normalize_gate(cls, raw: Any) -> dict[str, Any]:
+        """Normalise the plugin capture state into one shape (fail-closed)."""
+
+        if raw is None:
+            return cls._unavailable_gate()
+        if isinstance(raw, Mapping):
+            if raw.get("available") is False or raw.get("ok") is False:
+                code = raw.get("reason") or raw.get("code") or raw.get("error_code")
+                return cls._unavailable_gate(str(code or "capture_state_missing"))
+            source: Any = raw
+            nested = raw.get("originals")
+            if isinstance(nested, Mapping):
+                source = nested
+            enabled = source.get("enabled")
+            generation = source.get("generation")
+            cause = source.get("cause")
+        else:
+            if getattr(raw, "available", True) is False:
+                code = getattr(raw, "reason", None) or getattr(raw, "code", None)
+                return cls._unavailable_gate(str(code or "capture_state_missing"))
+            enabled = getattr(raw, "enabled", None)
+            generation = getattr(raw, "generation", None)
+            cause = getattr(raw, "cause", None)
+        if not isinstance(enabled, bool):
+            return cls._unavailable_gate()
+        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+            if enabled:
+                # An enabled gate without a valid generation cannot be double-checked.
+                return cls._unavailable_gate()
+            generation = None
+        if not isinstance(cause, str) or not cause.strip():
+            cause = None
+        return {
+            "available": True,
+            "enabled": enabled,
+            "generation": generation,
+            "cause": cause,
+            "error_code": None,
+        }
+
+    def _read_gate(self) -> dict[str, Any]:
         try:
-            return bool(getter("capture.log_layer"))
-        except Exception:  # noqa: BLE001 - fail closed on parameter read errors
-            return False
+            if self._gate_provider is not None:
+                raw = self._gate_provider() if callable(self._gate_provider) else self._gate_provider
+            else:
+                capture = getattr(self._host_reader, "capture_state", None)
+                if not callable(capture):
+                    return self._unavailable_gate()
+                raw = capture()
+        except Exception as exc:  # noqa: BLE001 - gate read failures degrade explicitly
+            code = getattr(exc, "code", None) or "host_reader_unavailable"
+            return self._unavailable_gate(str(code))
+        return self._normalize_gate(raw)
 
     def _host_ready(self) -> bool:
         return self._host_reader is not None and not isinstance(
@@ -140,18 +235,24 @@ class LogSearchService:
         )
 
     def log_layer_status(self) -> dict[str, Any]:
-        """Current (hot) log-layer availability and the first degraded reason code."""
+        """Current (hot) log-layer availability, gate reason and disabled cause."""
 
-        enabled = self._capture_enabled()
         supported = self._host in SUPPORTED_HOSTS
         ready = self._host_ready()
+        gate = self._read_gate()
         reason: str | None = None
-        if not enabled:
-            reason = LOG_LAYER_DISABLED
-        elif not supported:
+        disabled_cause: str | None = None
+        if not supported:
             reason = HOST_NOT_SUPPORTED
+        elif not gate["available"]:
+            reason = HOST_READER_UNAVAILABLE
+            disabled_cause = gate.get("error_code") or "capture_state_missing"
         elif not ready:
             reason = HOST_READER_UNAVAILABLE
+        elif not gate["enabled"]:
+            reason = LOG_LAYER_DISABLED
+            disabled_cause = gate.get("cause") or "disabled"
+        enabled = bool(supported and ready and gate["available"] and gate["enabled"])
         return {
             "enabled": enabled,
             "host": self._host,
@@ -159,28 +260,64 @@ class LogSearchService:
             "host_reader_ready": ready,
             "available": reason is None,
             "reason": reason,
+            "disabled_cause": disabled_cause,
+            "generation": gate.get("generation"),
         }
 
     def _require_log_layer(self) -> dict[str, Any]:
         status = self.log_layer_status()
         reason = status["reason"]
+        if reason is None:
+            return status
+        details = {
+            "host": self._host,
+            "disabled_cause": status.get("disabled_cause"),
+            "generation": status.get("generation"),
+        }
         if reason == LOG_LAYER_DISABLED:
             raise RetrievalError(
-                "E_LOG_LAYER_DISABLED",
-                "capture.log_layer is disabled; host originals are not indexed or returned",
-                {"parameter": "capture.log_layer"},
+                LOG_LAYER_DISABLED,
+                "DSH 原文日志层已关闭（设置开关/迁移闭闸）；不采集、不索引、不返回原文层",
+                details,
             )
         if reason == HOST_NOT_SUPPORTED:
             raise RetrievalError(
-                "host_not_supported",
+                HOST_NOT_SUPPORTED,
                 "encrypted/unsupported host cannot expose accessible originals",
-                {"host": self._host},
+                details,
             )
-        if reason == HOST_READER_UNAVAILABLE:
+        raise RetrievalError(
+            HOST_READER_UNAVAILABLE,
+            "host original reader or capture gate state is unavailable",
+            details,
+        )
+
+    def _assert_gate(self, expected_generation: Any) -> dict[str, Any]:
+        """Re-read the gate before a write; reject disabled/changed generations."""
+
+        status = self.log_layer_status()
+        reason = status["reason"]
+        if reason == LOG_LAYER_DISABLED:
             raise RetrievalError(
-                "reference_host_unavailable",
-                "host original reader is not available",
-                {"host": self._host},
+                LOG_LAYER_DISABLED,
+                "DSH 原文日志层在提交前已关闭；本次不写入索引",
+                {"disabled_cause": status.get("disabled_cause")},
+            )
+        if reason is not None:
+            code = HOST_NOT_SUPPORTED if reason == HOST_NOT_SUPPORTED else HOST_READER_UNAVAILABLE
+            raise RetrievalError(
+                code,
+                "host original log layer is unavailable before commit; nothing was written",
+                {"disabled_cause": status.get("disabled_cause")},
+            )
+        if status.get("generation") != expected_generation:
+            raise RetrievalError(
+                LOG_LAYER_GATE_CHANGED,
+                "capture generation changed before commit; nothing was written",
+                {
+                    "expected_generation": expected_generation,
+                    "generation": status.get("generation"),
+                },
             )
         return status
 
@@ -200,7 +337,57 @@ class LogSearchService:
             "dim": self._settings.model_dim,
         }
 
-    # ------------------------------------------------------------------ index ingestion
+    # ------------------------------------------------------------------ scene resolution
+    def _ensure_scene_id(self, cwd: Any) -> str:
+        """Resolve (and if needed bind) a real workspace directory to its scene.
+
+        Never guesses a default scene: an empty/non-existent/unresolvable cwd is
+        ``scene_unresolved`` and writes nothing.
+        """
+
+        if not isinstance(cwd, str) or not cwd.strip():
+            raise RetrievalError("invalid_argument", "cwd is required", {"field": "cwd"})
+        scenes = getattr(self._engine, "scenes", None)
+        if scenes is None:
+            raise RetrievalError(
+                SCENE_UNRESOLVED,
+                "scene registry is unavailable; scene not resolved",
+                {"field": "cwd"},
+            )
+        try:
+            candidate = Path(cwd.strip())
+            if not candidate.exists() or not candidate.is_dir():
+                raise RetrievalError(
+                    SCENE_UNRESOLVED,
+                    "cwd is not a real directory; scene not resolved",
+                    {"field": "cwd"},
+                )
+            existing = scenes.get_by_workspace_path(cwd)
+        except RetrievalError:
+            raise
+        except (OSError, ValueError) as exc:
+            raise RetrievalError(
+                SCENE_UNRESOLVED,
+                "cwd cannot be normalised to a workspace scene",
+                {"field": "cwd"},
+            ) from exc
+        if existing is not None:
+            return str(existing.scene_id)
+        actor = self._actor or Actor("program", "v512:log-engine")
+        try:
+            ctx = self._engine.issue_context(
+                operation_id="op:log-sync-scene:" + secrets.token_hex(8), actor=actor
+            )
+            record = scenes.bind_workspace(cwd, ctx)
+            return str(record.scene_id)
+        except Exception as exc:  # noqa: BLE001 - never guess a scene on failure
+            raise RetrievalError(
+                SCENE_UNRESOLVED,
+                "scene could not be ensured for cwd; nothing indexed",
+                {"field": "cwd", "reason": getattr(exc, "code", type(exc).__name__)},
+            ) from exc
+
+    # ------------------------------------------------------------------ index ingestion (legacy test/compat paths)
     def index_pointer(
         self,
         pointer: Mapping[str, Any],
@@ -212,7 +399,8 @@ class LogSearchService:
     ) -> dict[str, Any]:
         """Read one host slice by pointer, verify sha256, then index only derived data."""
 
-        self._require_log_layer()
+        status = self._require_log_layer()
+        generation = status.get("generation")
         validated = validate_pointer(pointer)
         try:
             verified = verify_pointer_readback(
@@ -224,15 +412,21 @@ class LogSearchService:
                 exc.message,
                 {"pointer_id": build_original_index_ref(validated), **dict(exc.details)},
             ) from exc
+        # Double-ended gate: the generation captured before readback must still hold.
+        self._assert_gate(generation)
         text = verified["text"]
         effective_ts = ts if ts is not None else pointer_timestamp(validated)
         if effective_ts is None and recorded_at is not None:
             effective_ts = parse_timestamp(recorded_at)
         vector = None
         if self._embedding_ready():
-            vectors = self._embeddings.embed_documents([text])
-            if vectors:
-                vector = vectors[0]
+            try:
+                vectors = self._embeddings.embed_documents([text])
+                if isinstance(vectors, list) and vectors:
+                    vector = vectors[0]
+            except Exception:  # noqa: BLE001 - embedding must only degrade
+                vector = None
+        self._assert_gate(generation)
         return self._index.upsert(
             validated,
             text,
@@ -240,7 +434,7 @@ class LogSearchService:
             ts=effective_ts,
             source=source,
             vector=vector,
-            model_meta=self._model_meta(),
+            model_meta=self._model_meta() if vector is not None else None,
         )
 
     def index_text(
@@ -341,6 +535,414 @@ class LogSearchService:
         )
         return result
 
+    # ------------------------------------------------------------------ sync / purge / status (v5.1.2)
+    def _validate_sync_request(
+        self,
+        host: str,
+        session: Any,
+        cwd: Any,
+        turns: Any,
+        generation: Any,
+    ) -> list[dict[str, Any]]:
+        """Step 1 of the fixed order: parameters / limits, zero side effects."""
+
+        if host not in SUPPORTED_HOSTS:
+            raise RetrievalError(
+                HOST_NOT_SUPPORTED,
+                "only the dsh host is supported for original log indexing",
+                {"host": host},
+            )
+        if not isinstance(session, str) or not session.strip():
+            raise RetrievalError(
+                "invalid_argument", "session must be a non-empty string", {"field": "session"}
+            )
+        if not isinstance(cwd, str) or not cwd.strip():
+            raise RetrievalError(
+                "invalid_argument", "cwd must be a non-empty string", {"field": "cwd"}
+            )
+        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+            raise RetrievalError(
+                "invalid_argument",
+                "generation must be an integer >= 0",
+                {"field": "generation"},
+            )
+        if not isinstance(turns, (list, tuple)) or not turns:
+            raise RetrievalError(
+                "invalid_argument",
+                "turns must be a non-empty list",
+                {"field": "turns"},
+            )
+        if len(turns) > SYNC_MAX_TURNS:
+            raise RetrievalError(
+                "invalid_argument",
+                f"turns exceeds the hard limit of {SYNC_MAX_TURNS} per sync",
+                {"field": "turns", "max_turns": SYNC_MAX_TURNS},
+            )
+        try:
+            estimated = json.dumps(
+                {
+                    "schema_version": 1,
+                    "host": host,
+                    "generation": generation,
+                    "session": session,
+                    "cwd": cwd,
+                    "turns": list(turns),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise RetrievalError(
+                "invalid_argument", "sync request is not JSON-serialisable", {"field": "turns"}
+            ) from exc
+        if len(estimated) > SYNC_MAX_BODY_BYTES:
+            raise RetrievalError(
+                "invalid_argument",
+                "sync request exceeds the hard body limit of 256 KiB",
+                {"field": "turns", "max_body_bytes": SYNC_MAX_BODY_BYTES},
+            )
+        total_pointers = 0
+        normalized: list[dict[str, Any]] = []
+        seen_turns: set[str] = set()
+        for raw_turn in turns:
+            if not isinstance(raw_turn, Mapping):
+                raise RetrievalError(
+                    "invalid_argument", "each turn must be an object", {"field": "turns"}
+                )
+            turn_id = raw_turn.get("turn")
+            if not isinstance(turn_id, str) or not _TURN_ID_RE.match(turn_id):
+                raise RetrievalError(
+                    "invalid_argument",
+                    "turn must be a canonical decimal string",
+                    {"field": "turn"},
+                )
+            if turn_id in seen_turns:
+                raise RetrievalError(
+                    "invalid_argument",
+                    "duplicate turn in one sync request",
+                    {"field": "turns", "turn": turn_id},
+                )
+            seen_turns.add(turn_id)
+            ts_raw = raw_turn.get("ts")
+            ts_value: float | None = None
+            if ts_raw is not None:
+                if (
+                    isinstance(ts_raw, bool)
+                    or not isinstance(ts_raw, (int, float))
+                    or not math.isfinite(float(ts_raw))
+                ):
+                    raise RetrievalError(
+                        "invalid_argument",
+                        "turn.ts must be a finite epoch-seconds number",
+                        {"field": "ts", "turn": turn_id},
+                    )
+                ts_value = float(ts_raw)
+            raw_pointers = raw_turn.get("pointers")
+            if not isinstance(raw_pointers, (list, tuple)):
+                raise RetrievalError(
+                    "invalid_argument",
+                    "turn.pointers must be a list",
+                    {"field": "pointers", "turn": turn_id},
+                )
+            total_pointers += len(raw_pointers)
+            if total_pointers > SYNC_MAX_POINTERS:
+                raise RetrievalError(
+                    "invalid_argument",
+                    f"pointers exceed the hard limit of {SYNC_MAX_POINTERS} per sync",
+                    {"field": "pointers", "max_pointers": SYNC_MAX_POINTERS},
+                )
+            pointers: list[dict[str, Any]] = []
+            seen_refs: set[str] = set()
+            for raw_pointer in raw_pointers:
+                validated = validate_pointer(raw_pointer)
+                if validated["host"] not in SUPPORTED_HOSTS:
+                    raise RetrievalError(
+                        HOST_NOT_SUPPORTED,
+                        "only the dsh host is supported for original log pointers",
+                        {"host": validated["host"]},
+                    )
+                ref_id = build_original_index_ref(validated)
+                if (
+                    validated["host"] != host
+                    or validated["session"] != session
+                    or validated["turn"] != turn_id
+                ):
+                    raise RetrievalError(
+                        "invalid_argument",
+                        "pointer host/session/turn must match the sync request",
+                        {"field": "pointers", "pointer_id": ref_id},
+                    )
+                span = validated["offset"]["end"] - validated["offset"]["start"]
+                if span > MAX_POINTER_CODEPOINTS:
+                    raise RetrievalError(
+                        "reference_pointer_out_of_range",
+                        f"pointer span exceeds {MAX_POINTER_CODEPOINTS} code points",
+                        {"pointer_id": ref_id, "max_codepoints": MAX_POINTER_CODEPOINTS},
+                    )
+                if ref_id in seen_refs:
+                    # Duplicate pointer in one request: index once (idempotent).
+                    continue
+                seen_refs.add(ref_id)
+                pointers.append(validated)
+            normalized.append(
+                {
+                    "turn": turn_id,
+                    "ts": ts_value,
+                    "pointers": pointers,
+                    "ref_ids": sorted(seen_refs),
+                }
+            )
+        return normalized
+
+    def sync_turns(
+        self,
+        session: Any,
+        cwd: Any,
+        turns: Any,
+        generation: Any,
+        *,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Synchronise whole turns from the DSH plugin into the derived index.
+
+        Fixed order: parameters/limits → gate + generation → ensure_scene →
+        unchanged check → per-pointer host readback (code-point span + UTF-8
+        SHA-256) → gate/generation re-check → in-memory tokens/vectors → gate
+        re-check → single-transaction whole-turn replacement.  Failed or
+        vanished old pointers are removed; no raw text is persisted.
+        """
+
+        effective_host = host if host is not None else self._host
+        # (1) parameters / size — no side effects, no host/gate reads.
+        normalized = self._validate_sync_request(
+            effective_host, session, cwd, turns, generation
+        )
+        # (2) gate + generation.
+        status = self._require_log_layer()
+        if status.get("generation") != generation:
+            raise RetrievalError(
+                LOG_LAYER_GATE_CHANGED,
+                "capture generation does not match the sync request; nothing was written",
+                {
+                    "expected_generation": generation,
+                    "generation": status.get("generation"),
+                },
+            )
+        # (3) ensure_scene — fail closed, never guess a default scene.
+        scene_id = self._ensure_scene_id(cwd)
+        results: list[dict[str, Any]] = []
+        for turn in normalized:
+            turn_id = turn["turn"]
+            # (4) unchanged: same ref_id set and same scene → skip readback/embed.
+            try:
+                stored = self._index.get_turn(effective_host, session, turn_id)
+            except sqlite3.Error as exc:
+                raise RetrievalError(
+                    LOG_INDEX_UNAVAILABLE,
+                    "derived log index is unavailable",
+                    {"turn": turn_id},
+                ) from exc
+            if (
+                stored is not None
+                and stored.get("scene_id") == scene_id
+                and sorted(str(item) for item in (stored.get("ref_ids") or []))
+                == turn["ref_ids"]
+            ):
+                results.append(
+                    {
+                        "turn": turn_id,
+                        "status": "unchanged",
+                        "indexed": 0,
+                        "unchanged": True,
+                        "removed": 0,
+                        "failed": [],
+                    }
+                )
+                continue
+            # (5) per-pointer host readback with code-point span + UTF-8 sha256.
+            prepared: list[dict[str, Any]] = []
+            failed: list[dict[str, Any]] = []
+            for pointer in turn["pointers"]:
+                ref_id = build_original_index_ref(pointer)
+                try:
+                    verified = verify_pointer_readback(
+                        pointer,
+                        self._host_reader,
+                        timeout_ms=self._settings.host_timeout_ms,
+                    )
+                except RetrievalError as exc:
+                    failed.append({"ref_id": ref_id, "code": exc.code})
+                    continue
+                except Exception as exc:  # noqa: BLE001 - structured per-pointer failure
+                    failed.append(
+                        {
+                            "ref_id": ref_id,
+                            "code": getattr(exc, "code", None) or "reference_readback_failed",
+                        }
+                    )
+                    continue
+                prepared.append(
+                    {"pointer": pointer, "text": verified["text"], "ref_id": ref_id}
+                )
+            # (6) gate/generation re-check before any token/vector work.
+            self._assert_gate(generation)
+            # (7) in-memory token hashes + vectors (embedding failure only degrades).
+            embedding_ready = self._embedding_ready()
+            model_meta = self._model_meta()
+            rows: list[dict[str, Any]] = []
+            for item in prepared:
+                text = item["text"]
+                term_hashes = sorted(set(keyword_token_hashes(text)))
+                vector = None
+                if embedding_ready:
+                    try:
+                        vectors = self._embeddings.embed_documents([text])
+                        if isinstance(vectors, list) and vectors:
+                            vector = vectors[0]
+                    except Exception:  # noqa: BLE001 - keyword indexing continues
+                        vector = None
+                pointer = item["pointer"]
+                row_ts = turn["ts"] if turn["ts"] is not None else pointer_timestamp(pointer)
+                rows.append(
+                    {
+                        "pointer": pointer,
+                        "scene_id": scene_id,
+                        "ts": row_ts,
+                        "source": effective_host,
+                        "term_hashes": term_hashes,
+                        "vector": vector,
+                        "model_meta": model_meta if vector is not None else None,
+                    }
+                )
+            # gate/generation re-check immediately before the write transaction.
+            self._assert_gate(generation)
+            # (8) single transaction whole-turn replacement.
+            try:
+                outcome = self._index.replace_turn(
+                    effective_host,
+                    session,
+                    turn_id,
+                    scene_id=scene_id,
+                    rows=rows,
+                    ts=turn["ts"],
+                    source=effective_host,
+                )
+            except sqlite3.Error as exc:
+                raise RetrievalError(
+                    LOG_INDEX_UNAVAILABLE,
+                    "derived log index is unavailable or not writable",
+                    {"turn": turn_id},
+                ) from exc
+            failed.extend(outcome.get("failed") or [])
+            results.append(
+                {
+                    "turn": turn_id,
+                    "status": "indexed",
+                    "indexed": int(outcome["segments"]),
+                    "unchanged": False,
+                    "removed": int(outcome["removed"]),
+                    "failed": failed,
+                }
+            )
+        return {
+            "ok": True,
+            "host": effective_host,
+            "session": session,
+            "scene_id": scene_id,
+            "generation": generation,
+            "turns": results,
+        }
+
+    def purge_session(self, session: Any, *, host: str | None = None) -> dict[str, Any]:
+        """Delete derived rows of one session; gate/generation independent, idempotent."""
+
+        effective_host = host if host is not None else self._host
+        if effective_host not in SUPPORTED_HOSTS:
+            raise RetrievalError(
+                HOST_NOT_SUPPORTED,
+                "only the dsh host is supported for original log purge",
+                {"host": effective_host},
+            )
+        if not isinstance(session, str) or not session.strip():
+            raise RetrievalError(
+                "invalid_argument", "session must be a non-empty string", {"field": "session"}
+            )
+        try:
+            removed = self._index.delete_session(effective_host, session)
+        except sqlite3.Error as exc:
+            raise RetrievalError(
+                LOG_INDEX_UNAVAILABLE,
+                "derived log index is unavailable",
+            ) from exc
+        return {
+            "ok": True,
+            "host": effective_host,
+            "session": session,
+            "removed_segments": int(removed["removed_segments"]),
+            "removed_turns": int(removed["removed_turns"]),
+            "removed_terms": int(removed["removed_terms"]),
+        }
+
+    def status(
+        self, *, candidate_parameters_fingerprint: str | None = None
+    ) -> dict[str, Any]:
+        """Log-layer/gate/index status for the internal status route (no raw text)."""
+
+        log_status = self.log_layer_status()
+        try:
+            stats = self._index.peek_stats()
+            if stats.get("instance_id") is None and log_status.get("enabled"):
+                # The disposable index was deleted/rebuilt.  While the gate is
+                # open, materialise a fresh empty index so the plugin receives a
+                # NEW instance id and reconciles from scratch (never a stale
+                # skip).  When the gate is closed we never create/write here.
+                connection = self._index.connect()
+                connection.close()
+                stats = self._index.peek_stats()
+        except sqlite3.Error as exc:
+            raise RetrievalError(
+                LOG_INDEX_UNAVAILABLE,
+                "derived log index is unreadable",
+            ) from exc
+        response: dict[str, Any] = {
+            "enabled": bool(log_status.get("enabled")),
+            "available": bool(log_status.get("available")),
+            "reason": log_status.get("reason"),
+            "disabled_cause": log_status.get("disabled_cause"),
+            "generation": log_status.get("generation"),
+            "host": self._host,
+            "host_supported": bool(log_status.get("host_supported")),
+            "host_reader_ready": bool(log_status.get("host_reader_ready")),
+            "index": {
+                "schema_version": int(stats.get("schema_version") or LOG_INDEX_SCHEMA_VERSION),
+                "instance_id": stats.get("instance_id"),
+                "path_kind": "bank_derived",
+                "segments": int(stats.get("segments") or 0),
+                "sessions": int(stats.get("sessions") or 0),
+                "turns": int(stats.get("turns") or 0),
+            },
+        }
+        if candidate_parameters_fingerprint is not None:
+            confirmed = False
+            candidate = candidate_parameters_fingerprint
+            if isinstance(candidate, str) and candidate.strip():
+                source_path = (
+                    getattr(self._parameters, "source_path", None)
+                    if self._parameters is not None
+                    else None
+                )
+                if isinstance(source_path, str) and source_path.strip():
+                    try:
+                        confirmed = (
+                            fingerprint_parameters_path(source_path)
+                            == candidate.strip().lower()
+                        )
+                    except OSError:
+                        confirmed = False
+            response["legacy_source"] = {"parameters_file_confirmed": bool(confirmed)}
+        return response
+
     # ------------------------------------------------------------------ log-layer search
     def _time_score(
         self, ts: float | None, *, now_ts: float, decay_per_day: float
@@ -386,13 +988,15 @@ class LogSearchService:
         if semantic_ready:
             semantic_vector, semantic_reason = self._embeddings.query_vector(query)
 
+        # Read-only query must not create an index file when none exists yet.
+        index_present = self._index.path.exists()
         keyword_scores: dict[str, float] = {}
         semantic_scores: dict[str, float] = {}
         time_scores: dict[str, float] = {}
-        if keyword_allowed:
+        if keyword_allowed and index_present:
             for hit in self._index.search_keyword(query, scene_ids=scene_ids, limit=None):
                 keyword_scores[str(hit["ref_id"])] = float(hit["keyword_score"])
-        if semantic_vector is not None:
+        if semantic_vector is not None and index_present:
             for hit in self._index.search_semantic(
                 semantic_vector,
                 scene_ids=scene_ids,
@@ -402,7 +1006,7 @@ class LogSearchService:
         time_is_candidate_source = time_allowed and (
             explicit or after is not None or before is not None
         )
-        if time_is_candidate_source:
+        if time_is_candidate_source and index_present:
             for hit in self._index.search_time(
                 scene_ids=scene_ids,
                 after=after,
@@ -421,7 +1025,11 @@ class LogSearchService:
             for ref_id in source:
                 if ref_id not in candidate_ids:
                     candidate_ids.append(ref_id)
-        entries = {entry["ref_id"]: entry for entry in self._index.list_entries(scene_ids=scene_ids)}
+        entries = (
+            {entry["ref_id"]: entry for entry in self._index.list_entries(scene_ids=scene_ids)}
+            if index_present
+            else {}
+        )
         scored: list[dict[str, Any]] = []
         modes_used: list[str] = []
         if keyword_scores:
@@ -576,6 +1184,7 @@ class LogSearchService:
                     preview = str(simple.get("preview") or "")
                 item: dict[str, Any] = {
                     "source_layer": "memory",
+                    "source_layer_label": SOURCE_LAYER_LABELS["memory"],
                     "score": float(match.get("score") or 0.0),
                     "node_id": node_id,
                     "title": str(match.get("title") or ""),
@@ -631,6 +1240,7 @@ class LogSearchService:
                     ref_id = str(entry.get("ref_id"))
                     item = {
                         "source_layer": "log",
+                        "source_layer_label": SOURCE_LAYER_LABELS["log"],
                         "score": float(hit["score"]),
                         "ref_id": ref_id,
                         "reference_pointers": [],
@@ -715,6 +1325,9 @@ class LogSearchService:
                     "enabled": bool(log_status.get("enabled")),
                     "available": bool(log_status.get("available")),
                     "host": log_status.get("host"),
+                    "reason": log_status.get("reason"),
+                    "disabled_cause": log_status.get("disabled_cause"),
+                    "source_layer_label": SOURCE_LAYER_LABELS["log"],
                     "modes_used": list(log_modes_used),
                     "deduped_log_hits": deduped_log_hits,
                 },
@@ -784,7 +1397,7 @@ class LogSearchService:
             verified = verify_pointer_readback(
                 validated, self._host_reader, timeout_ms=self._settings.host_timeout_ms
             )
-        except RetrievalError as exc:
+        except RetrievalError:
             self._observations["readback_failures"] += 1
             raise
         text = verified["text"]
@@ -793,6 +1406,7 @@ class LogSearchService:
         response: dict[str, Any] = {
             "ok": True,
             "source_layer": "log",
+            "source_layer_label": SOURCE_LAYER_LABELS["log"],
             "ref_id": effective_ref,
             "retrieval_tier": "full",
             "reference_pointers": [dict(validated)],
@@ -816,9 +1430,17 @@ __all__ = [
     "HOST_NOT_SUPPORTED",
     "HOST_READER_UNAVAILABLE",
     "LOG_LAYER_DISABLED",
+    "LOG_LAYER_GATE_CHANGED",
     "LOG_MODES",
     "LOG_SOURCE_LAYERS",
     "LogSearchService",
+    "MAX_POINTER_CODEPOINTS",
     "READBACK_FAILED",
+    "SCENE_UNRESOLVED",
+    "SOURCE_LAYER_LABELS",
     "SUPPORTED_HOSTS",
+    "SYNC_MAX_BODY_BYTES",
+    "SYNC_MAX_POINTERS",
+    "SYNC_MAX_TURNS",
+    "fingerprint_parameters_path",
 ]

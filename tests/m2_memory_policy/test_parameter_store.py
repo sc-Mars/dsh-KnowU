@@ -243,3 +243,51 @@ class ReloadAndLifecycleTests(ParameterStoreTestBase):
         store.close()
         with self.assertRaises(RuntimeError):
             store.get("inject.max_titles")
+
+
+class LegacyAnchorOverflowTests(ParameterStoreTestBase):
+    def test_legacy_reject_new_normalizes_in_memory_without_rewriting_file(self):
+        self.write_overrides(
+            {
+                "schema_version": 1,
+                "overrides": {
+                    "anchor.overflow_policy": "reject_new",
+                    "anchor.max_per_session": 7,
+                },
+            }
+        )
+        raw_before = self.overrides_path.read_bytes()
+        store = ParameterStore(self.overrides_path)
+        # Loads cleanly: legacy value is mapped to archive_lru in memory only.
+        self.assertEqual(store.get_str("anchor.overflow_policy"), "archive_lru")
+        migrated = [alert for alert in store.alerts if alert.code == "PARAM_LEGACY_MIGRATED"]
+        self.assertEqual(len(migrated), 1)
+        self.assertEqual(migrated[0].severity, "warning")
+        self.assertEqual(migrated[0].details["file"], str(self.overrides_path))
+        self.assertEqual(migrated[0].details["key"], "anchor.overflow_policy")
+        self.assertEqual(migrated[0].details["old_value"], "reject_new")
+        self.assertEqual(migrated[0].details["new_value"], "archive_lru")
+        # Other explicit overrides are untouched.
+        self.assertEqual(store.get_int("anchor.max_per_session"), 7)
+        # The parameter file is never rewritten by the store.
+        self.assertEqual(self.overrides_path.read_bytes(), raw_before)
+
+        # Hot reload of the same legacy file stays normalized and diagnostic.
+        alerts = store.reload()
+        self.assertEqual(store.get_str("anchor.overflow_policy"), "archive_lru")
+        reload_migrated = [alert for alert in alerts if alert.code == "PARAM_LEGACY_MIGRATED"]
+        self.assertEqual(len(reload_migrated), 1)
+        self.assertFalse(any(alert.severity == "error" for alert in alerts))
+        self.assertEqual(self.overrides_path.read_bytes(), raw_before)
+
+    def test_other_invalid_overflow_values_are_still_rejected(self):
+        error = self.assert_param_error(
+            {"anchor.overflow_policy": "hard_reject"}, "PARAM_INVALID_VALUE"
+        )
+        self.assertEqual(error.key, "anchor.overflow_policy")
+
+    def assert_param_error(self, overrides, code):
+        with self.assertRaises(ParameterError) as ctx:
+            self.store_with(overrides)
+        self.assertEqual(ctx.exception.code, code)
+        return ctx.exception

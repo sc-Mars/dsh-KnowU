@@ -15,6 +15,7 @@ from m4_channels_hosts.mcp import ToolError
 
 from .archive_tools import ArchiveTools
 from .candidate_tools import CandidateTools
+from .concept_tools import ConceptTools
 from .feedback_tools import FeedbackTools, HistoryBackfillTools
 from .forgetting_tools import ForgettingTools
 from .governance_tools import GovernanceTools
@@ -116,6 +117,7 @@ class EngineFacade:
         history_backfill: Any | None = None,
         structural_edges: Any | None = None,
         log_search_service: Any | None = None,
+        concept_promotion: Any | None = None,
         provenance_service: Any | None = None,
         anchor_policy: Any | None = None,
         hierarchy_summary: Any | None = None,
@@ -136,6 +138,7 @@ class EngineFacade:
         self._forgetting_tools = ForgettingTools(forgetting_service, actor)
         self._feedback_tools = FeedbackTools(engine, write_service, actor)
         self._log_tools = LogSearchTools(log_search_service)
+        self._concept_tools = ConceptTools(concept_promotion, actor)
         self._provenance_tools = ProvenanceTools(provenance_service)
         self._retrieval_view = RetrievalView(
             engine,
@@ -206,6 +209,7 @@ class EngineFacade:
             "label_confirm": candidate_tools.label_confirm,
             "consolidate": candidate_tools.consolidate,
             "log_search": self._log_tools.log_search,
+            "promote_concept": self._concept_tools.promote_concept,
         }
 
     @property
@@ -272,6 +276,24 @@ class EngineFacade:
                             }
                     except (ScenePathError, OSError, ValueError):
                         continue
+        ensure_scene_anchor = getattr(self._anchor_policy, "ensure_scene_anchor", None)
+        if callable(ensure_scene_anchor):
+            anchored = ensure_scene_anchor(canonical, actor=self._actor)
+            anchored_scene_id = (
+                anchored.get("scene_id") if isinstance(anchored, Mapping) else None
+            )
+            if isinstance(anchored_scene_id, str) and anchored_scene_id:
+                anchored_scene = self._engine.scenes.get(anchored_scene_id)
+                if anchored_scene is not None:
+                    return {
+                        "scene_id": anchored_scene.scene_id,
+                        "workspace_path": anchored_scene.workspace_path,
+                        "canonical_path": anchored_scene.workspace_path,
+                        "scene_anchor_id": anchored_scene.scene_anchor_id,
+                    }
+            # Policy present but no scene resolved (e.g. temporary/test path
+            # skipped): never bypass it through the legacy bind path.
+            return dict(anchored) if isinstance(anchored, Mapping) else {}
         ctx = self._engine.issue_context(
             operation_id=self._engine.id_factory.new("op"),
             actor=self._actor,
@@ -292,15 +314,21 @@ class EngineFacade:
     def query(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         session_id = arguments.get("__session_id")
         scene_id = arguments.get("scene_id") or arguments.get("project_id")
-        if (
-            self._anchor_policy is not None
-            and isinstance(session_id, str)
-            and session_id.strip()
-            and isinstance(scene_id, str)
-            and scene_id.strip()
-        ):
-            self._anchor_policy.safe_ensure_session_anchor(
-                session_id, scene_id=scene_id, actor=self._actor
+        if self._anchor_policy is not None:
+            if (
+                isinstance(session_id, str)
+                and session_id.strip()
+                and isinstance(scene_id, str)
+                and scene_id.strip()
+            ):
+                self._anchor_policy.safe_ensure_session_anchor(
+                    session_id, scene_id=scene_id, actor=self._actor
+                )
+            self._anchor_policy.safe_ensure_host_anchors(
+                arguments.get("__anchor_host_kind"),
+                arguments.get("__anchor_host_instance"),
+                scene_id=scene_id if isinstance(scene_id, str) and scene_id.strip() else None,
+                actor=self._actor,
             )
         return self._retrieval_view.query(arguments)
 
@@ -333,6 +361,56 @@ class EngineFacade:
         """Internal full-tier original-fragment drill (readback + optional 5754 P link)."""
 
         return self._log_tools.drill(arguments)
+
+    def _require_log_search(self) -> Any:
+        service = getattr(self._log_tools, "service", None)
+        if service is None:
+            raise ToolError(
+                "internal_error",
+                "日志检索服务尚未接入（log_search service unavailable）",
+                details={"capability": "log_search"},
+            )
+        return service
+
+    def log_layer_status_view(
+        self, candidate_parameters_fingerprint: str | None = None
+    ) -> Mapping[str, Any]:
+        """Internal log-layer status view delegated to L-A LogSearchService.status."""
+
+        service = self._require_log_search()
+        return dict(
+            service.status(
+                candidate_parameters_fingerprint=candidate_parameters_fingerprint
+            )
+        )
+
+    def sync_log_turns(
+        self,
+        *,
+        host: str,
+        generation: int,
+        session: str,
+        cwd: str,
+        turns: Any,
+    ) -> Mapping[str, Any]:
+        """Internal log-layer sync delegated to L-A LogSearchService.sync_turns."""
+
+        service = self._require_log_search()
+        return dict(
+            service.sync_turns(
+                session=session,
+                cwd=cwd,
+                turns=turns,
+                generation=generation,
+                host=host,
+            )
+        )
+
+    def purge_log_session(self, *, host: str, session: str) -> Mapping[str, Any]:
+        """Internal log-layer purge delegated to L-A LogSearchService.purge_session."""
+
+        service = self._require_log_search()
+        return dict(service.purge_session(session=session, host=host))
 
     def index_log_pointers(self, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         """Host-side hook: index verified stable pointers when capture.log_layer is on."""

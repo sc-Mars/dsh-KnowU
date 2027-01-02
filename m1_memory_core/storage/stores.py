@@ -20,6 +20,7 @@ from .operations import (
     ReferenceAttachOp,
     RelatedCreateOp,
     RelatedDeltaOp,
+    RetrievalPLinkOp,
     RelationOpAppendOp,
     RelationOpCorrectionOp,
     SceneBindOp,
@@ -344,6 +345,38 @@ class EdgeStore:
                 "append_related_delta must use the engine's injected EdgeComposeParams",
             )
         return self._engine.submit(RelatedDeltaOp(edge_id, channel, direction, magnitude, evidence), ctx).first
+
+    def apply_retrieval_p_link(
+        self,
+        a_id: str,
+        b_id: str,
+        *,
+        query_id: str,
+        query_round_id: str | None,
+        evidence: Sequence[Mapping[str, Any]],
+        step: float,
+        actor: Actor | None,
+        ctx: WriteContext,
+    ) -> dict[str, Any]:
+        """Atomically dedupe + get/create related edge + apply one P delta.
+
+        The dedupe check and append share one SQLite write transaction, so
+        concurrent/retried calls for the same (edge, query_id, query_round_id)
+        produce exactly one P delta and one round ledger event.
+        """
+
+        self._actor_id(actor, ctx)
+        return self._engine.submit(
+            RetrievalPLinkOp(
+                a_id,
+                b_id,
+                query_id,
+                query_round_id,
+                tuple(evidence),
+                step,
+            ),
+            ctx,
+        ).first
 
     def archive_edge(
         self,

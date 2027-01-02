@@ -191,6 +191,20 @@ def build_ct1_snapshot() -> dict[str, Any]:
                     "note": _V5_1_WIRED_TOOLS[name],
                 }
             )
+        elif name == "promote_concept":
+            entries.append(
+                {
+                    "name": name,
+                    "disposition": "added-in-v5.1.2(new-controlled-write-tool)",
+                    "note": (
+                        "v5.1.2 新增唯一显式概念升格工具（registration=always、tier=controlled-write、additionalProperties=false）："
+                        "模型入参仅 name（必填非空）与可选 referenced_node_ids（非空字符串数组）；scene 由可信调用上下文注入，"
+                        "不暴露/不接受 scene_id、caller、host。output 含既有 promoted/idempotent/reason/op_id/node_id/source_node_ids/"
+                        "edge_type/edges_written 等，并新增 additive edge_ids/p_links/ignored_reference_ids/links_reason/node_created/node_reused。"
+                        "保存、写后钩子、后台任务或定期反思不会自动触发；快照式记录固定源卡集不追新引用；默认 related、none 关闭连接边。"
+                    ),
+                }
+            )
         elif name == "log_search":
             entries.append(
                 {
@@ -423,6 +437,24 @@ def build_ct1_snapshot() -> dict[str, Any]:
             "tool": "maintenance_preview, maintenance_apply, maintenance_rollback",
             "change": "v5.1：维护三工具 op 显式 12 值枚举（anchors/duplicates/types/coretrieval/structural/zombie_edges/duplicate_review/evo/retitle/archive/rollback/history_backfill）；preview→一次性 token→apply；rollback(apply_changes=false dry-run)；真实处理器：duplicate_review/duplicates/relational rollback/history_backfill/structural；工具错误映射 confirmation_required/confirm_token_invalid/confirmation_conflict/invalid_argument。",
         },
+        {
+            "id": "CT1-D-30",
+            "kind": "v5.1.2-new-controlled-write-tool",
+            "tool": "promote_concept",
+            "change": "v5.1.2 新增概念升格唯一显式受控写工具（always、tier=controlled-write、input additionalProperties=false）：入参仅 name 必填非空 + referenced_node_ids 可选非空字符串数组，不暴露 scene_id/caller/host；scene 由 MCP/引擎可信上下文注入；output 登记既有 promoted/idempotent/reason/op_id/action/node_id/target_node_ids/source_node_ids/edge_type/edges_written/ref_count/min_refs/scene_id/name/normalized_name 及 additive edge_ids/p_links/ignored_reference_ids/links_reason/node_created/node_reused。保存/后台不自动触发，快照源集不追新，默认 related、none 关闭，旧 none 记录仅在显式 re-promote 时按记录源集补边一次。",
+        },
+        {
+            "id": "CT1-D-31",
+            "kind": "v5.1.2-additive-observability",
+            "tool": "log_search, settings_get, settings_list, settings_set, settings_confirm, settings_reset, query_memory, memory_feedback",
+            "change": "v5.1.2 additive：log_search 结果项补 source_layer_label/ref_id/readback_status 等，retrieval.log_layer 补 reason/disabled_cause/source_layer_label，无 host reader 时默认 fail-closed 为 host_reader_unavailable(capture_state_missing)；settings_get/item 补 deprecated/deprecated_message/replacement，settings_list 隐藏已退役 capture.log_layer，settings_set/confirm/reset 对退役键返回 SETTINGS_KEY_DEPRECATED（零写入、不签发/消费 token）；read_memory 保持不变；query_memory.retrieval.assoc.residual 仅最终 L0/B 为数值、其余 null；query_memory.feedback_receipt 与 memory_feedback 响应内联新增 channel_deltas[].weight_before/weight_after/weight_cap/weight_saturated/weight_delta 与 not_effective_reasons（仅响应内联，不写 feedback_events/JSONL 账本/镜像/回放，重复幂等回执不伪造）。",
+        },
+        {
+            "id": "CT1-D-32",
+            "kind": "v5.1.2-diagnostics-additive+compat-disclosure",
+            "tool": "save_memory, update_memory",
+            "change": "v5.1.2 写门禁错误 details 增 issues[]（每项 code/path，必要处 index/allowed/expected/message）/sub_reason（首因 code）/field，保留 E_CARD_GATE_BLOCKED、reason_code、findings/field；message 指首因具体文案；显式非数组 evidence 由 evidence_missing 改归 evidence_invalid(not_an_array)（兼容披露），仅 evidence 键完全缺省时由 source_ref/source_refs 生成 citation；显式非法 evidence/duplicate_decision 原样进入 gate，非法 duplicate_decision 子因含 decision_not_object/unknown_fields/action_missing_or_invalid/candidate_missing_or_not_in_receipt/evidence_not_array/evidence_item_invalid/reason_not_string/keep_title_invalid/confirm_flag_not_boolean/confirm_token_invalid/confirmed_by_not_string；真实 /mcp 传输层保持严格 input schema，类型/未知字段在 handler 前以 invalid_argument（details 仅 path）拒绝，不产出 gate 级 issues。",
+        },
     ]
     instructions = catalog.instructions()
     snapshot = {
@@ -637,7 +669,19 @@ def build_ct2_snapshot() -> dict[str, Any]:
             "id": "CT2-D-09",
             "kind": "v5.1-additive-response-fields",
             "paths": ["/internal/retrieval/query", "/internal/feedback/record"],
-            "change": "v5.1 不新增 HTTP 路由（仍 8 条）：/internal/retrieval/query 响应透传 query_memory 的 additive 字段（modes_used/degraded_level/assoc/scene_routing/seed_routing/term_writeback/strongest_path_links 等与 matches 新字段）；/internal/feedback/record 透传 memory_feedback 的 tier/ledger_event_id/applied_edges/correction_required 等 additive 字段；旧字段保持。",
+            "change": "v5.1.0 不新增 HTTP 路由（当时仍 8 条；v5.1.2 日志层新增 3 条见 CT2-D-10）：/internal/retrieval/query 响应透传 query_memory 的 additive 字段（modes_used/degraded_level/assoc/scene_routing/seed_routing/term_writeback/strongest_path_links 等与 matches 新字段）；/internal/feedback/record 透传 memory_feedback 的 tier/ledger_event_id/applied_edges/correction_required 等 additive 字段；旧字段保持。",
+        },
+        {
+            "id": "CT2-D-10",
+            "kind": "v5.1.2-route-added",
+            "path": "/internal/log-layer/status",
+            "paths": [
+                "/internal/log-layer/status",
+                "/internal/log-layer/sync",
+                "/internal/log-layer/purge-session",
+            ],
+            "change": "v5.1.2 原生日志层新增 3 条内部路由（均 POST、auth=internal、仅回环 + 外置 x-knowu-internal 随机 token、统一错误信封）：status 只读返回 gate/index/legacy_source.parameters_file_confirmed（白名单投影，不回显路径/指纹/正文）；sync 受控写按固定顺序校验→gate/generation→scene→unchanged→逐 pointer 回读/完整性→gate/generation 再验→单事务整 turn 替换；purge-session 受控写只删该会话派生行、不查 gate/generation、幂等且不读宿主原文。当前运行期路由表 11 条（2 条公开 /health、/mcp + 9 条 /internal/*）；历史 CT-2 v1.1 33 条与旧源码 43 条基线不重写。",
+            "route_count": 11,
         },
         ],
         "changelog": {

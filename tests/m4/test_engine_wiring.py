@@ -368,5 +368,45 @@ class InjectionWiringTests(EngineWiringTestBase):
         self.assertTrue(broken is None or broken.empty)
 
 
+class SceneAnchorProductPathWiringTests(EngineWiringTestBase):
+    def test_ensure_scene_goes_through_ensure_scene_anchor_and_binds_scene(self):
+        workspace = (
+            Path(__file__).resolve().parents[2]
+            / ".knowu-test-workspaces"
+            / f"anchor-product-{uuid.uuid4().hex}"
+        )
+        workspace.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, workspace, True)
+        before = len(self.facade.engine.scenes.list())
+        created = self.facade.ensure_scene(str(workspace))
+        self.assertTrue(created["scene_id"])
+        self.assertEqual(created["workspace_path"], created["canonical_path"])
+        self.assertEqual(len(self.facade.engine.scenes.list()), before + 1)
+        scene = self.facade.engine.scenes.get(created["scene_id"])
+        self.assertIsNotNone(scene)
+        self.assertEqual(scene.scene_anchor_id, created["scene_anchor_id"])
+        policy = self.facade._anchor_policy
+        bindings = [
+            item
+            for item in policy.list_bindings(kind="scene")
+            if item["anchor_id"] == created["scene_anchor_id"]
+        ]
+        self.assertEqual(len(bindings), 1)
+        self.assertEqual(bindings[0]["scope_key"], created["workspace_path"])
+        again = self.facade.ensure_scene(str(workspace))
+        self.assertEqual(again["scene_id"], created["scene_id"])
+        self.assertEqual(len(self.facade.engine.scenes.list()), before + 1)
+        self.assertEqual(
+            len(
+                [
+                    item
+                    for item in policy.list_bindings(kind="scene")
+                    if item["anchor_id"] == created["scene_anchor_id"]
+                ]
+            ),
+            1,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

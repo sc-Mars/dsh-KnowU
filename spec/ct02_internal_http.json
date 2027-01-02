@@ -9,7 +9,7 @@
   "source": {
     "kind": "runtime_route_table",
     "route_table": "m4_channels_hosts.http.HttpApplication.route_table",
-    "route_table_sha256": "dd412185499ef4bdaedb3011a49314c96dc534762ecc66e968f04b32c059bff6",
+    "route_table_sha256": "fb4f8c132576c29d846a972b345905ca77c6e6c477b8e311394d8117a995d94d",
     "legacy_baseline": "spec/runtime-interface.appendix.json (internal_http)"
   },
   "bind_host": "127.0.0.1",
@@ -270,6 +270,141 @@
         "internal_error"
       ],
       "semantics": "Additive V5 route: persist auto-download preference (ModelManager preferences.json); disabling stops future automatic download triggers only, does not affect already-ready inference and leaves manual retry available."
+    },
+    {
+      "method": "POST",
+      "path": "/internal/log-layer/status",
+      "prefix": "/internal",
+      "auth": "internal",
+      "tier": "read-only",
+      "request": {
+        "body": "{} or {candidate_parameters_fingerprint: '<sha256 hex>'}; empty body allowed",
+        "header": "x-knowu-internal"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "enabled": "boolean",
+          "available": "boolean (only when enabled + host_supported + host_reader_ready + index readable)",
+          "reason": "string|null (log_layer_disabled|host_reader_unavailable|host_not_supported)",
+          "disabled_cause": "string|null (user|legacy_migrated|capture_state_missing|...)",
+          "generation": "integer|null (plugin capture generation)",
+          "host": "dsh",
+          "host_supported": "boolean",
+          "host_reader_ready": "boolean",
+          "legacy_source": {
+            "parameters_file_confirmed": "boolean (present only when candidate_parameters_fingerprint was supplied)"
+          },
+          "index": {
+            "schema_version": 2,
+            "instance_id": "string|null (opaque; never a filesystem path)",
+            "path_kind": "bank_derived",
+            "segments": "integer",
+            "sessions": "integer",
+            "turns": "integer"
+          }
+        }
+      },
+      "errors": [
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "non_loopback_peer",
+        "bad_request",
+        "invalid_argument",
+        "log_layer_unavailable",
+        "log_index_unavailable",
+        "internal_error"
+      ],
+      "semantics": "Additive v5.1.2 route: read-only DSH original-log gate/index status for the loopback plugin. Returns only allowlisted metadata; never absolute paths, tokens, original text or query text. legacy_source.parameters_file_confirmed compares a caller-supplied parameter-file path fingerprint with the engine's actually loaded parameters file (boolean only, no path)."
+    },
+    {
+      "method": "POST",
+      "path": "/internal/log-layer/sync",
+      "prefix": "/internal",
+      "auth": "internal",
+      "tier": "controlled-write",
+      "request": {
+        "body": "{schema_version:1, host:'dsh', generation:int>=0, session:non-empty string, cwd:non-empty real workspace dir, turns:[{turn:'canonical decimal', ts?:finite epoch seconds, pointers:[{host,session,turn,offset:{start,end},sha256,message_id?,seq?,part?}]}]}",
+        "header": "x-knowu-internal",
+        "limits": "<=16 turns, <=128 pointers, raw body <=256 KiB, single pointer offset span <=8192 code points; never truncated"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "ok": true,
+          "host": "dsh",
+          "session": "string",
+          "scene_id": "string",
+          "generation": "integer",
+          "turns": [
+            {
+              "turn": "string",
+              "status": "indexed|unchanged",
+              "indexed": "integer",
+              "unchanged": "boolean",
+              "removed": "integer",
+              "failed": [
+                {
+                  "ref_id": "string",
+                  "code": "string"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "errors": [
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "non_loopback_peer",
+        "bad_request",
+        "invalid_argument",
+        "host_not_supported",
+        "scene_unresolved",
+        "reference_pointer_invalid",
+        "reference_pointer_out_of_range",
+        "log_layer_disabled",
+        "log_layer_gate_changed",
+        "host_reader_unavailable",
+        "log_index_unavailable",
+        "log_layer_unavailable",
+        "internal_error"
+      ],
+      "semantics": "Additive v5.1.2 route: synchronise whole DSH user-original turns into the derived index. Validation order: JSON/size/limits -> plugin gate + generation -> scene ensure -> unchanged check -> verified host readback (code-point span + UTF-8 SHA-256) -> gate re-check -> single-transaction whole-turn replacement. Gate closed or changed generation writes nothing; pointer readback failures are reported per turn without persisting text. No original text or absolute path is returned."
+    },
+    {
+      "method": "POST",
+      "path": "/internal/log-layer/purge-session",
+      "prefix": "/internal",
+      "auth": "internal",
+      "tier": "controlled-write",
+      "request": {
+        "body": "{schema_version:1, host:'dsh', session:'<DSH session id>'} (no generation; gate not consulted)",
+        "header": "x-knowu-internal"
+      },
+      "response": {
+        "ok": true,
+        "data": {
+          "ok": true,
+          "host": "dsh",
+          "session": "string",
+          "removed_segments": "integer",
+          "removed_turns": "integer",
+          "removed_terms": "integer"
+        }
+      },
+      "errors": [
+        "internal_auth_missing",
+        "internal_auth_invalid",
+        "non_loopback_peer",
+        "bad_request",
+        "invalid_argument",
+        "host_not_supported",
+        "log_index_unavailable",
+        "log_layer_unavailable",
+        "internal_error"
+      ],
+      "semantics": "Additive v5.1.2 route: delete derived segments/terms/log_turns rows of one DSH session; independent of capture gate/generation, idempotent, missing session returns zero counts; never reads host originals and never touches memory nodes/edges or other sessions."
     }
   ],
   "additive_delta": [
@@ -334,7 +469,19 @@
         "/internal/retrieval/query",
         "/internal/feedback/record"
       ],
-      "change": "v5.1 不新增 HTTP 路由（仍 8 条）：/internal/retrieval/query 响应透传 query_memory 的 additive 字段（modes_used/degraded_level/assoc/scene_routing/seed_routing/term_writeback/strongest_path_links 等与 matches 新字段）；/internal/feedback/record 透传 memory_feedback 的 tier/ledger_event_id/applied_edges/correction_required 等 additive 字段；旧字段保持。"
+      "change": "v5.1.0 不新增 HTTP 路由（当时仍 8 条；v5.1.2 日志层新增 3 条见 CT2-D-10）：/internal/retrieval/query 响应透传 query_memory 的 additive 字段（modes_used/degraded_level/assoc/scene_routing/seed_routing/term_writeback/strongest_path_links 等与 matches 新字段）；/internal/feedback/record 透传 memory_feedback 的 tier/ledger_event_id/applied_edges/correction_required 等 additive 字段；旧字段保持。"
+    },
+    {
+      "id": "CT2-D-10",
+      "kind": "v5.1.2-route-added",
+      "path": "/internal/log-layer/status",
+      "paths": [
+        "/internal/log-layer/status",
+        "/internal/log-layer/sync",
+        "/internal/log-layer/purge-session"
+      ],
+      "change": "v5.1.2 原生日志层新增 3 条内部路由（均 POST、auth=internal、仅回环 + 外置 x-knowu-internal 随机 token、统一错误信封）：status 只读返回 gate/index/legacy_source.parameters_file_confirmed（白名单投影，不回显路径/指纹/正文）；sync 受控写按固定顺序校验→gate/generation→scene→unchanged→逐 pointer 回读/完整性→gate/generation 再验→单事务整 turn 替换；purge-session 受控写只删该会话派生行、不查 gate/generation、幂等且不读宿主原文。当前运行期路由表 11 条（2 条公开 /health、/mcp + 9 条 /internal/*）；历史 CT-2 v1.1 33 条与旧源码 43 条基线不重写。",
+      "route_count": 11
     }
   ],
   "changelog": {
@@ -679,6 +826,24 @@
         "path": "/internal/model/auto-download",
         "disposition": "added",
         "note": "Additive V5 route: persist auto-download preference (ModelManager preferences.json); disabling stops future automatic download triggers only, does not affect already-ready inference and leaves manual retry available."
+      },
+      {
+        "method": "POST",
+        "path": "/internal/log-layer/status",
+        "disposition": "added",
+        "note": "Additive v5.1.2 route: read-only DSH original-log gate/index status for the loopback plugin. Returns only allowlisted metadata; never absolute paths, tokens, original text or query text. legacy_source.parameters_file_confirmed compares a caller-supplied parameter-file path fingerprint with the engine's actually loaded parameters file (boolean only, no path)."
+      },
+      {
+        "method": "POST",
+        "path": "/internal/log-layer/sync",
+        "disposition": "added",
+        "note": "Additive v5.1.2 route: synchronise whole DSH user-original turns into the derived index. Validation order: JSON/size/limits -> plugin gate + generation -> scene ensure -> unchanged check -> verified host readback (code-point span + UTF-8 SHA-256) -> gate re-check -> single-transaction whole-turn replacement. Gate closed or changed generation writes nothing; pointer readback failures are reported per turn without persisting text. No original text or absolute path is returned."
+      },
+      {
+        "method": "POST",
+        "path": "/internal/log-layer/purge-session",
+        "disposition": "added",
+        "note": "Additive v5.1.2 route: delete derived segments/terms/log_turns rows of one DSH session; independent of capture gate/generation, idempotent, missing session returns zero counts; never reads host originals and never touches memory nodes/edges or other sessions."
       }
     ]
   }

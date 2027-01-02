@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import secrets
 import sqlite3
+import threading
+from collections import OrderedDict
 from datetime import timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -21,7 +23,15 @@ from .actions import (
     register_pending,
     update_action_payload,
 )
-from .cache import CACHE_FILE_NAME, DerivedCache
+from .cache import (
+    ACTION_PAYLOAD_SCHEMA,
+    CACHE_FILE_NAME,
+    DerivedCache,
+    migrate_query_privacy_for_engine,
+    query_fingerprint,
+    sanitize_query_observation,
+    term_fingerprint,
+)
 from .embeddings import EmbeddingRuntime
 from .errors import RetrievalError
 from .expansion import (
@@ -69,6 +79,76 @@ _FIELD_ORDER = ("title", "body", "reference_text")
 _CHANNEL_ORDER = ("keyword", "semantic", "structural", "related", "supersede")
 _MODE_ORDER = ("keyword", "semantic", "time", "structural", "related", "supersede")
 _QUERY_OPT_LOG_NAME = "query-opt-observations.jsonl"
+# Process-local query text is only kept for same-process full-tier drill
+# side effects (T10 term writeback and P-link).  It is bounded by the action
+# expiry (TTL) and by this LRU capacity, never serialized.
+_QUERY_CONTEXT_MAX = 256
+
+# v5.1.2 KU-PRD-C-6030: the M1 layer must not import M2 (foundation import
+# direction; ``m2_memory_policy.terms.shell`` is not a public M1 entry), so the
+# frozen ``term_shell`` predicate is mirrored here.  The canonical definition
+# lives in ``m2_memory_policy.terms.shell.is_term_shell``; keep this an exact
+# mirror (active + non-anchor + source_kind == "retrieval_event" + empty body
+# after normalization) and check consistency in
+# tests/m1_memory_core/test_termshell_order.py.
+_TERM_SHELL_SOURCE_KIND = "retrieval_event"
+_ANCHOR_ID_PREFIX = "anchor:v1:"
+_FIELD_MISSING = object()
+
+
+def _node_field(node: Any, key: str, default: Any = None) -> Any:
+    if isinstance(node, Mapping):
+        return node.get(key, default)
+    return getattr(node, key, default)
+
+
+def _is_term_shell_node(node: Any) -> bool:
+    """Exact M1 mirror of ``m2_memory_policy.terms.shell.is_term_shell``.
+
+    v5.1.2 E2a (T-1866): used only to place vocabulary shells after
+    substantive cards; it never excludes a shell from the result set.
+    """
+
+    if node is None:
+        return False
+    node_id = _node_field(node, "id", _FIELD_MISSING)
+    if node_id is _FIELD_MISSING:
+        node_id = _node_field(node, "card_id", None)
+    if isinstance(node_id, str) and node_id.startswith(_ANCHOR_ID_PREFIX):
+        return False
+    status = _node_field(node, "status", "active")
+    if not isinstance(status, str) or status.strip().lower() != "active":
+        return False
+    source_kind = _node_field(node, "source_kind", "")
+    if str(source_kind or "").strip().lower() != _TERM_SHELL_SOURCE_KIND:
+        return False
+    body = _node_field(node, "body", "")
+    text = "" if body is None else str(body)
+    return not text.strip()
+
+
+def _order_substantive_before_shells(
+    ordered: Sequence[tuple[str, Mapping[str, Any]]],
+) -> list[tuple[str, Mapping[str, Any]]]:
+    """Stable in-memory content-tier partition (substantive 0, term_shell 1).
+
+    One pass over the already-sorted candidates, preserving the incoming
+    ``(-score, node_id)`` order inside each tier.  Only the loaded candidate
+    node fields are inspected: no score changes, no channel truncation changes
+    and no extra DB reads.  Must run before ``ordered[:effective_top]`` so a
+    shell can never displace a substantive card at any top_k.
+    """
+
+    substantive: list[tuple[str, Mapping[str, Any]]] = []
+    shells: list[tuple[str, Mapping[str, Any]]] = []
+    for item in ordered:
+        entry = item[1]
+        node = entry.get("node") if isinstance(entry, Mapping) else None
+        if _is_term_shell_node(node):
+            shells.append(item)
+        else:
+            substantive.append(item)
+    return substantive + shells
 
 
 class RetrievalService:
@@ -117,6 +197,9 @@ class RetrievalService:
             ),
         )
         self._query_opt_records: list[dict[str, Any]] = []
+        self._query_contexts: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._query_context_lock = threading.Lock()
+        self._query_context_limit = _QUERY_CONTEXT_MAX
         self._observations: dict[str, int] = {
             "degraded_queries": 0,
             "semantic_queries": 0,
@@ -128,7 +211,13 @@ class RetrievalService:
             "query_opt_log_failures": 0,
             "term_writeback_failures": 0,
             "strongest_path_p_link_failures": 0,
+            "p_link_context_unavailable": 0,
+            "term_writeback_context_unavailable": 0,
+            "query_privacy_migration_failures": 0,
+            "query_privacy_migrated_actions": 0,
+            "query_privacy_migrated_observations": 0,
         }
+        self._run_query_privacy_migration()
 
     # ------------------------------------------------------------------ diagnostics
     @property
@@ -162,6 +251,92 @@ class RetrievalService:
                 "derived retrieval index is unavailable",
                 {"engine_code": type(exc).__name__},
             ) from exc
+
+    # ------------------------------------------------------------------ query privacy
+    def _run_query_privacy_migration(self) -> None:
+        """Scrub legacy raw query artifacts once per first open (idempotent)."""
+
+        try:
+            summary = migrate_query_privacy_for_engine(
+                self._engine,
+                now_ts=self._now_ts(),
+                on_legacy_action=self._adopt_legacy_query_context,
+            )
+        except Exception:  # noqa: BLE001 - migration failure never blocks startup
+            self._observations["query_privacy_migration_failures"] += 1
+            return
+        cache_summary = summary.get("cache") or {}
+        observation_summary = summary.get("observations") or {}
+        migrated_actions = cache_summary.get("migrated_actions")
+        if isinstance(migrated_actions, int) and migrated_actions > 0:
+            self._observations["query_privacy_migrated_actions"] += migrated_actions
+        migrated_lines = observation_summary.get("migrated_lines")
+        if isinstance(migrated_lines, int) and migrated_lines > 0:
+            self._observations["query_privacy_migrated_observations"] += migrated_lines
+        if not summary.get("complete", False):
+            self._observations["query_privacy_migration_failures"] += 1
+
+    def _adopt_legacy_query_context(self, context: Mapping[str, Any]) -> None:
+        query_id = context.get("query_id")
+        query = context.get("query")
+        if not isinstance(query_id, str) or not isinstance(query, str) or not query.strip():
+            return
+        self._remember_query_context(
+            query_id,
+            query,
+            context.get("scene_id"),
+            context.get("session_id"),
+            float(context.get("expires_at") or 0.0),
+        )
+
+    def _prune_query_contexts_locked(self, now_ts: float) -> None:
+        expired = [
+            key
+            for key, context in self._query_contexts.items()
+            if float(context.get("expires_at") or 0.0) <= now_ts
+        ]
+        for key in expired:
+            self._query_contexts.pop(key, None)
+
+    def _remember_query_context(
+        self,
+        query_id: str,
+        query: str,
+        scene_id: Any,
+        session_id: Any,
+        expires_at: float,
+    ) -> None:
+        if not isinstance(query_id, str) or not query_id.strip():
+            return
+        now_ts = self._now_ts()
+        if expires_at <= now_ts:
+            return
+        terms = tuple(extract_terms(query))
+        with self._query_context_lock:
+            self._prune_query_contexts_locked(now_ts)
+            self._query_contexts.pop(query_id, None)
+            self._query_contexts[query_id] = {
+                "query": query,
+                "terms": terms,
+                "scene_id": scene_id,
+                "session_id": session_id,
+                "expires_at": float(expires_at),
+            }
+            limit = max(1, int(self._query_context_limit))
+            while len(self._query_contexts) > limit:
+                self._query_contexts.popitem(last=False)
+
+    def _query_context(self, query_id: Any) -> dict[str, Any] | None:
+        if not isinstance(query_id, str) or not query_id.strip():
+            return None
+        now_ts = self._now_ts()
+        with self._query_context_lock:
+            self._prune_query_contexts_locked(now_ts)
+            context = self._query_contexts.get(query_id)
+            if context is None:
+                return None
+            self._query_contexts.move_to_end(query_id)
+            return dict(context)
 
     def _list_active_nodes(self, *, include_superseded: bool = False) -> list[Any]:
         try:
@@ -401,15 +576,19 @@ class RetrievalService:
         analysis: Mapping[str, Any],
         *,
         mode: str,
+        query: str,
     ) -> None:
-        record = {
-            "query_id": query_id,
-            "mode": mode,
-            "observed_at": self._clock.now().isoformat(),
-            "elements": dict(analysis.get("elements") or {}),
-            "rewrites": list(analysis.get("rewrites") or []),
-            "terms": list(analysis.get("terms") or []),
-        }
+        record = sanitize_query_observation(
+            {
+                "query_id": query_id,
+                "mode": mode,
+                "observed_at": self._clock.now().isoformat(),
+                "elements": dict(analysis.get("elements") or {}),
+                "rewrites": list(analysis.get("rewrites") or []),
+                "terms": list(analysis.get("terms") or []),
+            },
+            query=query,
+        )
         self._query_opt_records.append(record)
         if len(self._query_opt_records) > 200:
             del self._query_opt_records[:-200]
@@ -554,6 +733,7 @@ class RetrievalService:
                     query_id,
                     analysis,
                     mode="active" if settings.query_opt_enabled else "shadow",
+                    query=query,
                 )
 
             semantic_hits = []
@@ -1019,6 +1199,10 @@ class RetrievalService:
                 candidates.items(),
                 key=lambda item: (-float(item[1]["score"]), item[0]),
             )
+            # v5.1.2 KU-PRD-C-6030: stable content-tier partition (substantive
+            # first, term_shell last; original order kept inside each tier) on
+            # the already-loaded candidate nodes, BEFORE the top_k slice below.
+            ordered = _order_substantive_before_shells(ordered)
             matches: list[dict[str, Any]] = []
             match_meta: dict[str, dict[str, Any]] = {}
             for node_id, entry in ordered[:effective_top]:
@@ -1229,6 +1413,7 @@ class RetrievalService:
                 exposure_ids = [item["node_id"] for item in matches][
                     : settings.exposure_max_ids
                 ]
+                query_terms = list(extract_terms(query))
                 action = QueryAction(
                     query_id=query_id,
                     scene_id=scene_id,
@@ -1236,6 +1421,12 @@ class RetrievalService:
                     created_at=now_dt.timestamp(),
                     expires_at=now_dt.timestamp() + settings.action_window_seconds,
                     payload={
+                        "payload_schema": ACTION_PAYLOAD_SCHEMA,
+                        "query_fingerprint": query_fingerprint(query),
+                        "query_terms_count": len(query_terms),
+                        "query_terms_fingerprints": [
+                            term_fingerprint(term) for term in query_terms
+                        ],
                         "modes_requested": modes_requested,
                         "modes_used": modes_used,
                         "degraded": degraded,
@@ -1245,13 +1436,18 @@ class RetrievalService:
                         "top_k": effective_top,
                         "matches": match_meta,
                         "exposure_ids": exposure_ids,
-                        "query_terms": list(extract_terms(query)),
-                        "query_text": query,
                         "p_link_requested": [],
                     },
                 )
                 with connection:
                     insert_action(connection, action)
+                self._remember_query_context(
+                    query_id,
+                    query,
+                    scene_id,
+                    session_id,
+                    action.expires_at,
+                )
             return envelope
         except RetrievalError:
             raise
@@ -1331,6 +1527,7 @@ class RetrievalService:
             "query": query,
             "result_node_ids": list(result_node_ids),
             "round_kind": round_kind,
+            "query_round_id": f"{query_id}:{round_kind}",
             "session_id": session_id,
         }
         try:
@@ -1454,6 +1651,7 @@ class RetrievalService:
                 if reference_result is not None
                 else None
             )
+            p_link_degraded: dict[str, Any] | None = None
             if (
                 action is not None
                 and in_exposure
@@ -1462,34 +1660,49 @@ class RetrievalService:
             ):
                 requested = list(action.payload.get("p_link_requested") or [])
                 if node_id not in requested:
-                    try:
-                        self._link_port.request_p_link(
-                            FullTierLinkRequest(
-                                query_id=action.query_id,
-                                scene_id=action.scene_id,
-                                source_text_node_id=node.id,
-                                keyword_terms=action.query_terms(),
+                    context = self._query_context(action.query_id)
+                    if context is None:
+                        self._observations["p_link_context_unavailable"] += 1
+                        p_link_degraded = {
+                            "enabled": True,
+                            "skipped": True,
+                            "reason": "query_context_unavailable",
+                        }
+                    else:
+                        try:
+                            self._link_port.request_p_link(
+                                FullTierLinkRequest(
+                                    query_id=action.query_id,
+                                    scene_id=action.scene_id,
+                                    source_text_node_id=node.id,
+                                    keyword_terms=tuple(context.get("terms") or ()),
+                                )
                             )
-                        )
-                        action.payload["p_link_requested"] = [*requested, node_id]
-                        assert connection is not None
-                        with connection:
-                            update_action_payload(connection, action)
-                    except Exception:  # noqa: BLE001 - P-link failure never blocks full tier
-                        self._observations["p_link_failures"] += 1
+                            action.payload["p_link_requested"] = [*requested, node_id]
+                            assert connection is not None
+                            with connection:
+                                update_action_payload(connection, action)
+                        except Exception:  # noqa: BLE001 - P-link failure never blocks full tier
+                            self._observations["p_link_failures"] += 1
             term_writeback = None
             if action is not None and in_exposure and self._terms_port is not None:
-                query_text = action.payload.get("query_text")
-                if not isinstance(query_text, str) or not query_text.strip():
-                    query_text = " ".join(action.query_terms())
-                term_writeback = self._safe_term_writeback(
-                    query_id=action.query_id,
-                    scene_id=action.scene_id,
-                    query=query_text,
-                    result_node_ids=[node.id],
-                    round_kind="full",
-                    session_id=action.session_id,
-                )
+                context = self._query_context(action.query_id)
+                if context is None:
+                    self._observations["term_writeback_context_unavailable"] += 1
+                    term_writeback = {
+                        "enabled": True,
+                        "skipped": True,
+                        "reason": "query_context_unavailable",
+                    }
+                else:
+                    term_writeback = self._safe_term_writeback(
+                        query_id=action.query_id,
+                        scene_id=action.scene_id,
+                        query=str(context.get("query") or ""),
+                        result_node_ids=[node.id],
+                        round_kind="full",
+                        session_id=action.session_id,
+                    )
             content: dict[str, Any] = {
                 "body": node.body,
                 "reference_text": (
@@ -1516,6 +1729,8 @@ class RetrievalService:
             }
             if term_writeback is not None:
                 response["term_writeback"] = term_writeback
+            if p_link_degraded is not None:
+                response["p_link"] = p_link_degraded
             if action is not None:
                 meta = action.match_meta(node_id)
                 if meta is not None:

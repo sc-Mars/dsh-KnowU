@@ -85,7 +85,7 @@ test("stdio proxy forwards MCP initialize/tools/list with stable-core instructio
       for (const required of ["query_memory", "read_memory", "save_memory", "update_memory", "memory_status", "list_scenes", "memory_feedback", "settings_list", "settings_get", "settings_set", "settings_confirm", "archive_memory", "restore_memory", "delete_memory", "restore_card", "log_search", "label_pending", "label_submit", "label_confirm", "consolidate", "maintenance_preview", "maintenance_apply", "maintenance_rollback", "memory_merge", "memory_split", "memory_duplicate_check"]) {
         assert.ok(names.includes(required), `missing tool ${required}`);
       }
-      assert.equal(names.length, 32, "default tool surface hides the 12 unwired placeholders");
+      assert.equal(names.length, 33, "default tool surface hides the 12 unwired placeholders");
       for (const hidden of ["add_relation", "clear_memory", "delete_scene", "export_memory", "import_memory", "promote_memory", "reject_memory", "rename_scene", "set_scene_archived", "rename_project", "delete_project", "set_project_archived"]) {
         assert.ok(!names.includes(hidden), `unwired placeholder must be hidden by default: ${hidden}`);
       }

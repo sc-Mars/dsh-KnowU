@@ -5,6 +5,7 @@
 // identity, so it cannot supply this context.
 import { callMcpTool, listMcpTools, readInternalToken } from "./engine-client.mjs";
 import { callerFromExec, callerHeaders } from "./caller-context.mjs";
+import { hostIdentityFromProfileDir } from "./host-identity.mjs";
 
 export function publicToolName(rawName, serverName = "knowu") {
   return `mcp__${serverName}__${rawName}`;
@@ -22,6 +23,8 @@ export function createToolBridge({ ctx, paths, params = null, serverName = "know
   let disposed = false;
   let inFlight = null;
   let registeredNames = [];
+  // Host identity comes from the DSH profile dir (never from exec/env/args).
+  const hostIdentity = hostIdentityFromProfileDir(paths?.profileDir);
 
   function toolsService() {
     try {
@@ -56,6 +59,9 @@ export function createToolBridge({ ctx, paths, params = null, serverName = "know
             const fallbackCwd = String(resolveCwd(sessionIdForCall) || "").trim();
             if (fallbackCwd) caller = callerFromExec(exec, fallbackCwd, turnId);
           }
+        }
+        if (caller && hostIdentity) {
+          caller = { ...caller, hostKind: hostIdentity.hostKind, hostInstance: hostIdentity.hostInstance };
         }
         const token = readInternalToken(paths.tokenFile);
         const headers = callerHeaders(caller, token);

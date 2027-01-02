@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace as _dataclass_replace
 from typing import Any, Callable, Mapping, Sequence
 
-from m1_memory_core.storage import Actor, MemoryEngine, NodeCreate, NodePatch, TermUpsertOp
+from m1_memory_core.storage import (
+    Actor,
+    MemoryEngine,
+    NodeCreate,
+    NodeCreateOp,
+    NodePatch,
+    SupersedeCreateOp,
+    TermUpsertOp,
+)
 
 from .audit import GateAuditLog
 from .edges import (
@@ -22,8 +32,11 @@ from .errors import (
 from .gates import evaluate_write
 from .params import PolicyParams, resolve_policy_params
 from .relation_records import RelationOpRecorder, node_snapshot
+from .text import normalize_title
 
 _UPDATE_PATCH_FIELDS = ("title", "body", "source_kind", "source_refs", "evidence", "type")
+_QUERY_ROUND_ID_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+_QUERY_ROUND_ID_ALLOWED_PATTERN = "^[A-Za-z0-9_.:-]{1,128}$"
 
 
 def _read_keep_previous_body(source: Any) -> bool:
@@ -96,6 +109,7 @@ class WritePolicyService:
                     "scene_id": node.scene_id,
                     "title": node.title,
                     "body": node.body,
+                    "source_kind": node.source_kind,
                     "status": node.status,
                     "derived_status": "superseded" if node.id in superseded else None,
                 }
@@ -384,21 +398,141 @@ class WritePolicyService:
                 node_exists=self._engine.nodes.exists,
             )
 
-        saved = self._engine.nodes.insert(self._node_create(payload), self._ctx(op_id, actor))
-        receipt["node_id"] = saved.id
-        if isinstance(decision, Mapping) and action == "supersede":
-            evidence = decision.get("evidence") or payload.get("evidence") or []
-            edge = self._engine.edges.create_supersede(
-                decision.get("candidate_card_id"),
-                saved.id,
-                list(evidence),
-                actor,
-                self._ctx(op_id, actor),
+        # v5.1.2 KU-PRD-C-6030: a substantive save retires every active
+        # same-scene/same-title term_shell to the saved card and rebinds the
+        # title's term_keys in the SAME transaction as the card insert.  Any
+        # failure rolls the whole batch back (no half-retired shells, dangling
+        # edges or wrong index targets).  Substantive cards are never touched.
+        from m1_memory_core.retrieval import normalize_term_title
+        from ..terms.shell import active_same_title_shell_ids
+
+        scene_value = payload.get("scene_id")
+        title_value = payload.get("title")
+        shell_ids = active_same_title_shell_ids(
+            existing,
+            scene_id=scene_value,
+            normalized_title=normalize_title(title_value, params),
+            normalize_title=lambda raw: normalize_title(raw, params),
+        )
+        new_card = self._node_create(payload)
+        new_id = new_card.id
+        if not isinstance(new_id, str) or not new_id:
+            new_id = self._engine.id_factory.new("node")
+            new_card = _dataclass_replace(new_card, id=new_id)
+        node_evidence = [dict(item) for item in (payload.get("evidence") or ())]
+        explicit_candidate = (
+            decision.get("candidate_card_id")
+            if isinstance(decision, Mapping) and action == "supersede"
+            else None
+        )
+        explicit_evidence = (
+            list(decision.get("evidence") or node_evidence)
+            if isinstance(decision, Mapping) and action == "supersede"
+            else node_evidence
+        )
+
+        # term_keys rebinding: only when a binding for this title already
+        # exists, or when term_shell(s) for the title are being retired (they
+        # are vocabulary shells and must resolve to the landing card).
+        term_norm = ""
+        term_row: Mapping[str, Any] | None = None
+        if isinstance(scene_value, str) and scene_value.strip():
+            traditional = False
+            try:
+                getter = getattr(self._parameters, "get_bool", None)
+                if callable(getter):
+                    traditional = bool(
+                        getter("term_extract.normalize.traditional_simplified")
+                    )
+                else:
+                    raw_get = getattr(self._parameters, "get", None)
+                    if callable(raw_get):
+                        traditional = bool(
+                            raw_get("term_extract.normalize.traditional_simplified")
+                        )
+            except Exception:  # noqa: BLE001 - optional term normalization switch
+                traditional = False
+            term_norm = normalize_term_title(
+                title_value,
+                trim=params.title_trim,
+                nfkc=params.title_nfkc,
+                collapse_whitespace=params.title_collapse_whitespace,
+                strip_trailing_punctuation=params.title_strip_trailing_punctuation,
+                case_fold_latin=params.title_case_fold_latin,
+                traditional_simplified=traditional,
             )
-            receipt["supersede_edges"] = [
-                {"edge_id": edge.id, "from": decision.get("candidate_card_id"), "to": saved.id}
-            ]
-            receipt["relation_op_id"] = self._record_supersede_choice(decision, saved, edge, actor, op_id)
+            if term_norm:
+                term_row = self._engine.term_keys.get(scene_value, term_norm)
+        rebind_term_keys = bool(term_norm) and (
+            bool(shell_ids) or term_row is not None
+        )
+
+        ops: list[Any] = [NodeCreateOp(new_card)]
+        if explicit_candidate is not None:
+            ops.append(
+                SupersedeCreateOp(
+                    str(explicit_candidate), new_id, explicit_evidence, actor.id
+                )
+            )
+        for shell_id in shell_ids:
+            ops.append(
+                SupersedeCreateOp(shell_id, new_id, node_evidence, actor.id)
+            )
+        if rebind_term_keys:
+            ops.append(
+                TermUpsertOp(
+                    scene_id=str(scene_value),
+                    normalized_title=term_norm,
+                    node=_dataclass_replace(new_card, type=None),
+                    preferred_node_id=new_id,
+                )
+            )
+
+        tx = self._engine.submit_batch(ops, self._ctx(op_id, actor))
+        values = list(tx.results)
+        saved = values[0]
+        cursor = 1
+        explicit_edge = None
+        if explicit_candidate is not None:
+            explicit_edge = values[cursor]
+            cursor += 1
+        auto_supersede_edges: list[dict[str, Any]] = []
+        for shell_id in shell_ids:
+            shell_edge = values[cursor]
+            cursor += 1
+            auto_supersede_edges.append(
+                {"edge_id": shell_edge.id, "from": shell_id, "to": saved.id}
+            )
+        term_rebind = values[cursor] if rebind_term_keys else None
+
+        receipt["node_id"] = saved.id
+        supersede_record: list[dict[str, Any]] = []
+        if explicit_edge is not None:
+            supersede_record.append(
+                {
+                    "edge_id": explicit_edge.id,
+                    "from": explicit_candidate,
+                    "to": saved.id,
+                }
+            )
+        supersede_record.extend(auto_supersede_edges)
+        if supersede_record:
+            receipt["supersede_edges"] = supersede_record
+        if shell_ids or term_rebind is not None:
+            receipt["term_shell_retirement"] = {
+                "shell_ids": list(shell_ids),
+                "supersede_edges": auto_supersede_edges,
+                "term_keys_rebound": bool(
+                    term_rebind is not None
+                    and isinstance(term_rebind, Mapping)
+                    and term_rebind.get("node_id") == saved.id
+                ),
+                "term_key": term_rebind.get("term_key") if isinstance(term_rebind, Mapping) else None,
+            }
+        if explicit_edge is not None:
+            receipt["relation_op_id"] = self._record_supersede_choice(
+                decision, saved, explicit_edge, actor, op_id
+            )
         elif isinstance(decision, Mapping) and action == "keep":
             receipt["relation_op_id"] = self._record_keep_choice(decision, saved, actor, op_id)
         if isinstance(decision, Mapping):
@@ -658,12 +792,115 @@ class WritePolicyService:
         shaped["node_id"] = None
         shaped["chosen_action"] = "merge"
         shaped["merge_sources"] = list(sources)
+        if out.get("status") == "applied" and out.get("result_node_id"):
+            retired = self._retire_shells_after_merge(
+                payload, str(out["result_node_id"]), actor, operation_id
+            )
+            if retired is not None:
+                shaped["term_shell_retirement"] = retired
         if out.get("status") == "preview":
             shaped["requires_confirmation"] = True
             shaped["persisted"] = False
         else:
             shaped["requires_confirmation"] = False
         return shaped
+
+    def _retire_shells_after_merge(
+        self,
+        payload: Mapping[str, Any],
+        result_node_id: str,
+        actor: Actor,
+        operation_id: str,
+    ) -> dict[str, Any] | None:
+        """Retire coexisting same-title term_shell nodes to a persisted merge result.
+
+        v5.1.2 KU-PRD-C-6030.  The merge result card itself is created by
+        RelationOpsService in its own transaction; this follow-up batch is
+        all-or-nothing for the shell supersede edges + term_keys rebinding
+        (only term_shell nodes are touched; substantive cards are never
+        auto-retired here).
+        """
+
+        from m1_memory_core.retrieval import normalize_term_title
+        from ..terms.shell import active_same_title_shell_ids
+
+        params = self._params()
+        shell_ids = active_same_title_shell_ids(
+            self._existing_views(),
+            scene_id=payload.get("scene_id"),
+            normalized_title=normalize_title(payload.get("title"), params),
+            normalize_title=lambda raw: normalize_title(raw, params),
+        )
+        scene_value = payload.get("scene_id")
+        term_norm = ""
+        term_row: Mapping[str, Any] | None = None
+        if isinstance(scene_value, str) and scene_value.strip():
+            traditional = False
+            try:
+                getter = getattr(self._parameters, "get_bool", None)
+                if callable(getter):
+                    traditional = bool(
+                        getter("term_extract.normalize.traditional_simplified")
+                    )
+                else:
+                    raw_get = getattr(self._parameters, "get", None)
+                    if callable(raw_get):
+                        traditional = bool(
+                            raw_get("term_extract.normalize.traditional_simplified")
+                        )
+            except Exception:  # noqa: BLE001 - optional term normalization switch
+                traditional = False
+            term_norm = normalize_term_title(
+                payload.get("title"),
+                trim=params.title_trim,
+                nfkc=params.title_nfkc,
+                collapse_whitespace=params.title_collapse_whitespace,
+                strip_trailing_punctuation=params.title_strip_trailing_punctuation,
+                case_fold_latin=params.title_case_fold_latin,
+                traditional_simplified=traditional,
+            )
+            if term_norm:
+                term_row = self._engine.term_keys.get(scene_value, term_norm)
+        if not shell_ids and term_row is None:
+            return None
+        evidence = [dict(item) for item in (payload.get("evidence") or ())]
+        ops: list[Any] = [
+            SupersedeCreateOp(shell_id, result_node_id, evidence, actor.id)
+            for shell_id in shell_ids
+        ]
+        rebind = bool(term_norm) and (bool(shell_ids) or term_row is not None)
+        if rebind:
+            ops.append(
+                TermUpsertOp(
+                    scene_id=str(scene_value),
+                    normalized_title=term_norm,
+                    node=_dataclass_replace(self._node_create(payload), type=None),
+                    preferred_node_id=result_node_id,
+                )
+            )
+        if not ops:
+            return None
+        tx = self._engine.submit_batch(ops, self._ctx(operation_id, actor))
+        values = list(tx.results)
+        edges: list[dict[str, Any]] = []
+        cursor = 0
+        for shell_id in shell_ids:
+            edge = values[cursor]
+            cursor += 1
+            edges.append({"edge_id": edge.id, "from": shell_id, "to": result_node_id})
+        term_rebind = values[cursor] if rebind else None
+        return {
+            "shell_ids": list(shell_ids),
+            "supersede_edges": edges,
+            "term_keys_rebound": bool(
+                term_rebind is not None
+                and isinstance(term_rebind, Mapping)
+                and term_rebind.get("node_id") == result_node_id
+            ),
+            "term_key": term_rebind.get("term_key")
+            if isinstance(term_rebind, Mapping)
+            else None,
+        }
 
     def update(
         self,
@@ -860,6 +1097,18 @@ class WritePolicyService:
         result_node_ids: Sequence[str] | None = None,
         query_term_node_ids: Sequence[str] | None = None,
     ) -> dict[str, Any]:
+        if query_round_id is not None and (
+            not isinstance(query_round_id, str)
+            or _QUERY_ROUND_ID_PATTERN.fullmatch(query_round_id) is None
+        ):
+            raise PolicyError(
+                EDGE_VALIDATION_CODE,
+                "query_round_id must match ^[A-Za-z0-9_.:-]{1,128}$",
+                details={
+                    "field": "query_round_id",
+                    "allowed_pattern": _QUERY_ROUND_ID_ALLOWED_PATTERN,
+                },
+            )
         op_id = operation_id or self._engine.id_factory.new("op")
         params = self._params()
         from ..feedback.p_links import P_SOURCE_DESCRIPTIONS, p_link_evidence
@@ -883,7 +1132,7 @@ class WritePolicyService:
                         "reason": "p_source_requires_result_and_term_sets",
                     },
                 )
-        round_key = (str(query_id), str(query_round_id)) if query_round_id else None
+        round_key = (query_id.strip(), query_round_id) if query_round_id is not None else None
         if round_key is not None:
             if len(self._p_rounds) > 4096:
                 self._p_rounds.clear()
@@ -891,6 +1140,7 @@ class WritePolicyService:
         else:
             seen_round = set()
         seen_this_call: set[tuple[str, str]] = set()
+        step_p = params.channel_step("P")
         deduped = 0
         skipped: list[dict[str, Any]] = []
         links_created = 0
@@ -922,69 +1172,46 @@ class WritePolicyService:
                     skipped.append({"pair": [a_id, b_id], "reason": "result_nodes_not_interlinked"})
                     continue
             seen_this_call.add(canonical)
-            seen_round.add(canonical)
-            existing = self._engine.edges.get_related_between(a_id, b_id)
-            if existing is None:
-                step = channel_step("P", "+", 0.0, params)
-                if step["noop"]:
-                    noops += 1
-                    continue
-                edge = self._engine.edges.get_or_create_related(
-                    a_id, b_id, actor, self._ctx(op_id, actor)
-                )
-                snapshot = self._engine.edges.get_snapshot(edge.id, self._engine.edge_params)
-                current = snapshot.p if snapshot is not None else 0.0
-                step = channel_step("P", "+", current, params)
-                if step["noop"]:
-                    noops += 1
-                    continue
-                self._engine.edges.append_related_delta(
-                    edge.id,
-                    "P",
-                    "+",
-                    step["magnitude"],
-                    evidence,
-                    actor,
-                    self._engine.edge_params,
-                    self._ctx(op_id, actor),
-                )
-                links_created += 1
-                executed.append(
-                    {
-                        "edge_id": edge.id,
-                        "channel": "P",
-                        "direction": "+",
-                        "magnitude": step["magnitude"],
-                        "next": step["next"],
-                        "created": True,
-                    }
-                )
+            # One storage transaction performs the persistent ledger lookup,
+            # related-edge get/create, P step/cap calculation, delta append and
+            # snapshot update.  SQLite's write lock makes this read-check-write
+            # unit atomic across threads, engines and processes; the in-memory
+            # cache below is now only a fast-path accelerator.
+            outcome = self._engine.edges.apply_retrieval_p_link(
+                a_id,
+                b_id,
+                query_id=query_id,
+                query_round_id=query_round_id,
+                evidence=evidence,
+                step=step_p,
+                actor=actor,
+                ctx=self._ctx(op_id, actor),
+            )
+            status = outcome.get("status")
+            if status == "deduped":
+                seen_round.add(canonical)
+                deduped += 1
                 continue
-            snapshot = self._engine.edges.get_snapshot(existing.id, self._engine.edge_params)
-            current = snapshot.p if snapshot is not None else 0.0
-            step = channel_step("P", "+", current, params)
-            if step["noop"]:
+            if status == "noop":
+                seen_round.add(canonical)
                 noops += 1
                 continue
-            self._engine.edges.append_related_delta(
-                existing.id,
-                "P",
-                "+",
-                step["magnitude"],
-                evidence,
-                actor,
-                self._engine.edge_params,
-                self._ctx(op_id, actor),
-            )
-            links_strengthened += 1
+            if status not in ("created", "strengthened"):
+                raise RuntimeError(f"unexpected retrieval P link status: {status!r}")
+            seen_round.add(canonical)
+            created = status == "created"
+            if created:
+                links_created += 1
+            else:
+                links_strengthened += 1
             executed.append(
                 {
-                    "edge_id": existing.id,
+                    "edge_id": outcome["edge_id"],
                     "channel": "P",
                     "direction": "+",
-                    "magnitude": step["magnitude"],
-                    "next": step["next"],
-                    "created": False,
+                    "magnitude": outcome["magnitude"],
+                    "next": outcome["next"],
+                    "created": created,
                 }
             )
         return {
@@ -998,6 +1225,52 @@ class WritePolicyService:
             "deduped": deduped,
             "skipped": skipped,
         }
+
+    def _round_pair_recorded(
+        self,
+        edge_id: str,
+        query_id: str,
+        query_round_id: str,
+    ) -> bool:
+        """Return whether this exact round already recorded a P delta on the edge.
+
+        Structured observation fields are compared for exact equality. Legacy
+        note-only observations fall back to an exact ``query_round_id=<round>``
+        token in ``note.split("; ")``; note substrings/prefixes never match.
+        """
+
+        qid = query_id.strip()
+        for event in self._engine.ledger.read_events(edge_id, view="all"):
+            if event.kind != "related_delta" or event.actor_kind != "P":
+                continue
+            evidence = tuple(event.evidence or ())
+            has_event = any(
+                isinstance(item, Mapping)
+                and item.get("kind") == "event"
+                and item.get("event_id") == qid
+                for item in evidence
+            )
+            if not has_event:
+                continue
+            round_match = False
+            for item in evidence:
+                if not isinstance(item, Mapping) or item.get("kind") != "observation":
+                    continue
+                if "query_round_id" in item:
+                    if (
+                        item.get("query_round_id") == query_round_id
+                        and item.get("query_id") == qid
+                    ):
+                        round_match = True
+                        break
+                else:
+                    tokens = str(item.get("note") or "").split("; ")
+                    if f"query_round_id={query_round_id}" in tokens:
+                        round_match = True
+                        break
+            if round_match:
+                return True
+        return False
 
     def apply_p_link(
         self,

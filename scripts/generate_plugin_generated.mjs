@@ -115,6 +115,15 @@ for (const key of JS_KEYS) {
 const noteDefaults = {};
 for (const key of NOTE_KEYS) noteDefaults[key] = specByKey.get(key).default;
 
+// Registry-wide override allowlist for the plugin-side reader. Engine-only
+// keys are accepted here (the engine ParameterStore validates their values);
+// the plugin only consumes the JS_KEYS subset above.
+const registered = {};
+for (const spec of registry.keys) {
+  if (typeof spec.key !== "string" || !spec.key) fail("registry key missing");
+  registered[spec.key] = spec.overridable !== false;
+}
+
 const stableModule = [
   "// AUTO-GENERATED from spec/ct03_prompt_block.json + m2_memory_policy/parameters/registry.json — DO NOT EDIT.",
   "// Regenerate with: node scripts/generate_plugin_generated.mjs",
@@ -291,6 +300,8 @@ const parametersModule = [
   `export const PARAMETER_REGISTRY_SHA256 = ${JSON.stringify(sha256(registryText))};`,
   `export const PARAMETER_DEFAULTS = Object.freeze(${JSON.stringify(defaults, null, 2)});`,
   `export const PARAMETER_SPECS = Object.freeze(${JSON.stringify(specs, null, 2)});`,
+  "// Registry-wide override allowlist: key -> overridable (engine-only keys are passed through unvalidated).",
+  `export const PARAMETER_REGISTERED = Object.freeze(${JSON.stringify(registered, null, 2)});`,
   "",
 ].join("\n");
 

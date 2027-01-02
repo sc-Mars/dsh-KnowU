@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from m2_memory_policy.parameters import ParameterError, ParameterStore, load_registry_document
 from m2_memory_policy.parameters.constraints import ConstraintViolation, check_value
@@ -51,7 +54,6 @@ V51_CALIBRATABLE_ADDED = {
     "anchor.max_per_session",
     "anchor.max_per_ide",
     "anchor.max_per_global",
-    "anchor.overflow_policy",
 }
 
 FORBIDDEN_KEYS = {
@@ -102,13 +104,13 @@ class RegistryDocumentTests(unittest.TestCase):
 
     def test_dedupe_counts_and_origin_lineage(self):
         dedupe = self.document["lineage"]["dedupe"]
-        self.assertEqual(self.document["registry_version"], "1.1.0")
-        self.assertEqual(len(self.document["keys"]), 237)
-        self.assertEqual(len(self.by_key), 237)
+        self.assertEqual(self.document["registry_version"], "1.2.0")
+        self.assertEqual(len(self.document["keys"]), 238)
+        self.assertEqual(len(self.by_key), 238)
         self.assertEqual(dedupe["raw_rows"], 167)
         self.assertEqual(dedupe["unique_keys"], 149)
         self.assertEqual(dedupe["duplicate_rows_collapsed"], 18)
-        self.assertEqual(dedupe["active_keys"], 237)
+        self.assertEqual(dedupe["active_keys"], 238)
         self.assertEqual(dedupe["inactive_keys"], [])
         self.assertEqual(dedupe["calibration_pending_keys"], [])
         self.assertEqual(dedupe["reserved_v2_keys"], [])
@@ -116,6 +118,17 @@ class RegistryDocumentTests(unittest.TestCase):
         self.assertEqual(
             self.document["lineage"]["v5_1_delta"],
             {"added": 88, "activated": 2, "re_defaulted": 1, "re_wired": 3, "total": 237},
+        )
+        self.assertEqual(
+            self.document["lineage"]["v5_1_2_delta"],
+            {
+                "added": 1,
+                "re_defaulted": 5,
+                "enum_changed": 2,
+                "re_described": 10,
+                "calibratable_removed": 1,
+                "total": 238,
+            },
         )
         self.assertEqual(len(self.document["lineage"]["imported_contracts"]), 6)
         origins = {}
@@ -130,11 +143,16 @@ class RegistryDocumentTests(unittest.TestCase):
                 "runtime-interface": 34,
                 "plugin-access": 5,
                 "v5.1-spec": 88,
+                "v5.1.2-spec": 1,
             },
         )
         self.assertEqual(
             {spec["key"] for spec in self.document["keys"] if spec["origin"] == "v5.1-spec"},
             V51_NEW_KEYS,
+        )
+        self.assertEqual(
+            {spec["key"] for spec in self.document["keys"] if spec["origin"] == "v5.1.2-spec"},
+            {"anchor.host_auto_create_enabled"},
         )
 
     def test_registry_has_required_fields_and_no_forbidden_legacy_keys(self):
@@ -197,21 +215,24 @@ class RegistryDocumentTests(unittest.TestCase):
                 "unique": True,
             },
         )
-        self.assertEqual(self.by_key["concept.promote_edge_type"]["default"], "none")
-        self.assertEqual(self.by_key["concept.promote_edge_type"]["constraints"], {"enum": ["none"]})
+        self.assertEqual(self.by_key["concept.promote_edge_type"]["default"], "related")
+        self.assertEqual(
+            self.by_key["concept.promote_edge_type"]["constraints"],
+            {"enum": ["related", "none"]},
+        )
         self.assertEqual(self.by_key["anchor.overflow_policy"]["default"], "archive_lru")
         self.assertEqual(
             self.by_key["anchor.overflow_policy"]["constraints"],
-            {"enum": ["archive_lru", "reject_new"]},
+            {"enum": ["archive_lru"]},
         )
         self.assertEqual(self.by_key["dup_check.report_dir"]["default"], "{data_root}/patrol")
         self.assertFalse(self.by_key["capture.log_layer"]["default"])
         self.assertFalse(self.by_key["search.query_opt.enabled"]["default"])
         self.assertFalse(self.by_key["supersede_search.enabled"]["default"])
         self.assertFalse(self.by_key["term_extract.normalize.traditional_simplified"]["default"])
-        self.assertEqual(self.by_key["anchor.max_per_session"]["default"], 16)
-        self.assertEqual(self.by_key["anchor.max_per_ide"]["default"], 64)
-        self.assertEqual(self.by_key["anchor.max_per_global"]["default"], 256)
+        self.assertEqual(self.by_key["anchor.max_per_session"]["default"], 256)
+        self.assertEqual(self.by_key["anchor.max_per_ide"]["default"], 16)
+        self.assertEqual(self.by_key["anchor.max_per_global"]["default"], 8)
         self.assertEqual(self.by_key["anchor.create_rate_per_day"]["default"], 50)
         self.assertEqual(self.by_key["search.related.max_nodes"]["default"], 20000)
         self.assertEqual(self.by_key["search.related.epsilon"]["constraints"], {"exclusive_min": 0, "max": 0.1})
@@ -230,8 +251,10 @@ class RegistryDocumentTests(unittest.TestCase):
             ("search.query_opt.task_fields", []),
             ("search.query_opt.task_fields", ["意图", "意图"]),
             ("search.query_opt.task_fields", ["无关"]),
-            ("concept.promote_edge_type", "related"),
+            ("concept.promote_edge_type", "structural"),
+            ("concept.promote_edge_type", "term"),
             ("anchor.overflow_policy", "drop"),
+            ("anchor.overflow_policy", "reject_new"),
             ("consolidate.max_concurrency", 0),
             ("search.time.window_days", 0),
         ]
@@ -294,10 +317,12 @@ class RegistryDocumentTests(unittest.TestCase):
             "selfcheck.rw_scene_id",
             "node.reference_text.max_chars",
         } | V51_CALIBRATABLE_ADDED
-        self.assertEqual(len(expected), 28)
+        self.assertEqual(len(expected), 27)
         self.assertEqual(set(self.document["calibratable_keys"]), expected)
         marked = {spec["key"] for spec in self.document["keys"] if spec.get("calibratable")}
         self.assertEqual(marked, expected)
+        self.assertNotIn("anchor.overflow_policy", self.document["calibratable_keys"])
+        self.assertFalse(self.by_key["anchor.overflow_policy"].get("calibratable", False))
 
     def test_registered_but_unwired_keys_are_honestly_marked(self):
         unwired = {
@@ -326,7 +351,7 @@ class RegistryDocumentTests(unittest.TestCase):
 
     def test_loaded_registry_defaults_pass_all_constraints(self):
         registry = load_registry()
-        self.assertEqual(len(registry.specs), 237)
+        self.assertEqual(len(registry.specs), 238)
         self.assertEqual(len(registry.cross_key_constraints), 7)
 
     def test_default_store_resolves_sample_defaults(self):
@@ -351,7 +376,166 @@ class RegistryDocumentTests(unittest.TestCase):
             store.get_list("search.query_opt.task_fields"),
             ["意图", "动作", "对象", "约束", "角色", "风险"],
         )
+        self.assertEqual(store.get_int("anchor.max_per_session"), 256)
+        self.assertEqual(store.get_int("anchor.max_per_ide"), 16)
+        self.assertEqual(store.get_int("anchor.max_per_global"), 8)
+        self.assertEqual(store.get_int("anchor.create_rate_per_day"), 50)
+        self.assertTrue(store.get_bool("anchor.host_auto_create_enabled"))
+        self.assertEqual(store.get_str("anchor.overflow_policy"), "archive_lru")
+        self.assertEqual(store.get_str("concept.promote_edge_type"), "related")
+        self.assertEqual(store.get_int("concept.promote_min_refs"), 2)
+        self.assertEqual(store.get_int("search.related.max_iters"), 64)
+        self.assertTrue(store.get_bool("retrieval.writeback_terms_enabled"))
+        self.assertTrue(store.get_bool("retrieval.writeback_terms_first_round_enabled"))
+        self.assertFalse(store.get_bool("capture.log_layer"))
         self.assertEqual(store.alerts, ())
+
+    def test_v512_registry_contract_changes(self):
+        self.assertEqual(self.document["registry_version"], "1.2.0")
+        self.assertEqual(len(self.by_key), 238)
+        anchor = {
+            "anchor.max_per_session": 256,
+            "anchor.max_per_ide": 16,
+            "anchor.max_per_global": 8,
+            "anchor.create_rate_per_day": 50,
+        }
+        for key, default in anchor.items():
+            spec = self.by_key[key]
+            self.assertEqual(spec["default"], default, key)
+            self.assertEqual(spec["reloadable"], "hot", key)
+            self.assertTrue(spec["overridable"], key)
+            self.assertTrue(spec["v1_active"], key)
+        rate = self.by_key["anchor.create_rate_per_day"]
+        for token in ("全库每日新建锚点告警阈值", "场景/会话/IDE/全局合计", "UTC", "只追加告警不拒绝"):
+            self.assertIn(token, rate["description"])
+        for key, token in (
+            ("anchor.max_per_session", "256"),
+            ("anchor.max_per_ide", "16"),
+            ("anchor.max_per_global", "8"),
+        ):
+            self.assertIn(token, self.by_key[key]["description"], key)
+
+        overflow = self.by_key["anchor.overflow_policy"]
+        self.assertEqual(overflow["default"], "archive_lru")
+        self.assertEqual(overflow["constraints"], {"enum": ["archive_lru"]})
+        self.assertEqual(overflow["contract_constraints"], "enum(archive_lru)")
+        self.assertEqual(overflow["reloadable"], "hot")
+        self.assertFalse(overflow.get("calibratable", False))
+        check_value(overflow, "archive_lru")
+        with self.assertRaises(ConstraintViolation):
+            check_value(overflow, "reject_new")
+
+        host = self.by_key["anchor.host_auto_create_enabled"]
+        self.assertEqual(host["group"], "anchor")
+        self.assertEqual(host["type"], "boolean")
+        self.assertIs(host["default"], True)
+        self.assertEqual(host["constraints"], {})
+        self.assertEqual(host["contract_constraints"], "true|false")
+        self.assertEqual(host["reloadable"], "hot")
+        self.assertEqual(host["status"], "initial")
+        self.assertTrue(host["v1_active"])
+        self.assertTrue(host["overridable"])
+        self.assertTrue(host.get("wired", True))
+        self.assertFalse(host.get("calibratable", False))
+        for token in ("IDE/全局", "kill switch", "只停 IDE/全局新建", "不删除已有锚点"):
+            self.assertIn(token, host["description"])
+        check_value(host, True)
+        check_value(host, False)
+        for invalid in (1, "false", None):
+            with self.subTest(key=host["key"], value=invalid):
+                with self.assertRaises(ConstraintViolation):
+                    check_value(host, invalid)
+
+        edge = self.by_key["concept.promote_edge_type"]
+        self.assertEqual(edge["default"], "related")
+        self.assertEqual(edge["constraints"], {"enum": ["related", "none"]})
+        self.assertEqual(edge["contract_constraints"], "enum(related,none)")
+        self.assertEqual(edge["reloadable"], "hot")
+        self.assertTrue(edge["overridable"])
+        for valid in ("related", "none"):
+            check_value(edge, valid)
+        for invalid in ("structural", "term", ""):
+            with self.subTest(key=edge["key"], value=invalid):
+                with self.assertRaises(ConstraintViolation):
+                    check_value(edge, invalid)
+        refs = self.by_key["concept.promote_min_refs"]
+        self.assertEqual(refs["default"], 2)
+        self.assertEqual(refs["constraints"], {"min": 2, "max": 20})
+        self.assertEqual(refs["reloadable"], "hot")
+        for valid in (2, 20):
+            check_value(refs, valid)
+        for invalid in (1, 21):
+            with self.subTest(key=refs["key"], value=invalid):
+                with self.assertRaises(ConstraintViolation):
+                    check_value(refs, invalid)
+
+        for key, tokens in (
+            ("retrieval.writeback_terms_enabled", ("默认开", "首轮与完整档")),
+            ("retrieval.writeback_terms_first_round_enabled", ("默认开", "首轮也运行", "长期口径")),
+        ):
+            spec = self.by_key[key]
+            self.assertIs(spec["default"], True, key)
+            self.assertEqual(spec["reloadable"], "hot", key)
+            self.assertTrue(spec["overridable"], key)
+            self.assertNotIn("暂定", spec["description"], key)
+            self.assertNotIn("M-160", spec["description"], key)
+            for token in tokens:
+                self.assertIn(token, spec["description"], key)
+
+        iters = self.by_key["search.related.max_iters"]
+        self.assertEqual(iters["default"], 64)
+        self.assertIs(type(iters["default"]), int)
+        self.assertEqual(iters["constraints"], {"min": 1, "max": 200})
+        self.assertEqual(iters["contract_constraints"], "1..200")
+        self.assertEqual(iters["reloadable"], "hot")
+        self.assertTrue(iters["overridable"])
+        self.assertTrue(iters["v1_active"])
+        for token in ("固定为 64", "不按运行参数派生"):
+            self.assertIn(token, iters["description"])
+        for valid in (1, 64, 200):
+            check_value(iters, valid)
+        for invalid in (0, 201, True, 64.0):
+            with self.subTest(key=iters["key"], value=invalid):
+                with self.assertRaises(ConstraintViolation):
+                    check_value(iters, invalid)
+
+        retired = self.by_key["capture.log_layer"]
+        self.assertEqual(retired["type"], "boolean")
+        self.assertIs(retired["default"], False)
+        self.assertEqual(retired["status"], "initial")
+        self.assertTrue(retired["v1_active"])
+        self.assertTrue(retired["overridable"])
+        self.assertEqual(retired["reloadable"], "hot")
+        for token in ("已退役", "deprecated", "迁移输入", "默认值保持 false"):
+            self.assertIn(token, retired["description"])
+        check_value(retired, False)
+
+    def test_v512_synthetic_overrides_read_back(self):
+        overrides = {
+            "anchor.max_per_session": 300,
+            "anchor.max_per_ide": 20,
+            "anchor.max_per_global": 10,
+            "anchor.create_rate_per_day": 60,
+            "anchor.host_auto_create_enabled": False,
+            "anchor.overflow_policy": "archive_lru",
+            "concept.promote_edge_type": "none",
+            "concept.promote_min_refs": 3,
+            "retrieval.writeback_terms_enabled": False,
+            "retrieval.writeback_terms_first_round_enabled": False,
+            "search.related.max_iters": 128,
+            "capture.log_layer": True,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "parameters.json"
+            path.write_text(
+                json.dumps({"schema_version": 1, "overrides": overrides}),
+                encoding="utf-8",
+            )
+            store = ParameterStore(path)
+            self.assertEqual(store.alerts, ())
+            for key, value in overrides.items():
+                with self.subTest(key=key):
+                    self.assertEqual(store.get(key), value)
 
     def test_unknown_key_is_rejected_and_all_registered_keys_are_active(self):
         store = ParameterStore()

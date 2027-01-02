@@ -31,6 +31,7 @@ from .operations import (
     FeedbackExposureSyncOp,
     FeedbackExposureUpdate,
     NodeArchiveOp,
+    NodeCreateOp,
     NodeRestoreOp,
     RelationMergeOp,
     RelationOpAppendOp,
@@ -39,6 +40,8 @@ from .operations import (
     RelationResultSpec,
     RelationRollbackOp,
     RelationSplitOp,
+    RetrievalPLinkOp,
+    SupersedeCreateOp,
     TermUpsertOp,
 )
 from .pure import (
@@ -143,6 +146,7 @@ __all__ = [
     "MigrationReport",
     "NodeCreate",
     "NodeArchiveOp",
+    "NodeCreateOp",
     "NodeLimits",
     "NodeMetaResolved",
     "NodeMetaWrite",
@@ -162,6 +166,7 @@ __all__ = [
     "RelationRollbackOp",
     "RelationRollbackReceipt",
     "RelationSplitOp",
+    "RetrievalPLinkOp",
     "ReplayReport",
     "RestoreReceipt",
     "RollbackReport",

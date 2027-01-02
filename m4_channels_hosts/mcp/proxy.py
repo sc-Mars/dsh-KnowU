@@ -84,11 +84,18 @@ def _env_adapter_headers(client: LoopbackHttpClient) -> dict[str, str]:
             roots[0] if len(roots) == 1 else None
         )
         if agent_id and session_id and roots:
+            # Optional stable host identity supplied by the host configuration;
+            # only BOTH valid vars become host fields (CallerContext normalizes;
+            # invalid/missing -> no host identity, no guessing).
+            host_kind = os.environ.get("KNOWU_CALLER_HOST_KIND", "")
+            host_instance = os.environ.get("KNOWU_CALLER_HOST_INSTANCE", "")
             headers[CALLER_CONTEXT_HEADER] = CallerContext(
                 agent_id=agent_id,
                 session_id=session_id,
                 workspace_roots=tuple(roots),
                 current_workspace=current,
+                host_kind=host_kind or None,
+                host_instance=host_instance or None,
             ).encode()
     except (ValueError, CallerContextError):
         pass

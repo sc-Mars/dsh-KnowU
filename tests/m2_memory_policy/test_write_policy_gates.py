@@ -258,6 +258,10 @@ class WriteGatePureTests(unittest.TestCase):
         bad_offset = {"kind": "pointer", "host": "dsh", "session": "s1", "turn": "1", "offset": {"start": 5, "end": 5}, "sha256": "a" * 64}
         receipt = self.evaluate(base_request(source_refs=[bad_offset]))
         self.assertEqual(receipt["error"]["details"]["reason_code"], "source_invalid")
+        self.assertEqual(receipt["error"]["details"]["sub_reason"], "offset_range_invalid")
+        self.assertEqual(
+            receipt["error"]["details"]["issues"][0]["path"], "source_refs[0].offset"
+        )
         bad_sha = {"kind": "pointer", "host": "dsh", "session": "s1", "turn": "1", "offset": {"start": 0, "end": 3}, "sha256": "XYZ"}
         self.assertEqual(self.evaluate(base_request(source_refs=[bad_sha]))["error"]["details"]["reason_code"], "source_invalid")
         self.assertEqual(
@@ -270,10 +274,31 @@ class WriteGatePureTests(unittest.TestCase):
         )
         receipt = self.evaluate(base_request(evidence=[]))
         self.assertEqual(receipt["error"]["details"]["reason_code"], "evidence_missing")
+        # v5.1.2 KU-PRD-C-6031: field-level diagnostics + explicit non-array
+        # evidence reclassified from evidence_missing to evidence_invalid.
+        self.assertEqual(receipt["error"]["details"]["sub_reason"], "missing_or_empty")
+        self.assertEqual(receipt["error"]["details"]["issues"][0]["path"], "evidence")
+        self.assertEqual(receipt["error"]["details"]["field"], "evidence")
+        receipt = self.evaluate(base_request(evidence="not-an-array"))
+        self.assertEqual(receipt["error"]["details"]["reason_code"], "evidence_invalid")
+        self.assertEqual(receipt["error"]["details"]["sub_reason"], "not_an_array")
+        self.assertEqual(receipt["error"]["details"]["issues"][0]["path"], "evidence")
         receipt = self.evaluate(base_request(evidence=[{"kind": "observation", "note": "   "}]))
         self.assertEqual(receipt["error"]["details"]["reason_code"], "evidence_invalid")
+        self.assertEqual(
+            receipt["error"]["details"]["sub_reason"],
+            "observation.note_missing_or_blank",
+        )
+        self.assertEqual(
+            receipt["error"]["details"]["issues"][0]["path"], "evidence[0].note"
+        )
+        self.assertEqual(receipt["error"]["details"]["issues"][0]["index"], 0)
         receipt = self.evaluate(base_request(evidence=[{"kind": "reference_text"}]))
         self.assertEqual(receipt["error"]["details"]["reason_code"], "evidence_invalid")
+        self.assertEqual(
+            receipt["error"]["details"]["sub_reason"], "reference_text_unavailable"
+        )
+        self.assertEqual(receipt["error"]["details"]["issues"][0]["path"], "evidence[0]")
 
     def test_retrieval_event_requires_event_source(self):
         receipt = self.evaluate(
@@ -540,11 +565,31 @@ class WriteGatePureTests(unittest.TestCase):
         receipt = self.evaluate(bad_evidence, existing)
         self.assertEqual(receipt["decision"], "blocked")
         self.assertEqual(receipt["error"]["details"]["reason_code"], "duplicate_decision_invalid")
+        details = receipt["error"]["details"]
+        self.assertEqual(details["sub_reason"], "evidence_item_invalid")
+        self.assertEqual(details["issues"][0]["code"], "evidence_item_invalid")
+        self.assertEqual(
+            details["issues"][0]["path"], "duplicate_decision.evidence[0].event_id"
+        )
+        self.assertEqual(details["issues"][0]["index"], 0)
+        self.assertEqual(details["field"], "evidence")
         bad_action = base_request(
             body="新的独立断言内容。",
             duplicate_decision={"action": "delete", "candidate_card_id": "node:B"},
         )
-        self.assertEqual(self.evaluate(bad_action, existing)["error"]["details"]["reason_code"], "duplicate_decision_invalid")
+        bad_action_receipt = self.evaluate(bad_action, existing)
+        self.assertEqual(
+            bad_action_receipt["error"]["details"]["reason_code"],
+            "duplicate_decision_invalid",
+        )
+        self.assertEqual(
+            bad_action_receipt["error"]["details"]["sub_reason"],
+            "action_missing_or_invalid",
+        )
+        self.assertEqual(
+            bad_action_receipt["error"]["details"]["issues"][0]["path"],
+            "duplicate_decision.action",
+        )
 
     def test_candidate_sorting_limit_and_filtered_pool(self):
         existing = [{"id": "node:E1", "scene_id": "s1", "title": "标题乙", "body": base_request()["body"], "status": "active"}]

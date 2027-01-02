@@ -17,6 +17,7 @@ from m2_memory_policy.write import (
     load_note_taking_settings,
     safe_default_note_taking_settings,
 )
+from m2_memory_policy.terms import is_term_shell
 from m2_memory_policy.write import PolicyError, WritePolicyService
 from m4_channels_hosts.mcp import ToolError
 
@@ -55,13 +56,9 @@ def _has_user_confirmation(evidence: Any) -> bool:
     return False
 
 
-def _is_term_shell(node: Any) -> bool:
-    """Empty-body vocabulary shells written by term write-back are not knowledge."""
-
-    return (
-        str(getattr(node, "source_kind", "") or "") == "retrieval_event"
-        and not str(getattr(node, "body", "") or "").strip()
-    )
+# v5.1.2 KU-PRD-C-6030: one shared predicate for every layer; keep the private
+# alias for any existing callers/tests that referenced the old local helper.
+_is_term_shell = is_term_shell
 
 
 class MemoryTools:
@@ -440,9 +437,12 @@ class MemoryTools:
             raw_ref = arguments.get("source_ref")
             if isinstance(raw_ref, str) and raw_ref.strip():
                 source_refs = [{"kind": "uri", "uri": raw_ref.strip()}]
-        raw_evidence = arguments.get("evidence")
-        if isinstance(raw_evidence, list):
-            evidence = [item for item in raw_evidence if isinstance(item, Mapping)]
+        # v5.1.2 KU-PRD-C-6031: never silently rewrite/drop an explicit
+        # evidence value.  Only when the key is completely absent does the
+        # legacy convenience (build citation evidence from source_refs) apply.
+        if "evidence" in arguments:
+            raw_evidence = arguments.get("evidence")
+            evidence = list(raw_evidence) if isinstance(raw_evidence, list) else raw_evidence
         else:
             evidence = [{"kind": "citation", "source_ref": item} for item in source_refs]
         if source == "user_confirmed" and not _has_user_confirmation(evidence):
@@ -471,8 +471,14 @@ class MemoryTools:
         raw_type = arguments.get("type")
         if isinstance(raw_type, str) and raw_type.strip():
             request["type"] = raw_type.strip()
-        if isinstance(arguments.get("duplicate_decision"), Mapping):
-            request["duplicate_decision"] = dict(arguments["duplicate_decision"])
+        if "duplicate_decision" in arguments:
+            # Keep the caller's value (including non-object values) so the gate
+            # can report decision_not_object instead of a misleading
+            # "same_title_decision_required".
+            raw_decision = arguments["duplicate_decision"]
+            request["duplicate_decision"] = (
+                dict(raw_decision) if isinstance(raw_decision, Mapping) else raw_decision
+            )
         if proposed:
             if self._candidate_service is None:
                 raise ToolError(

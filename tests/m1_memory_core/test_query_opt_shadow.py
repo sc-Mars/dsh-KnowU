@@ -15,6 +15,11 @@ from m1_memory_core.retrieval import (
     extract_task_elements,
     rrf_fuse,
 )
+from m1_memory_core.retrieval.cache import (
+    element_fingerprint,
+    observation_term_fingerprint,
+    query_fingerprint,
+)
 from m2_memory_policy.parameters import ParameterStore
 from m2_memory_policy.retrieval import load_retrieval_settings
 from tests.m1_memory_core.retrieval_test_support import make_node, make_stack
@@ -174,18 +179,26 @@ class QueryOptServiceTests(unittest.TestCase):
             **{"search.query_opt.observe": True, "search.query_opt.enabled": False}
         )
         make_node(stack.engine, title="影子改写节点", body="影子改写正文", scene_id=stack.scene_id)
-        stack.service.query(stack.scene_id, "帮我检索 蓝色笔记本 必须 保留 管理员 风险")
+        query = "帮我检索 蓝色笔记本 必须 保留 管理员 风险"
+        stack.service.query(stack.scene_id, query)
         records = stack.service.query_opt_observations()
         self.assertEqual(len(records), 1)
         record = records[0]
         self.assertEqual(record["mode"], "shadow")
         self.assertEqual(tuple(record["elements"]), TASK_KINDS)
-        self.assertTrue(any(value for value in record["elements"].values()))
-        self.assertTrue(record["rewrites"])
-        self.assertTrue(record["terms"])
+        self.assertTrue(any(value["present"] for value in record["elements"].values()))
+        self.assertGreater(record["rewrites"]["count"], 0)
+        self.assertGreater(record["terms"]["count"], 0)
+        self.assertEqual(record["schema_version"], 2)
+        self.assertNotIn(query, json.dumps(record, ensure_ascii=False))
         log_path = stack.engine.logs_dir / "query-opt-observations.jsonl"
-        payload = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
+        log_bytes = log_path.read_bytes()
+        self.assertNotIn(query.encode("utf-8"), log_bytes)
+        payload = json.loads(log_bytes.decode("utf-8").splitlines()[0])
+        self.assertEqual(payload["schema_version"], 2)
         self.assertEqual(payload["elements"], record["elements"])
+        self.assertEqual(payload["terms"], record["terms"])
+        self.assertEqual(payload["query"]["hash"], query_fingerprint(query)["hash"])
 
     def test_enabled_multi_term_rrf_and_k_change_scores(self):
         stack = self._stack()
@@ -209,9 +222,9 @@ class QueryOptServiceTests(unittest.TestCase):
         )
         record = enabled_service.query_opt_observations()[0]
         self.assertEqual(record["mode"], "active")
-        self.assertIn("检索", record["terms"])
-        self.assertIn("策略", record["terms"])
-        self.assertIn("检索", record["rewrites"])
+        self.assertIn(observation_term_fingerprint("检索")["hash"], record["terms"]["hashes"])
+        self.assertIn(observation_term_fingerprint("策略")["hash"], record["terms"]["hashes"])
+        self.assertGreater(record["rewrites"]["count"], 0)
         self.assertEqual(enabled_service.observations()["query_opt_active_queries"], 1)
 
         k10_settings = dataclasses.replace(stack.settings, query_opt_enabled=True, query_opt_observe=False, rrf_k=10)
@@ -240,7 +253,14 @@ class QueryOptServiceTests(unittest.TestCase):
         service_full.query(stack.scene_id, query)
         rec_full = service_full.query_opt_observations()[0]
         self.assertEqual(tuple(rec_full["elements"]), TASK_KINDS)
-        self.assertEqual(rec_full["elements"]["约束"], "必须")
+        self.assertEqual(
+            rec_full["elements"]["约束"],
+            {
+                "present": True,
+                "hash": element_fingerprint("必须")["hash"],
+                "length": element_fingerprint("必须")["length"],
+            },
+        )
 
         no_extract = RetrievalService(
             stack.engine,
@@ -249,7 +269,9 @@ class QueryOptServiceTests(unittest.TestCase):
         )
         no_extract.query(stack.scene_id, query)
         rec_no_extract = no_extract.query_opt_observations()[0]
-        self.assertTrue(all(value is None for value in rec_no_extract["elements"].values()))
+        self.assertTrue(
+            all(not value["present"] and value["hash"] is None for value in rec_no_extract["elements"].values())
+        )
         self.assertNotEqual(rec_full["rewrites"], rec_no_extract["rewrites"])
         self.assertNotEqual(rec_full["terms"], rec_no_extract["terms"])
 

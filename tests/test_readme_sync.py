@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import subprocess
 import tempfile
 import unittest
@@ -175,6 +176,65 @@ class RepositoryReadmeTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("文档索引已覆盖", output)
         self.assertIn("相对链接全部有效", output)
+
+    def test_repository_public_docs_use_current_release_wording(self) -> None:
+        """当前版本 5.1.2 的包内文档必须是发布就绪口径，不是候选/未发布草稿。"""
+        package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+        version = package["version"]
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"**当前版本**：`dsh-knowu@{version}`", readme)
+        self.assertIn(f"安装请使用 `dsh-knowu@{version}`", readme)
+        self.assertNotIn("**最近一次正式发布**", readme)
+        for stale in (
+            "尚未正式发布",
+            "npm latest",
+            "本候选文档",
+            "候选文档生成时",
+            "npm latest 仍为",
+            "发布前 npm latest",
+        ):
+            self.assertNotIn(stale, readme, stale)
+        for rel in (
+            "README.md",
+            "CHANGELOG.md",
+            "docs/install.md",
+            "docs/agent-install.md",
+            "docs/configuration.md",
+            "docs/user-guide.md",
+            "plugin/user-guide.md",
+            "THIRD_PARTY_NOTICES.md",
+            "NOTICE",
+            "spec/README.md",
+            "m5_platform/README.md",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            # CHANGELOG 历史段（v5.1.1 及更早）逐字保留，旧口径扫描只看 5.1.2 当前段。
+            if rel == "CHANGELOG.md":
+                text = text[: text.index("## 5.1.1 – ")]
+            for stale in (
+                "尚未正式发布",
+                "npm latest",
+                f"v{version} 尚未",
+                "本候选文档",
+                "候选文档生成时",
+                "npm latest 仍为",
+                "发布前 npm latest",
+            ):
+                self.assertNotIn(stale, text, f"{rel}: {stale}")
+            self.assertNotIn("User-Agent: dsh-knowu/5.1.1", text, rel)
+            self.assertNotIn("（233 个文件", text, rel)
+        for rel in ("docs/install.md", "docs/agent-install.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn(f"当前版本为 **v{version}**，安装请使用 `dsh-knowu@{version}`", text, rel)
+        for rel in ("THIRD_PARTY_NOTICES.md", "NOTICE"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn(f"v{version}", text, rel)
+        self.assertIn(f"KnowU v{version} 交付所用", (ROOT / "spec" / "README.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            f"User-Agent: dsh-knowu/{version}",
+            (ROOT / "m5_platform" / "README.md").read_text(encoding="utf-8"),
+        )
 
     def test_workflow_does_not_pass_pr_body_to_the_gate(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "quality-gates.yml").read_text(encoding="utf-8")

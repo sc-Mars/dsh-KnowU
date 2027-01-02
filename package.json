@@ -1,6 +1,6 @@
 {
   "name": "dsh-knowu",
-  "version": "5.1.1",
+  "version": "5.1.2",
   "description": "KnowU v5 DSH plugin: local-first memory engine bundle (managed prompt block, MCP stdio proxy, single-instance reuse)",
   "license": "AGPL-3.0-only",
   "author": "KnowU contributors",
@@ -29,7 +29,8 @@
   "exports": {
     ".": "./index.mjs",
     "./package.json": "./package.json",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./client": "./plugin/client/log-layer-settings.mjs"
   },
   "files": [
     "LICENSE",
@@ -39,6 +40,7 @@
     "index.mjs",
     "bin",
     "plugin",
+    "plugin/client/**",
     "cordis.patch.yml",
     "locale",
     "config/runtime_manifest.json",
@@ -75,9 +77,26 @@
     "node": ">=24",
     "dsh": "^0.4.0-rc.1"
   },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "^3.21.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-locale"
+      ]
     }
   },
   "scripts": {

@@ -177,6 +177,7 @@ class EngineFacadeComponentTests(unittest.TestCase):
                 "label_confirm",
                 "consolidate",
                 "log_search",
+                "promote_concept",
             },
         )
 

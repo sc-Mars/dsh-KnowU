@@ -661,6 +661,16 @@ class FeedbackService:
             result["attribution"] = dict(raw["attribution"])
         if isinstance(raw.get("forgetting"), Mapping):
             result["forgetting"] = dict(raw["forgetting"])
+        # Additive receipt-only observability (response inline; never mirrored to the ledger).
+        if isinstance(raw.get("channel_deltas"), list):
+            result["channel_deltas"] = [
+                dict(item) for item in raw["channel_deltas"] if isinstance(item, Mapping)
+            ]
+        if isinstance(raw.get("not_effective_reasons"), Mapping):
+            result["not_effective_reasons"] = {
+                str(key): list(value) if isinstance(value, (list, tuple)) else []
+                for key, value in raw["not_effective_reasons"].items()
+            }
         if not result["idempotent_replay"] and not raw.get("duplicate"):
             ledger_entry: dict[str, Any] = {
                 "feedback_event_id": ledger_event_id,

@@ -1,6 +1,22 @@
 {
   "meta": {
     "title": "dsh-KnowU",
-    "description": "Local-first long-term memory plugin: stable rules, in-conversation memory tools and host-original verification."
+    "description": "Local-first long-term memory plugin: stable rules, in-conversation memory tools, host-original verification, and DSH session text search that is on by default (turn it off on the plugin settings page)."
+  },
+  "dshKnowuLogLayer": {
+    "title": "DSH session text search",
+    "summary": "DSH session text search: on by default; turn it off here.",
+    "switchLabel": "Index DSH session text I personally send on this computer",
+    "stateOn": "On",
+    "stateOff": "Off",
+    "descOn": "On by default. Indexes only text you personally send in DSH sessions on this computer; it excludes assistant replies, tool output and plugin-injected content. KnowU does not store another copy of the original text. It keeps a local derived index and reads the source back from DSH by pointer. Search results are returned as tool results in the current conversation and may be sent to model providers with that DSH conversation.",
+    "descOff": "Off. New session text is no longer read or written to the index; log-layer search states clearly that it is off, while the memory layer stays available. A read-only query that already started may finish, and explicit source readback for saved memory nodes still works. Turning the switch back on fills in DSH sessions already saved to disk.",
+    "effectNote": "Turning the switch off does not delete DSH conversations or KnowU memories; the existing derived index is not used while the switch is off.",
+    "privacyNote": "Privacy: KnowU does not automatically redact content; avoid sending sensitive information.",
+    "saveFailed": "Save failed. The setting was not changed.",
+    "saving": "Saving…",
+    "loading": "Loading settings…",
+    "unavailable": "Settings are unavailable. Make sure the KnowU plugin is enabled and reload the page.",
+    "readOnly": "This configuration is read-only and cannot be changed here."
   }
 }

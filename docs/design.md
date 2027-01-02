@@ -1,6 +1,6 @@
 # 架构概览
 
-KnowU v5.1.1 是本地优先的个人记忆与知识服务：一个 DSH 插件（含随包分发的 Python 引擎源码）+ 一个本机 Python 引擎 + 一个仅含第三方运行环境的便携运行时。
+KnowU v5.1.2 是本地优先的个人记忆与知识服务：一个 DSH 插件（含随包分发的 Python 引擎源码）+ 一个本机 Python 引擎 + 一个仅含第三方运行环境的便携运行时。
 KnowU 自身只在本机存储与回环通信、无额外上报；由 KnowU 发起的出网只有模型下载与首次运行时下载（白名单）。但记忆标题/正文被宿主 Agent 选入上下文后会随宿主对话进入所配置模型（若为云端模型，模型提供方会收到，属宿主通道，KnowU 不能控制宿主传输）。
 
 ## 1. 分层与组件
@@ -35,7 +35,7 @@ Python 引擎 (composition.engine_server)
    - 单一参数源：`m2_memory_policy/parameters/registry.json`（`note_taking.*` 12 键，全部 hot/overridable）。
    - 规则渲染器：`m4_channels_hosts/mcp/note_rules.py`（Python）与由 CT-03 同源生成的 `plugin/generated/stable-core.mjs`（JS），从参数源渲染「主动记笔记」规则段（确定性、字节稳定、带 `rule_version`/`prompt_template_version` 行；渲染失败降级安全默认并告警；`enabled=false` 省略该段）。
    - 动态注入与生效时机：MCP `instructions`（`ToolCatalog.instructions()` 每次读取当前 `ParameterStore`）在下一次 `initialize` 时热重载更新；`AGENTS.md` 托管块由 DSH 插件自动刷新（`plugin/lib/managed-block-refresh.mjs`，由 `index.mjs` 挂接）——插件启动/重载后异步刷新一次；下一次新 DSH 会话创建时（`agent/created`，会话就绪前）刷新；已开会话在下一轮用户输入开始（step 1）时微任务检查刷新（不阻塞当轮，step≥2 不触发；当轮是否已读旧块取决于宿主提示拼装时机，至少下一轮/下一会话可见）。仅当渲染内容相对现有托管块有变化时才写：写前备份、锁内原子替换；参数/内容未变时不写（字节稳定、无备份）；读取/渲染/锁失败时保留旧块并告警，不阻塞会话。自动刷新不会创建或修复缺失/结构异常的托管块——初始接入或结构异常仍需显式 `dsh-knowu-access apply`。`settings_*` 修改其他 `note_taking.*` 自动递增 `rule_version`。
-3. **检索**：`query_memory`（v5.1.1 支持关键词/语义/时间/结构四类召回与相关边阻尼扩散、替代边链式检索、多路种子独立超时与场景软路由；默认最多 30 条；`include_content=false` 时 `content` 为简单档简短预览（按 `search.snippet.head_chars/tail_chars` 首尾截取，正文长度不超过两者之和时预览即全文，不保证不下发全文；不默认强制下发完整正文）；两档返回：简单档预览 + 按 id 取完整正文/参考原文；`include_low_weight=true` 返回低权/静默 related 边审计）。
+3. **检索**：`query_memory`（v5.1.2 支持关键词/语义/时间/结构四类召回与相关边阻尼扩散、替代边链式检索、多路种子独立超时与场景软路由；默认最多 30 条；`include_content=false` 时 `content` 为简单档简短预览（按 `search.snippet.head_chars/tail_chars` 首尾截取，正文长度不超过两者之和时预览即全文，不保证不下发全文；不默认强制下发完整正文）；两档返回：简单档预览 + 按 id 取完整正文/参考原文；`include_low_weight=true` 返回低权/静默 related 边审计）。默认 `search.related.max_iters=64` 固定不派生（范围 1..200、热可调），带环/慢混合图在默认上限与时间片内完成 L0 带重启阻尼扩散；`retrieval.assoc` 暴露 `iterations`/`converged`/`stop_reason`/`residual`，`residual` 仅在最终 `degraded_level=L0` 且 `method=B` 时为该次实际 `max_delta`，A/seed 与 L1–L3（含 B 后转 A）为 `null`；超大/稠密慢混合图仍可能 `b_timeout` 降级并如实报告。空词壳（正文归一化为空且来源为检索事件的 active 非锚点普通节点）不参与同名三选一，排序时所有实质卡排在所有词壳之前、在 `top_k` 截断前完成分层，仅词壳命中时仍可返回。
 4. **反馈**：`memory_feedback` 按 `rcpt`/`query_id` 归因到本轮曝光，更新边/通道权重。
 5. **治理**：归档/恢复（`archive_memory`，旧名 `delete_memory` 仅作 deprecated 兼容别名；`restore_memory`，旧名 `restore_card`；preview → 一次性 confirm token → 调用者按确认流程执行 → 审计；`confirmed_by` 是模型声明的语义字段，不是宿主认证）、迁移（单事务、校验和、备份/回滚）、导入导出。
 6. **修订与替代**：`update_memory` 原地修订同一节点（id 不变、revision 递增；默认旧正文不留可检索版本，审计仅记操作 id/actor/时间/before-after sha256/revision，`update.keep_previous_body=true` 时旧正文只写审计日志仍不参与检索/注入）；纠正/否定/过时用 `save_memory` 新建节点 + `duplicate_decision.action=supersede` 创建旧→新替代边，旧节点不删除、可回溯（KU-PRD-C-6002）。
@@ -57,10 +57,22 @@ Python 引擎 (composition.engine_server)
   （通过 `KNOWU_CALLER_*` 环境变量配置可信上下文）。
 - `plugin/lib/managed-block.mjs`：字节级托管块算法（块外字节保留、备份、原子替换、锁）；托管块正文由 `renderManagedBlock(params)` 按当前 `note_taking.*` 参数动态渲染，参数不变时 `apply` 幂等不重写。插件在启动/重载、新会话创建与已开会话下一轮开始时经 `plugin/lib/managed-block-refresh.mjs` 幂等自动刷新既有合法托管块（写前备份、锁内原子替换、内容未变不写、失败保留旧块并告警；不创建/修复缺失或结构异常块）。
 - `plugin/lib/host-config.mjs` / `access.mjs`：最小接入编排（备份 → 托管块 → profile 最小覆盖 → 写后校验）。
+- `plugin/lib/host-identity.mjs` / `caller-context.mjs`：DSH 插件把受信任的调用者上下文（session、工作区根路径、宿主身份等）随工具调用/内部检索传给引擎；IDE 锚点作用域键来自当前 profile 的稳定宿主标识（不使用 PID/端口/session/agent/workspace/窗口名/客户端自报版本），全局锚点键固定 `global`。
+- `plugin/lib/originals-config.mjs` / `host-originals.mjs` / `originals-indexer.mjs`：DSH 会话原文日志的插件侧配置与索引器。宿主插件配置字段 `dshSourceLogEnabled`（volatile、默认 true）持久化到当前 DSH profile；旧 `capture.log_layer` 仅作旧显式关闭迁移输入（只读、不写旧参数文件），迁移/读取失败或无法判定时闭闸；关闭提交后立即停新采集/索引、清待办并丢弃在途迟到结果。索引器只读 DSH 会话中用户本人、以 append 方式提交的原文块（排除助手/工具/系统/注入与 surface replace 的 model-only 副本），异步、有界、幂等，维护可重建派生索引与 checkpoint。
+- `plugin/client/log-layer-settings.mjs`：DSH 插件设置页的原文日志开关客户端（原生 `role=switch` button，可键盘操作/读屏；共享 configForms mirror，不乐观显示成功，失败/冲突/断连回退宿主最新值并就地报错）；文案在 `locale/zh-CN.json` / `locale/en.json` 与客户端内逐字一致。
 - `plugin/lib/runtime-bootstrap.mjs`：便携运行时首次引导（磁盘预检、下载、SHA-256/成员清单/逐文件校验、暂存、原子改名、损坏隔离）。
 - `plugin/lib/engine-client.mjs`：健康探测 + 单实例启动/复用；运行时就绪后、启动引擎前调用 `plugin/lib/engine-sync.mjs`
   把随包引擎源码（`common`、`composition`、`m1_memory_core`–`m6_experience`）同步到 `<runtime>/<version>/engine_src/`。
 - `plugin/generated/`：由 `spec/ct03_prompt_block.json` 与 M2 注册表生成的同源模块（`node scripts/generate_plugin_generated.mjs`）。
+
+## 4.1 v5.1.2 增量能力（数据流与边界）
+
+- **原文日志层**：DSH 设置页开关（`dshSourceLogEnabled`）→ 插件 `originals-config` 解析分层显式值/旧键迁移与 fail-closed 闸门 → `originals-indexer` 异步读取 DSH 会话存储（仅用户 append 原文，排除 assistant/tool/system/injected 与 surface replace 的 model-only 副本）→ 经 3 条日志层内部路由（status/sync/purge-session）写入引擎侧可重建派生索引（`m1_memory_core/retrieval/log_reference_index.py`、`log_search.py`）；原文全文不落 KnowU 库，指针含 host/session/turn/offset（Unicode 码点）/sha256（精确切片 UTF-8 字节），`log_search` 回读时校验完整性，失败不给伪造正文。`source_layer=memory|log|all` 分层检索、memory-first 去重、查询只读（不签 `query_id`/不写曝光/不连 P/不抽词/不自动建节点）；只使用本机回环与随机凭据，不记录原文/查询文本到日志。
+- **概念升格**：唯一显式受控入口 `promote_concept`（`m4_channels_hosts/engine/concept_tools.py` → `m2_memory_policy/concepts/service.py`），不改写普通节点属性；默认 `concept.promote_edge_type=related`、`concept.promote_min_refs` 2..20；快照式源卡集（`node → op(source_node_ids) → P`）可自愈，规则型 P 走统一受控 P 入口、每对每操作至多一次、单边累计 ≤0.3、不伪造 U/A；保存/写后钩子/后台/定期反思不触发。
+- **抽词回写与原文片段 P（F2/M-160）**：T10 词回写默认开且首轮运行；原文片段路线首轮/简单档不连 P，仅完整档/钻取可连 A—B；两路共用受控 P 上限与饱和步长（单点累计 ≤0.3），以持久边账本做同轮去重（`query_id` + 轮次标识，跨重启/清缓存/并发成立）；原文片段不拆词、不自动建沉淀节点、无查询侧词时 `no_query_terms`。T10 复用实质卡作为词条时只更新词条绑定与既有 P 边，不改写实质卡内容/来源/状态/revision（`source_refs_added=0`）。
+- **锚点治理与自动创建**：`m2_memory_policy/anchor_policy.py` 默认容量会话 256 / IDE 16 / 全局 8（热可调）；场景锚点不占三层容量但计入全库 UTC 日告警（`anchor.create_rate_per_day` 默认 50，只追加 warning、不拒绝新建）；唯一超限策略 `archive_lru`（零删除、可恢复），旧 `reject_new` 仅迁移输入（内存归一 + 门禁通过后的持久迁移）；结构边自动维护含 session→scene 与 ide→global（程序证据、不写 U/A/P 或快照通道权重）；`anchor.host_auto_create_enabled` 默认开，只在正常 `query_memory` 链且宿主身份可信时自动 ensure IDE/全局锚点。
+- **写入诊断与 helped 可观测**：写门禁错误信封在保留 `E_CARD_GATE_BLOCKED`/`reason_code`/`findings`/`field` 基础上新增 `details.issues[]`/`details.sub_reason`/`details.field`，`message` 指首因；真实 `/mcp` 传输层保持严格输入 schema（类型错误先 `invalid_argument`，仅 `path`），gate 级分因走 handler/gate；显式非数组 `evidence` 由 `evidence_missing` 改归 `evidence_invalid`（已披露兼容变更）。helped 反馈在账本、U 通道与按既有公式重算权重同事务一致更新，`g_t` 只累计实际生效 U；权重 before/after、`weight_saturated`/`not_effective_reasons`/`channel_deltas[]` 仅在响应回执内联，不写入账本、不改权重公式/cap。
+- **工具与参数面**：v5.1.2 当前 MCP 工具 45 个契约名（默认 33 可见：29 规范 + 4 别名；12 个未接线占位默认隐藏）、唯一参数源 1.2.0 / 238 键；随包引擎源文件 236 个。CT-1/CT-2/stable-core/参数参考/插件生成物/运行时接口附录由同一集成重生成并校验同源。
 
 ## 5. 白话澄清（对应实现）
 
@@ -75,7 +87,7 @@ Python 引擎 (composition.engine_server)
 ## 6. 机器可读契约（spec/）
 
 - `spec/ct01_engine_mcp_tools.json`：MCP 工具面快照（工具名/描述/schema/分级），由 `python -m scripts.freeze_runtime_contracts` 生成。
-- `spec/ct02_internal_http.json`：内部 HTTP 路由快照（含旧路由去向）。
+- `spec/ct02_internal_http.json`：内部 HTTP 路由快照（含旧路由去向）；v5.1.2 当前真实运行期路由为 11 条（2 条公开 + 9 条内部，其中新增 3 条日志层路由：`/internal/log-layer/status`、`/internal/log-layer/sync`、`/internal/log-layer/purge-session`），历史快照计数原样保留、不作为当前值。
 - `spec/ct03_prompt_block.json`：稳定核心提示块源（静态 sections + `note_taking_rules` 动态模板/兜底文案；插件与引擎 MCP instructions 同源，`block_render` 记录默认参数下的校验哈希）。
 - `spec/runtime-interface.appendix.json`：运行时接口附录（基线清单与参数面）。
 

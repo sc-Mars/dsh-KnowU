@@ -169,7 +169,7 @@ class RuntimeSnapshotTests(unittest.TestCase):
                 elif tool["registration"] == "conditional":
                     if params.get(tool["condition"]):
                         snapshot_expected[tool["name"]] = tool
-            self.assertEqual(len(live), 32)
+            self.assertEqual(len(live), 33)
             self.assertEqual(set(live), set(snapshot_expected))
             for name, live_tool in live.items():
                 expected = snapshot_expected[name]

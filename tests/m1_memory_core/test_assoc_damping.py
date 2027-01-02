@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import dataclasses
+import random
 import sqlite3
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -98,6 +100,65 @@ def star_adjacency(leaves: int) -> dict:
     return graph
 
 
+def two_cycle_graph() -> dict:
+    return {
+        "s": [("a", 1.0, "related")],
+        "a": [("s", 1.0, "related")],
+    }
+
+
+def cycle_graph(n: int) -> dict:
+    graph: dict = {}
+    for index in range(n):
+        current = f"n{index:03d}"
+        following = f"n{(index + 1) % n:03d}"
+        graph.setdefault(current, []).append((following, 1.0, "related"))
+        graph.setdefault(following, []).append((current, 1.0, "related"))
+    return graph
+
+
+def chain_graph(n: int) -> dict:
+    graph = {
+        f"c{index:03d}": (
+            [(f"c{index + 1:03d}", 1.0, "related")] if index + 1 < n else []
+        )
+        for index in range(n)
+    }
+    for index in range(1, n):
+        graph[f"c{index:03d}"] = list(graph[f"c{index:03d}"]) + [
+            (f"c{index - 1:03d}", 1.0, "related")
+        ]
+    return graph
+
+
+def acyclic_chain_graph(n: int) -> dict:
+    return {
+        f"d{index:03d}": (
+            [(f"d{index + 1:03d}", 1.0, "related")] if index + 1 < n else []
+        )
+        for index in range(n)
+    }
+
+
+def random_graph(n: int, degree: int, seed: int) -> dict:
+    rng = random.Random(seed)
+    graph = {f"n{index:04d}": {} for index in range(n)}
+    for index in range(n):
+        for _ in range(degree):
+            other = rng.randrange(n)
+            if other == index:
+                continue
+            weight = round(0.3 + 0.7 * rng.random(), 4)
+            a, b = f"n{index:04d}", f"n{other:04d}"
+            graph[a][b] = max(weight, graph[a].get(b, 0.0))
+            graph[b][a] = max(weight, graph[b].get(a, 0.0))
+    return {
+        node: [(dst, weight, "related") for dst, weight in nbrs.items()]
+        for node, nbrs in graph.items()
+        if nbrs
+    }
+
+
 def schema_signature(candidate: dict) -> dict:
     return {key: type(value).__name__ for key, value in candidate.items()}
 
@@ -107,7 +168,8 @@ class ConfigTests(unittest.TestCase):
         config = default_config()
         self.assertTrue(config.related_enabled)
         self.assertAlmostEqual(config.restart_alpha, 0.15)
-        self.assertEqual(config.max_iters, 20)
+        # Factory default fixed at 64 by P0-1 (registry); no test override.
+        self.assertEqual(config.max_iters, 64)
         self.assertAlmostEqual(config.epsilon, 1e-4)
         self.assertEqual(config.fanout, 50)
         self.assertAlmostEqual(config.assoc_lambda, 0.35)
@@ -219,6 +281,198 @@ class ConfigTests(unittest.TestCase):
             replace(base, explore_quota_ratio=0.5)
         with self.assertRaises(ValueError):
             replace(base, epsilon=0.0)
+
+
+class DefaultConvergenceTests(unittest.TestCase):
+    """v5.1.2 E1: factory defaults converge real-clock; no test-only overrides."""
+
+    def test_default_config_converges_on_cyclic_and_slow_mixing_graphs_real_clock(self) -> None:
+        config = default_config()
+        self.assertEqual(config.max_iters, 64)
+        self.assertAlmostEqual(config.restart_alpha, 0.15)
+        self.assertAlmostEqual(config.assoc_mu, 0.05)
+        self.assertAlmostEqual(config.epsilon, 1e-4)
+        fixtures = {
+            "2cycle": (two_cycle_graph(), "s"),
+            "ring4": (cycle_graph(4), "n000"),
+            "ring8": (cycle_graph(8), "n000"),
+            "ring32": (cycle_graph(32), "n000"),
+            "ring64": (cycle_graph(64), "n000"),
+            "ring256": (cycle_graph(256), "n000"),
+            "ring1024": (cycle_graph(1024), "n000"),
+            "ring4096": (cycle_graph(4096), "n000"),
+            "star20": (star_adjacency(20), "s"),
+            "star100": (star_adjacency(100), "s"),
+            "chain64": (chain_graph(64), "c000"),
+            "CYCLE_ADJ": (CYCLE_ADJ, "s"),
+            "TWO_CYCLES": (TWO_CYCLES, "s"),
+        }
+        for name, (graph, seed) in fixtures.items():
+            with self.subTest(graph=name):
+                started = time.perf_counter()
+                result = run_assoc_cascade(
+                    {seed: 1.0}, graph, config, mode="auto"
+                )
+                wall_ms = (time.perf_counter() - started) * 1000.0
+                assoc = result["assoc"]
+                self.assertFalse(result["degraded"], name)
+                self.assertEqual(result["degraded_level"], "L0", name)
+                self.assertEqual(assoc["method"], "B", name)
+                self.assertEqual(assoc["reason"], "b_converged", name)
+                self.assertEqual(assoc["stop_reason"], "converged", name)
+                self.assertTrue(assoc["converged"], name)
+                self.assertFalse(assoc["timed_out"], name)
+                self.assertGreater(assoc["iterations"], 0, name)
+                self.assertLessEqual(assoc["iterations"], 64, name)
+                self.assertIsInstance(assoc["residual"], float, name)
+                self.assertLess(assoc["residual"], config.epsilon, name)
+                budgets = assoc["budgets"]
+                self.assertLess(budgets["b_used_ms"], 200.0, name)
+                self.assertLessEqual(
+                    budgets["b_used_ms"],
+                    budgets["b_allocated_ms"] + 1e-6,
+                    name,
+                )
+                self.assertEqual(budgets["a_used_ms"], 0.0, name)
+                total_used = (
+                    budgets.get("graph_build_ms", 0.0)
+                    + budgets.get("b_used_ms", 0.0)
+                    + budgets.get("a_used_ms", 0.0)
+                    + budgets.get("a2_used_ms", 0.0)
+                    + budgets.get("explore_used_ms", 0.0)
+                )
+                self.assertLess(total_used, 300.0, name)
+                self.assertLess(wall_ms, 300.0, name)
+
+    def test_fast_converging_graphs_match_pre_change_default(self) -> None:
+        # Pre-change registry default was 20; it is only used here as the
+        # recorded baseline for fast-converging fixtures, never to converge
+        # the cyclic/slow fixtures above.
+        current = default_config()
+        self.assertEqual(current.max_iters, 64)
+        previous = replace(current, max_iters=20)
+        fixtures = {
+            "random64_deg4": (random_graph(64, 4, 11), "n0000", 13),
+            "random256_deg6": (random_graph(256, 6, 12), "n0000", 10),
+            "random1024_deg6": (random_graph(1024, 6, 13), "n0000", 9),
+            "acyclic_chain8": (acyclic_chain_graph(8), "d000", 9),
+        }
+        for name, (graph, seed, expected_iterations) in fixtures.items():
+            with self.subTest(graph=name):
+                started = time.perf_counter()
+                new = run_assoc_cascade({seed: 1.0}, graph, current)
+                elapsed_ms = (time.perf_counter() - started) * 1000.0
+                old = run_assoc_cascade({seed: 1.0}, graph, previous)
+                self.assertEqual(new["degraded_level"], "L0", name)
+                self.assertEqual(new["assoc"]["method"], "B", name)
+                self.assertEqual(new["assoc"]["reason"], "b_converged", name)
+                self.assertEqual(
+                    new["assoc"]["iterations"], expected_iterations, name
+                )
+                self.assertEqual(
+                    new["assoc"]["iterations"], old["assoc"]["iterations"], name
+                )
+                self.assertEqual(
+                    new["assoc"]["stop_reason"], old["assoc"]["stop_reason"], name
+                )
+                self.assertEqual(
+                    set(new["assoc"]["energies"]),
+                    set(old["assoc"]["energies"]),
+                    name,
+                )
+                for node_id, energy in old["assoc"]["energies"].items():
+                    self.assertAlmostEqual(
+                        new["assoc"]["energies"][node_id],
+                        energy,
+                        delta=1e-12,
+                        msg=f"{name}:{node_id}",
+                    )
+                self.assertEqual(
+                    [item["node_id"] for item in new["candidates"]],
+                    [item["node_id"] for item in old["candidates"]],
+                    name,
+                )
+                # Meaningful candidate order/related-score comparison on the
+                # same fixture with a lower (non-default) threshold; both
+                # sides share the override so only max_iters differs.
+                low_current = replace(
+                    current, candidate_threshold=0.001, explore_enabled=False
+                )
+                low_previous = replace(
+                    previous, candidate_threshold=0.001, explore_enabled=False
+                )
+                new_low = run_assoc_cascade({seed: 1.0}, graph, low_current)
+                old_low = run_assoc_cascade({seed: 1.0}, graph, low_previous)
+                self.assertTrue(old_low["candidates"], name)
+                self.assertEqual(
+                    [item["node_id"] for item in new_low["candidates"]],
+                    [item["node_id"] for item in old_low["candidates"]],
+                    name,
+                )
+                for new_item, old_item in zip(
+                    new_low["candidates"], old_low["candidates"]
+                ):
+                    self.assertAlmostEqual(
+                        new_item["energy"], old_item["energy"], delta=1e-12, msg=name
+                    )
+                    self.assertAlmostEqual(
+                        new_item["score"], old_item["score"], delta=1e-12, msg=name
+                    )
+                # residual is exactly the run_damping max_delta for this run.
+                direct = run_damping(
+                    {seed: 1.0}, graph, current,
+                    deadline=time.perf_counter() + 100.0,
+                )
+                self.assertEqual(new["assoc"]["residual"], direct["max_delta"], name)
+                self.assertLess(new["assoc"]["residual"], current.epsilon, name)
+                self.assertLess(elapsed_ms, 300.0, name)
+
+    def test_factory_default_max_iters_is_fixed_64_and_formula_is_unchanged(self) -> None:
+        config = default_config()
+        self.assertEqual(config.max_iters, 64)
+        self.assertAlmostEqual(config.restart_alpha, 0.15)
+        self.assertAlmostEqual(config.assoc_mu, 0.05)
+        self.assertAlmostEqual(config.epsilon, 1e-4)
+        beta = (1.0 - config.restart_alpha) * (1.0 - config.assoc_mu)
+        self.assertAlmostEqual(beta, 0.8075)
+        self.assertEqual(config.damping_budget_ms, 200)
+        self.assertEqual(config.assoc_budget_ms, 300)
+        self.assertEqual(config.a_budget_ms, 100)
+
+        # Changing alpha/mu/epsilon without touching max_iters keeps the
+        # factory cap at 64: the default is fixed, never derived at runtime.
+        root = Path(tempfile.mkdtemp(prefix="knowu-assoc-fixed64-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, True))
+        path = root / "overrides.json"
+        path.write_text(
+            '{"schema_version": 1, "overrides": {'
+            '"search.related.restart_alpha": 0.30, '
+            '"search.related.mu": 0.10, '
+            '"search.related.epsilon": 0.00000001}}',
+            encoding="utf-8",
+        )
+        store = ParameterStore(path)
+        try:
+            changed = config_from_parameters(store)
+            self.assertAlmostEqual(changed.restart_alpha, 0.30)
+            self.assertAlmostEqual(changed.assoc_mu, 0.10)
+            self.assertAlmostEqual(changed.epsilon, 1e-8)
+            self.assertEqual(changed.max_iters, 64)
+        finally:
+            store.close()
+
+        # Formula unchanged: on the 2cycle graph each B round's max_delta
+        # contracts by exactly beta=(1-alpha)(1-mu)=0.8075 (iteration probe
+        # only; epsilon is tiny so the run stops at the explicit cap).
+        residuals = []
+        for cap in (1, 2, 3):
+            probe = replace(config, max_iters=cap, epsilon=1e-12)
+            residuals.append(
+                run_damping({"s": 1.0}, two_cycle_graph(), probe)["max_delta"]
+            )
+        self.assertAlmostEqual(residuals[0], 0.85, places=12)
+        self.assertAlmostEqual(residuals[1] / residuals[0], beta, places=12)
+        self.assertAlmostEqual(residuals[2] / residuals[1], beta, places=12)
 
 
 class DampingTests(unittest.TestCase):

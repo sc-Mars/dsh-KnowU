@@ -71,12 +71,28 @@ class McpCatalogTests(unittest.TestCase):
         by_name = {tool["name"]: tool for tool in tools}
         self.assertEqual(set(by_name), {spec["name"] for spec in dispatcher.catalog.list_tools()})
         self.assertNotIn("add_relation", by_name)
-        self.assertEqual(len(tools), 32)
+        self.assertEqual(len(tools), 33)
         full_params = ParameterStore(write_parameters(self.root / "unwired", {"mcp.tools.unwired.enabled": True}))
         full_catalog = ToolCatalog.load(full_params)
         full_names = {spec["name"] for spec in full_catalog.list_tools()}
         self.assertEqual(full_names, set(dispatcher.catalog.names()))
-        self.assertEqual(len(full_names), 44)
+        self.assertEqual(len(full_names), 45)
+        promote = by_name["promote_concept"]
+        self.assertEqual(dispatcher.catalog.get("promote_concept").tier, "controlled-write")
+        self.assertEqual(dispatcher.catalog.get("promote_concept").registration, "always")
+        self.assertEqual(promote["inputSchema"]["required"], ["name"])
+        self.assertFalse(promote["inputSchema"]["additionalProperties"])
+        self.assertEqual(
+            set(promote["inputSchema"]["properties"]),
+            {"name", "referenced_node_ids"},
+        )
+        for forbidden in ("scene_id", "caller", "host", "host_kind", "host_instance"):
+            self.assertNotIn(forbidden, promote["inputSchema"]["properties"])
+        self.assertEqual(promote["inputSchema"]["properties"]["name"]["minLength"], 1)
+        self.assertEqual(
+            promote["inputSchema"]["properties"]["referenced_node_ids"]["items"]["minLength"],
+            1,
+        )
         self.assertEqual(full_names - set(by_name), {
             "add_relation", "clear_memory", "delete_scene", "export_memory",
             "import_memory", "promote_memory", "reject_memory", "rename_scene",

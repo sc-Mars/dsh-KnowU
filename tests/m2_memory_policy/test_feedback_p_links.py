@@ -69,6 +69,7 @@ class PLinksTests(unittest.TestCase):
                 "query_term_strongest_result",
                 "damped_strongest_path_endpoints",
                 "query_term_extraction_backlink",
+                "concept_promotion",
             ),
         )
 
@@ -110,13 +111,13 @@ class PLinksTests(unittest.TestCase):
         self.assertEqual(r6["source"], "query_term_extraction_backlink")
         self.assertAlmostEqual(self.p_value(term, result2), 0.05, places=9)
 
-        for source, result in (
-            ("user_utterance_cooccurrence", r1),
-            ("llm_query_cooccurrence", r2),
-            ("co_retrieval", r3),
-            ("query_term_strongest_result", r4),
-            ("damped_strongest_path_endpoints", r5),
-            ("query_term_extraction_backlink", r6),
+        for source, result, query_id in (
+            ("user_utterance_cooccurrence", r1, "q-user"),
+            ("llm_query_cooccurrence", r2, "q-llm"),
+            ("co_retrieval", r3, "q-co"),
+            ("query_term_strongest_result", r4, "q-strong"),
+            ("damped_strongest_path_endpoints", r5, "q-path"),
+            ("query_term_extraction_backlink", r6, "q-term"),
         ):
             action = result["actions"][0]
             edge = self.engine.edges.get(action["edge_id"])
@@ -126,6 +127,12 @@ class PLinksTests(unittest.TestCase):
             self.assertEqual(events[-1].direction, "+")
             notes = [item["note"] for item in events[-1].evidence if item.get("kind") == "observation"]
             self.assertTrue(any(P_SOURCE_DESCRIPTIONS[source] in note for note in notes), (source, notes))
+            observation = next(
+                item for item in events[-1].evidence if item.get("kind") == "observation"
+            )
+            self.assertEqual(observation["source"], source)
+            self.assertEqual(observation["query_id"], query_id)
+            self.assertNotIn("query_round_id", observation)
         # only related edges exist; no term/supersede/structural edges are created
         self.assertEqual(self.engine.edges.list(edge_type="structural"), ())
         self.assertEqual(self.engine.edges.list(edge_type="supersede"), ())
@@ -230,6 +237,17 @@ class PLinksTests(unittest.TestCase):
         )
         self.assertEqual(third["links_strengthened"], 1)
         self.assertAlmostEqual(self.p_value(a, b), 0.10, places=9)
+        round_events = self.p_events(a, b)
+        round_observation = next(
+            item for item in round_events[0].evidence if item.get("kind") == "observation"
+        )
+        self.assertEqual(round_observation["source"], "co_retrieval")
+        self.assertEqual(round_observation["query_id"], "q-round")
+        self.assertEqual(round_observation["query_round_id"], "round-1")
+        self.assertEqual(
+            round_observation["note"],
+            "retrieval_full_tier_p_link; 共检索/同上下文共现; query_round_id=round-1",
+        )
 
         # hot P step parameter affects the increment
         self.fx.set_params({"edge.channel_step.p": 0.1})
@@ -244,6 +262,49 @@ class PLinksTests(unittest.TestCase):
         with self.assertRaises(PolicyError) as ctx:
             apply_p_links(self.service, "q-bad", [(a, c)], source="bogus-source", actor=self.actor)
         self.assertEqual(ctx.exception.code, EDGE_VALIDATION_CODE)
+
+    def test_concept_promotion_source_label_and_round_structured_evidence(self):
+        a = self.save("概念源卡甲")
+        b = self.save("概念节点乙")
+        self.assertEqual(P_SOURCE_DESCRIPTIONS["concept_promotion"], "概念升格规则 P 连边")
+        result = apply_p_links(
+            self.service,
+            "concept_promote:opA",
+            [(a, b)],
+            source="concept_promotion",
+            actor=self.actor,
+            query_round_id="opA:promote",
+        )
+        self.assertEqual(result["source"], "concept_promotion")
+        self.assertEqual(result["links_created"], 1)
+        self.assertEqual(result["query_round_id"], "opA:promote")
+        edge = self.engine.edges.get_related_between(a, b)
+        events = [
+            event
+            for event in self.engine.ledger.read_events(edge.id, view="all")
+            if event.kind == "related_delta"
+        ]
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual(event.actor_kind, "P")
+        self.assertEqual(event.direction, "+")
+        self.assertEqual(
+            event.evidence[0], {"kind": "event", "event_id": "concept_promote:opA"}
+        )
+        observation = next(
+            item for item in event.evidence if item.get("kind") == "observation"
+        )
+        self.assertEqual(observation["source"], "concept_promotion")
+        self.assertEqual(observation["query_id"], "concept_promote:opA")
+        self.assertEqual(observation["query_round_id"], "opA:promote")
+        self.assertEqual(
+            observation["note"],
+            "retrieval_full_tier_p_link; source=concept_promotion; 概念升格规则 P 连边; query_round_id=opA:promote",
+        )
+        snapshot = self.engine.edges.get_snapshot(edge.id, self.engine.edge_params)
+        self.assertAlmostEqual(snapshot.p, 0.05, places=9)
+        self.assertEqual(snapshot.u, 0.0)
+        self.assertEqual(snapshot.a, 0.0)
 
 
 if __name__ == "__main__":

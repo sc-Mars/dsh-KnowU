@@ -89,8 +89,11 @@ class TermUpsertTests(unittest.TestCase):
         self.assertEqual(node.title, "标题甲")
         self.assertEqual(node.body, "这是一个可独立检索的结论内容。")
         self.assertEqual(node.source_kind, "agent")
-        self.assertGreater(node.revision, 1)
-        self.assertIn(EVENT1, list(node.source_refs))
+        # v5.1.2 KU-PRD-C-6030: substantive reuse only binds/rebinds term_keys;
+        # revision/source_refs (knowledge fields) stay untouched.
+        self.assertEqual(node.revision, 1)
+        self.assertNotIn(EVENT1, list(node.source_refs))
+        self.assertEqual(result["source_refs_added"], 0)
         self.assertEqual(self.engine.edges.list(edge_type="supersede"), ())
         self.assertEqual(self.engine.term_keys.node_id_for(self.scene, "标题甲"), node_id)
 

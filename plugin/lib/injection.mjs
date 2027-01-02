@@ -5,9 +5,11 @@
 // MCP proxy (same server session id) can attribute the exposure.
 //
 // Selection mirrors m2_memory_policy.injection.selection.select_injection_with_details:
-//   anchor exclusion -> source gate -> stable sort (-score, node_id) -> top n budget
+//   anchor exclusion -> source gate -> preserve upstream retrieval order (already
+//   stably tiered substantive-first; never re-sorted by score) -> top n budget
 //   -> batch/session title+id dedupe (no backfill) -> render identity line + block.
 import { callInternalRetrievalQuery } from "./engine-client.mjs";
+import { hostIdentityFromProfileDir } from "./host-identity.mjs";
 import { normalizeWorkspacePath } from "./paths.mjs";
 
 export const DRILL_HINT = "按 id 显式取详情（钻取）";
@@ -48,18 +50,16 @@ export function formatSessionSummary({ injected = 0, sourceSkipped = 0, dedupeSk
   return `记忆注入统计：注入标题 ${safe(injected)} 条｜来源门控跳过 ${safe(sourceSkipped)} 条｜去重跳过 ${safe(dedupeSkipped)} 条`;
 }
 
-function compareNodeIds(left, right) {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
-}
-
 function scoreOf(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
 // Pure seven-step-equivalent selection (INJ-02..06 / INJ-11):
-// anchor exclusion -> source gate -> sort -> top n -> dedupe over the top n only (no backfill).
+// anchor exclusion -> source gate -> preserve upstream order (no score re-sort)
+// -> top n -> dedupe over the top n only (no backfill).  Upstream retrieval
+// already applies the stable content-tier order (KU-PRD-C-6030); re-sorting
+// here by (-score, node_id) would promote a higher-scoring term_shell ahead of
+// a substantive card.
 export function selectInjectable(matches, policy, sessionState, turn) {
   const allow = new Set(policy.sourceAllow || []);
   const maxTitles = Number.isInteger(policy.maxTitles) && policy.maxTitles > 0 ? policy.maxTitles : 0;
@@ -91,7 +91,7 @@ export function selectInjectable(matches, policy, sessionState, turn) {
     }
     pool.push({ node_id: nodeId, title, source_category: category, score: scoreOf(match.score) });
   }
-  pool.sort((left, right) => (right.score - left.score) || compareNodeIds(left.node_id, right.node_id));
+  // Keep the upstream result order: filtering above never reorders the pool.
   const top = maxTitles > 0 ? pool.slice(0, maxTitles) : [];
   const truncated = pool.length - top.length;
   const seenIds = new Set();
@@ -178,6 +178,9 @@ export function createInjectionController({ paths, params, dependencies = {} }) 
   const sessions = new Map();
   const internalQuery = dependencies.callInternalRetrievalQuery || callInternalRetrievalQuery;
   const writeJson = dependencies.atomicWriteJson;
+  // Trusted host identity: only from the DSH profile directory, computed once
+  // for this plugin instance. Missing / temp / unresolvable -> no host fields.
+  const hostIdentity = hostIdentityFromProfileDir(paths?.profileDir);
 
   function sessionRecord(sessionId) {
     if (!sessions.has(sessionId)) sessions.set(sessionId, createSessionRecord());
@@ -194,6 +197,7 @@ export function createInjectionController({ paths, params, dependencies = {} }) 
       sessionId: String(sessionId),
       workspaceRoots: [String(workspacePath)],
       currentWorkspace: String(workspacePath),
+      ...(hostIdentity ? { hostKind: hostIdentity.hostKind, hostInstance: hostIdentity.hostInstance } : {}),
     };
     const state = sessionRecord(sessionId);
     let envelope;

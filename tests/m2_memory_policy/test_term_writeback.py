@@ -289,6 +289,97 @@ class TermWritebackIntegrationTests(unittest.TestCase):
         self.assertEqual(self.engine.nodes.count(), before_nodes)
         self.assertEqual(retrieval.observations()["term_writeback_failures"], 1)
 
+    def test_restart_degrades_full_tier_writeback_without_faking_context(self) -> None:
+        result = self.retrieval.query(self.scene, "记忆 架构")
+        self.assertGreaterEqual(len(result["matches"]), 1)
+        before_nodes = self.engine.nodes.count()
+        before_edges = len(self.engine.edges.list())
+        restarted = RetrievalService(
+            self.engine,
+            load_retrieval_settings(self.fx.store),
+            terms_port=self.port,
+        )
+        drilled = restarted.read_node(self.hit, query_id=result["query_id"])
+        self.assertEqual(drilled["retrieval_tier"], "full")
+        self.assertEqual(
+            drilled["term_writeback"],
+            {"enabled": True, "skipped": True, "reason": "query_context_unavailable"},
+        )
+        self.assertEqual(
+            restarted.observations()["term_writeback_context_unavailable"], 1
+        )
+        self.assertEqual(restarted.observations()["term_writeback_failures"], 0)
+        self.assertEqual(self.engine.nodes.count(), before_nodes)
+        self.assertEqual(len(self.engine.edges.list()), before_edges)
+
+    def test_reuse_substantive_card_keeps_knowledge_fields_and_still_writes_p(self) -> None:
+        """v5.1.2 KU-PRD-C-6030: old "reuse appends source_refs/revision+1"
+        assertions are rewritten: substantive reuse only binds term_keys (and
+        existing P edges still write); the knowledge card stays untouched."""
+
+        card_id = self.fx.service.save(
+            base_request(
+                scene_id=self.scene,
+                title="架构约定乙",
+                body="架构约定乙：抽词回写不得改写这张实质卡的正文与来源。",
+            ),
+            actor=self.actor,
+        )["node_id"]
+        before = self.engine.nodes.get(card_id)
+        before_snapshot = (
+            before.revision,
+            before.updated_at,
+            list(before.source_refs),
+            before.body,
+            before.title,
+            before.type,
+            before.source_kind,
+            before.reference_text,
+            list(before.reference_pointers),
+            before.status,
+        )
+        result = self.retrieval.query(self.scene, "架构约定乙")
+        wb = result["retrieval"]["term_writeback"]
+        self.assertTrue(wb["enabled"])
+        self.assertFalse(wb["skipped"])
+        self.assertEqual(wb["node_ids"], [card_id])
+        self.assertTrue(wb["terms"][0]["reused"])
+        self.assertFalse(wb["terms"][0]["created"])
+        after = self.engine.nodes.get(card_id)
+        self.assertEqual(
+            (
+                after.revision,
+                after.updated_at,
+                list(after.source_refs),
+                after.body,
+                after.title,
+                after.type,
+                after.source_kind,
+                after.reference_text,
+                list(after.reference_pointers),
+                after.status,
+            ),
+            before_snapshot,
+        )
+        self.assertEqual(
+            self.engine.term_keys.node_id_for(self.scene, "架构约定乙"), card_id
+        )
+        # direct T10 entry: source_refs_added == 0, no NodeUpdateOp/revision bump
+        event = {"kind": "event", "event_id": "q-reuse-substantive"}
+        again = self.port.terms.get_or_create_term(
+            "架构约定乙",
+            scene_id=self.scene,
+            source_refs=[event],
+            evidence=[event],
+            actor=self.actor,
+        )
+        self.assertEqual(again["node_id"], card_id)
+        self.assertTrue(again["reused"])
+        self.assertEqual(again["source_refs_added"], 0)
+        after2 = self.engine.nodes.get(card_id)
+        self.assertEqual(after2.revision, before.revision)
+        self.assertEqual(list(after2.source_refs), list(before.source_refs))
+
 
 if __name__ == "__main__":
     unittest.main()

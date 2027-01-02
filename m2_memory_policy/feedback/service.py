@@ -511,6 +511,29 @@ class FeedbackPolicyService:
         applied_actions = list(result.get("applied") or [])
         attribution = dict(record.get("attribution") or {})
         attribution.setdefault("explicit_tier", bool(plan.get("explicit_tier")))
+        # Receipt-only observability: start from the ledger's channel_deltas (so every
+        # existing field and service extension such as forgetting's annotations is kept
+        # verbatim) and attach the inline weight projection for the deltas the planner
+        # produced. The stored ledger row is never modified.
+        observable_deltas = list(plan.get("receipt_channel_deltas") or [])
+        receipt_channel_deltas: list[dict[str, Any]] = []
+        for index, raw_delta in enumerate(record.get("channel_deltas") or []):
+            item = dict(raw_delta)
+            projected = observable_deltas[index] if index < len(observable_deltas) else None
+            if isinstance(projected, Mapping) and all(
+                projected.get(key) == item.get(key)
+                for key in ("edge_id", "channel", "direction", "before", "after")
+            ):
+                for key in (
+                    "weight_before",
+                    "weight_after",
+                    "weight_cap",
+                    "weight_saturated",
+                    "weight_delta",
+                ):
+                    if key in projected:
+                        item[key] = projected[key]
+            receipt_channel_deltas.append(item)
         receipt = {
             "ok": True,
             "feedback_event_id": record["event_id"],
@@ -555,7 +578,8 @@ class FeedbackPolicyService:
             "scene_id": record["scene_id"],
             "params_hash": record["params_hash"],
             "params_snapshot": record["params_snapshot"],
-            "channel_deltas": record["channel_deltas"],
+            "channel_deltas": receipt_channel_deltas,
+            "not_effective_reasons": dict(plan.get("not_effective_reasons") or {}),
             "actor_id": actor.id,
             "session_id": record.get("session_id"),
             "query_id": record.get("query_id"),

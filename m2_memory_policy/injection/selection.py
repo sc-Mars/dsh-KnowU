@@ -72,16 +72,6 @@ def _single_line(value: Any) -> str | None:
     return cleaned or None
 
 
-def _score_or_zero(score: Any) -> float | int:
-    if isinstance(score, (int, float)) and not isinstance(score, bool):
-        return score
-    return 0
-
-
-def _order_key(candidate: Any) -> tuple[Any, str]:
-    return (-_score_or_zero(candidate.score), candidate.node_id)
-
-
 def _suppressed_reason(*, empty: bool, candidates: int, after_anchor: int, after_source: int) -> str | None:
     if not empty:
         return None
@@ -125,7 +115,12 @@ def select_injection_with_details(
     pool = [candidate for candidate in pool if candidate.source_category in allowed]
     after_source = len(pool)
     source_filtered = after_anchor - after_source
-    pool = sorted(pool, key=_order_key)
+    # v5.1.2 KU-PRD-C-6030 (T-1866): retrieval already returns a stably tiered
+    # result set (substantive cards first, term_shell last; (-score, node_id)
+    # inside each tier).  Injection consumes that same ordered result set:
+    # filter only, then take the first ``max_titles`` in upstream order.  It
+    # must never re-sort by score (that would promote a higher-scoring shell
+    # ahead of a substantive card) and must never backfill past the budget.
     top = pool[: resolved.max_titles]
     truncated = len(pool) - len(top)
 

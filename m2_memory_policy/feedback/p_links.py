@@ -18,6 +18,7 @@ P_SOURCE_DESCRIPTIONS = {
     "query_term_strongest_result": "检索词↔最强结果",
     "damped_strongest_path_endpoints": "阻尼最强路径首尾",
     "query_term_extraction_backlink": "检索句抽词建边/回连",
+    "concept_promotion": "概念升格规则 P 连边",
 }
 P_SOURCES = tuple(P_SOURCE_DESCRIPTIONS)
 DEFAULT_P_SOURCE = "co_retrieval"
@@ -57,9 +58,18 @@ def p_link_evidence(
     note = note.format(source=source, description=P_SOURCE_DESCRIPTIONS[source])
     if isinstance(query_round_id, str) and query_round_id:
         note += f"; query_round_id={query_round_id}"
+    stripped_query_id = query_id.strip()
+    observation: dict[str, Any] = {
+        "kind": "observation",
+        "note": note,
+        "source": source,
+        "query_id": stripped_query_id,
+    }
+    if isinstance(query_round_id, str) and query_round_id:
+        observation["query_round_id"] = query_round_id
     return [
-        {"kind": "event", "event_id": query_id.strip()},
-        {"kind": "observation", "note": note},
+        {"kind": "event", "event_id": stripped_query_id},
+        observation,
     ]
 
 

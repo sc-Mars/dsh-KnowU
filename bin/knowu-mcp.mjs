@@ -11,6 +11,7 @@ import readline from "node:readline";
 import { createParams } from "../plugin/lib/params.mjs";
 import { httpJson, readPortFile } from "../plugin/lib/engine-client.mjs";
 import { encodeCallerContext } from "../plugin/lib/caller-context.mjs";
+import { normalizeHostIdentity } from "../plugin/lib/host-identity.mjs";
 
 const TRANSPORT_ERROR = -32000;
 
@@ -57,7 +58,7 @@ function writeLine(stream, payload) {
   stream.write(`${JSON.stringify(payload)}\n`);
 }
 
-function envCaller(env = process.env) {
+export function envCaller(env = process.env) {
   let roots = [];
   if (typeof env.KNOWU_CALLER_WORKSPACES === "string" && env.KNOWU_CALLER_WORKSPACES.trim()) {
     try {
@@ -74,7 +75,15 @@ function envCaller(env = process.env) {
     ? env.KNOWU_CALLER_CURRENT_WORKSPACE.trim()
     : (roots.length === 1 ? roots[0] : null);
   if (!agentId || !sessionId || roots.length === 0) return null;
-  return { agentId, sessionId, workspaceRoots: roots, currentWorkspace: current };
+  const caller = { agentId, sessionId, workspaceRoots: roots, currentWorkspace: current };
+  // Optional stable host identity for non-DSH MCP hosts: only when BOTH env
+  // vars are well-formed. Never guessed from session/workspace/PID.
+  const host = normalizeHostIdentity(env.KNOWU_CALLER_HOST_KIND, env.KNOWU_CALLER_HOST_INSTANCE);
+  if (host) {
+    caller.hostKind = host.hostKind;
+    caller.hostInstance = host.hostInstance;
+  }
+  return caller;
 }
 
 function readToken(tokenFile) {

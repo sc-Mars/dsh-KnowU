@@ -127,8 +127,14 @@ class TermUpsertStorageTests(unittest.TestCase):
         self.assertEqual(node.title, "已有标题")
         self.assertEqual(node.body, "这是已有普通节点的正文内容。")
         self.assertEqual(node.source_kind, "agent")
-        self.assertGreater(node.revision, 1)
-        self.assertIn(EVENT, list(node.source_refs))
+        # v5.1.2 KU-PRD-C-6030: substantive reuse only binds term_keys; the
+        # knowledge card revision/source_refs must stay untouched.
+        self.assertEqual(node.revision, 1)
+        self.assertNotIn(EVENT, list(node.source_refs))
+        self.assertEqual(result["source_refs_added"], 0)
+        self.assertEqual(
+            self.engine.term_keys.node_id_for(self.scene_id, "已有标题"), existing.id
+        )
         self.assertEqual(self.engine.edges.list(edge_type="supersede"), ())
 
     def test_empty_shell_without_event_source_is_rejected(self) -> None:
@@ -178,7 +184,14 @@ class TermUpsertStorageTests(unittest.TestCase):
         )
         result = self._submit(op, "op:term-bind")
         self.assertEqual(result["node_id"], saved.id)
-        self.assertEqual(result["source_refs_added"], 1)
+        # substantive reuse must not rewrite source_refs/revision (v5.1.2)
+        self.assertEqual(result["source_refs_added"], 0)
+        node_after = self.engine.nodes.get(saved.id)
+        self.assertEqual(node_after.revision, 1)
+        self.assertEqual(list(node_after.source_refs), list(saved.source_refs))
+        self.assertEqual(
+            self.engine.term_keys.node_id_for(self.scene_id, "普通节点"), saved.id
+        )
 
 
 if __name__ == "__main__":

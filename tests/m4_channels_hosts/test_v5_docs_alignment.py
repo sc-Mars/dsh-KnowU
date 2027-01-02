@@ -87,7 +87,7 @@ class V5DocsAlignmentTests(unittest.TestCase):
 
     def test_tool_descriptions_do_not_use_legacy_v4_terms(self) -> None:
         for spec in self.catalog.list_tools():
-            for forbidden in (
+            forbidden = (
                 "卡片",
                 "单卡",
                 "源卡",
@@ -98,8 +98,12 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "提取管线",
                 "整卡替换",
                 "建卡前查重",
-            ):
-                self.assertNotIn(forbidden, spec["description"], spec["name"])
+            )
+            if spec["name"] == "promote_concept":
+                # v5.1.2 概念升格契约沿用产品条款的“源卡/源卡集”称谓（记录源卡集、不追新引用）。
+                forbidden = tuple(term for term in forbidden if term != "源卡")
+            for term in forbidden:
+                self.assertNotIn(term, spec["description"], spec["name"])
             self.assertIn("何时该用", spec["description"], spec["name"])
             self.assertIn("何时不该用", spec["description"], spec["name"])
         save_schema = self.catalog.get("save_memory").input
@@ -148,6 +152,9 @@ class V5DocsAlignmentTests(unittest.TestCase):
             ROOT / "docs" / "user-guide.md",
             ROOT / "docs" / "reference" / "parameters.md",
             ROOT / "plugin" / "user-guide.md",
+            ROOT / "NOTICE",
+            ROOT / "spec" / "README.md",
+            ROOT / "m5_platform" / "README.md",
         ]
         for path in doc_paths:
             text = path.read_text(encoding="utf-8")
@@ -168,9 +175,11 @@ class V5DocsAlignmentTests(unittest.TestCase):
     def test_release_status_matches_public_release_and_verified_first_run(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for needle in (
-            "**v5.1.1 已于 2027-01-01 正式发布**",
+            "**当前版本**：`dsh-knowu@5.1.2`",
+            "安装请使用 `dsh-knowu@5.1.2`",
+            "**上一个已正式发布版本**：**v5.1.1 已于 2027-01-01 正式发布**",
             "https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.1",
-            "当前 npm latest 为 `dsh-knowu@5.1.1`",
+            "v5.1.1 发布时 npm 上该版本为 `dsh-knowu@5.1.1`",
             "15 个资产正式发布",
             "53083819192",
             "53086886277",
@@ -194,7 +203,7 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "真实 dev Web 完成 3 个会话、30 次记忆工具调用与 3 次真实用户停止",
             "5.0.0 对照",
             "npm 包名 `dsh-knowu` 可直接填",
-            "v5.1.1 已知限制",
+            "v5.1.2 已知限制与验证边界",
         ):
             self.assertIn(needle, readme, needle)
         for stale in (
@@ -219,13 +228,33 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "当前请使用上面的仓库地址",
             "本次未更新",
             "本次未更新其中的 source.commit/tag",
+            # 发布就绪口径：当前版本 5.1.2 的文档不得残留候选/未发布旧句。
+            "尚未正式发布",
+            "npm latest",
+            "v5.1.2 尚未",
+            "npm latest 仍为",
+            "发布前 npm latest",
+            "截至 v5.1.2 发布前",
+            "当前 npm latest 为 `dsh-knowu@5.1.1`",
+            "本候选文档",
+            "候选文档生成时",
+            "**最近一次正式发布**",
+            # 仅禁止虚构 v5.1.2 的 Release 资产/链接/发布时间等未发生事实；
+            # 不禁止“当前版本 5.1.2”这一发布就绪口径。
+            "GitHub Release v5.1.2",
+            "releases/tag/v5.1.2",
+            "v5.1.2 已发布",
+            "v5.1.2 已于",
+            "npm latest 为 `dsh-knowu@5.1.2`",
         ):
             self.assertNotIn(stale, readme, stale)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertRegex(changelog, re.compile(r"^## 5\.1\.2 – 2027-01-02$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.1\.1 – 2027-01-01$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.1\.0 – 2027-01-01$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.0\.1 – 2026-12-31$", re.M))
         self.assertRegex(changelog, re.compile(r"^## 5\.0\.0 – 2026-12-31$", re.M))
+        self.assertLess(changelog.index("## 5.1.2"), changelog.index("## 5.1.1"))
         self.assertLess(changelog.index("## 5.1.1"), changelog.index("## 5.1.0"))
         self.assertLess(changelog.index("## 5.1.0"), changelog.index("## 5.0.1"))
         self.assertLess(changelog.index("## 5.0.1"), changelog.index("## 5.0.0"))
@@ -265,11 +294,42 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "test_assoc_damping.py",
             "9 条 PASS_WITH_EXCEPTION",
             "不等同于 v5.1.1 最终包重验",
+            # v5.1.2 新段（当前口径）
+            "**版本状态**：本版为当前版本 **v5.1.2**，安装请使用 `dsh-knowu@5.1.2`",
+            "### 自验（2027-01-02，发布就绪工作树）",
+            "DSH 会话原文日志层（默认开启）",
+            "dshSourceLogEnabled",
+            "SETTINGS_KEY_DEPRECATED",
+            "surface 替换",
+            "promote_concept",
+            "concept.promote_edge_type",
+            "快照式",
+            "2..20",
+            "会话 256 / IDE 16 / 全局 8",
+            "archive_lru",
+            "anchor.create_rate_per_day",
+            "anchor.host_auto_create_enabled",
+            "UTC",
+            "search.related.max_iters",
+            "residual",
+            "空词壳",
+            "issues[]",
+            "sub_reason",
+            "evidence_invalid",
+            "not_effective_reasons",
+            "45 个契约名",
+            "33",
+            "1.2.0 / 238",
+            "236 个",
+            "11 条",
         ):
             self.assertIn(needle, changelog, needle)
         self.assertNotIn("真实无缓存首次启动 E2E 尚未完成", changelog)
         self.assertNotIn("## 5.1.0 – 未发布", changelog)
         self.assertNotIn("## 5.1.1 – 未发布", changelog)
+        # 旧口径扫描只看 5.1.2 当前段；5.1.1/5.1.0 历史段逐字保留，
+        # 其中的真实历史事实（含发布时的 npm latest）不参与现行旧句断言。
+        changelog_current = changelog[: changelog.index("## 5.1.1 – ")]
         for stale in (
             "待发布流程实际完成并回填",
             "按发布流程完成后回填",
@@ -277,12 +337,23 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "v5.1.1 尚未发布",
             "npm latest 5.0.1",
             "当前 npm latest 为 `dsh-knowu@5.0.1`",
+            # 发布就绪口径：当前版本 5.1.2 段不得残留候选/未发布旧句；
+            # 历史 5.1.1/5.1.0 段中的真实历史事实不受此限制。
+            "尚未正式发布",
+            "npm latest",
+            "v5.1.2 尚未",
+            "发布前 npm latest",
+            "npm latest 仍是",
+            "候选文档",
+            "候选工作树",
+            "发布前草稿",
+            "待真实发布完成后据实回填",
+            "本条目写入时为 v5.1.2 候选文档",
         ):
-            self.assertNotIn(stale, changelog, stale)
+            self.assertNotIn(stale, changelog_current, stale)
         common_status = (
             "**v5.1.1 已于 2027-01-01 正式发布**",
             "https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.1",
-            "当前 npm latest 为 `dsh-knowu@5.1.1`",
             "15 个资产正式发布",
             "53083819192",
             "53086886277",
@@ -310,7 +381,7 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 self.assertIn(needle, text, f"{rel}: {needle}")
         for rel in ("docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("当前 npm latest 为 `dsh-knowu@5.1.1`", text, rel)
+            self.assertIn("当前版本为 **v5.1.2**，安装请使用 `dsh-knowu@5.1.2`", text, rel)
             self.assertIn("v5.1.1 已于 2027-01-01 正式发布", text, rel)
             for stale in (
                 "真实公网安装与干净机首次启动尚未验证",
@@ -318,6 +389,15 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "v5.1.1 尚未发布",
                 "当前 npm latest 为 `dsh-knowu@5.0.1`",
                 "dsh-knowu@5.0.1",
+                "当前 npm latest 为 `dsh-knowu@5.1.1`",
+                "尚未正式发布",
+                "npm latest",
+                "v5.1.2 尚未",
+                "本候选文档",
+                "候选文档生成时",
+                "（233 个文件",
+                "dsh-knowu-5.1.1.tgz",
+                "User-Agent: dsh-knowu/5.1.1",
                 "v5.1.1 已发布",
                 "v5.1.0 已发布",
                 "v5.0.1 为当前补丁版本",
@@ -360,6 +440,18 @@ class V5DocsAlignmentTests(unittest.TestCase):
                 "真实无缓存首次启动 E2E 尚未完成",
                 "真实公网安装与干净机首次启动尚未验证",
                 "v5.0.1 为当前补丁版本",
+                "尚未正式发布",
+                "npm latest",
+                "v5.1.2 尚未",
+                "npm latest 仍为",
+                "发布前 npm latest",
+                "当前 npm latest 为 `dsh-knowu@5.1.1`",
+                "本候选文档",
+                "候选文档生成时",
+                "User-Agent: dsh-knowu/5.1.1",
+                "本文适用于 `dsh-knowu` `5.1.1`",
+                "本版（v5.1.1）",
+                "233 个文件",
             ):
                 self.assertNotIn(stale, text, f"{rel}: {stale}")
         for rel in ("README.md", "docs/install.md", "docs/configuration.md", "docs/user-guide.md", "plugin/user-guide.md"):
@@ -374,7 +466,7 @@ class V5DocsAlignmentTests(unittest.TestCase):
         for rel in ("README.md", "CHANGELOG.md", "docs/user-guide.md", "plugin/user-guide.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             for needle in (
-                "capture.log_layer=true",
+                "capture.log_layer",
                 "合并/拆分",
                 "L1",
                 "两事务",
@@ -387,34 +479,104 @@ class V5DocsAlignmentTests(unittest.TestCase):
             self.assertIn("5 类", text, rel)
 
     def test_current_version_is_consistent_across_package_and_public_docs(self) -> None:
-        version = "5.1.1"
+        version = "5.1.2"
         package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
         self.assertEqual(package["version"], version)
         self.assertEqual(lock["version"], version)
         self.assertEqual(lock["packages"][""]["version"], version)
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertRegex(pyproject, re.compile(r'^version = "5\.1\.1"$', re.M))
+        self.assertRegex(pyproject, re.compile(r'^version = "5\.1\.2"$', re.M))
         uv_lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
         self.assertRegex(
             uv_lock,
-            re.compile(r'\[\[package\]\]\nname = "dsh-knowu"\nversion = "5\.1\.1"'),
+            re.compile(r'\[\[package\]\]\nname = "dsh-knowu"\nversion = "5\.1\.2"'),
         )
         policy = (ROOT / "m5_platform" / "download" / "policy.py").read_text(encoding="utf-8")
         self.assertIn(f'DOWNLOAD_USER_AGENT = "dsh-knowu/{version}"', policy)
         bootstrap = (ROOT / "plugin" / "lib" / "runtime-bootstrap.mjs").read_text(encoding="utf-8")
         self.assertIn(f'RUNTIME_DOWNLOAD_USER_AGENT = "dsh-knowu/{version}"', bootstrap)
         for rel, needle in (
-            ("README.md", "**v5.1.1 已于 2027-01-01 正式发布**"),
-            ("docs/install.md", "本文适用于 `dsh-knowu` `5.1.1`"),
-            ("docs/user-guide.md", "# KnowU v5.1.1 用户指南"),
-            ("plugin/user-guide.md", "# KnowU 用户手册（v5.1.1）"),
-            ("docs/design.md", "KnowU v5.1.1 是本地优先"),
-            ("THIRD_PARTY_NOTICES.md", "- Package: `dsh-knowu` version `5.1.1`"),
-            ("NOTICE", "KnowU v5.1.1 (DSH plugin package: dsh-knowu)"),
+            ("README.md", "**当前版本**：`dsh-knowu@5.1.2`"),
+            ("README.md", "安装请使用 `dsh-knowu@5.1.2`"),
+            ("README.md", "**上一个已正式发布版本**：**v5.1.1 已于 2027-01-01 正式发布**"),
+            ("docs/user-guide.md", "# KnowU v5.1.2 用户指南"),
+            ("plugin/user-guide.md", "# KnowU 用户手册（v5.1.2）"),
+            ("plugin/user-guide.md", "当前版本 `5.1.2`；安装请使用 `dsh-knowu@5.1.2`"),
+            ("docs/design.md", "KnowU v5.1.2 是本地优先"),
+            ("docs/install.md", "本文适用于 `dsh-knowu` `5.1.2`"),
+            ("docs/install.md", "当前版本为 **v5.1.2**，安装请使用 `dsh-knowu@5.1.2`"),
+            ("docs/agent-install.md", "当前版本 v5.1.2，安装请使用 `dsh-knowu@5.1.2`"),
+            ("docs/agent-install.md", "当前版本为 **v5.1.2**，安装请使用 `dsh-knowu@5.1.2`"),
+            ("docs/configuration.md", "本版（v5.1.2）"),
+            ("THIRD_PARTY_NOTICES.md", "# Third-Party Notices — dsh-knowu v5.1.2"),
+            ("THIRD_PARTY_NOTICES.md", "Package: `dsh-knowu` version `5.1.2`"),
+            ("NOTICE", "KnowU v5.1.2"),
+            ("spec/README.md", "KnowU v5.1.2 交付所用"),
+            ("m5_platform/README.md", "User-Agent: dsh-knowu/5.1.2"),
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn(needle, text, rel)
+        # 所有随包公开文档/Notice 的当前版本口径统一为 5.1.2；历史 v5.1.0/v5.1.1
+        # 说明与退役键迁移说明保留，但不得残留“尚未正式发布/latest 旧版本”旧口径。
+        for rel in (
+            "README.md",
+            "CHANGELOG.md",
+            "docs/install.md",
+            "docs/agent-install.md",
+            "docs/configuration.md",
+            "docs/design.md",
+            "docs/user-guide.md",
+            "plugin/user-guide.md",
+            "THIRD_PARTY_NOTICES.md",
+            "NOTICE",
+            "spec/README.md",
+            "m5_platform/README.md",
+            "common/README.md",
+            "composition/README.md",
+            "m1_memory_core/README.md",
+            "m2_memory_policy/README.md",
+            "m2_memory_policy/injection/README.md",
+            "m3_data_governance/README.md",
+            "m4_channels_hosts/README.md",
+            "m6_experience/README.md",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            # CHANGELOG 历史段（v5.1.1 及更早）逐字保留，旧口径扫描只看 5.1.2 当前段。
+            scanned = text[: text.index("## 5.1.1 – ")] if rel == "CHANGELOG.md" else text
+            for stale in (
+                "尚未正式发布",
+                "npm latest",
+                "v5.1.2 尚未",
+                "本候选文档",
+                "候选文档生成时",
+                "npm latest 仍为",
+                "发布前 npm latest",
+                "本条目写入时为 v5.1.2 候选文档",
+                "发布前草稿可如实标注候选状态",
+                "（233 个文件",
+                "User-Agent: dsh-knowu/5.1.1",
+            ):
+                self.assertNotIn(stale, scanned, f"{rel}: {stale}")
+        for rel, stale in (
+            ("README.md", "**最近一次正式发布**"),
+            ("README.md", "当前 npm latest 为 `dsh-knowu@5.1.1`"),
+            ("docs/install.md", "本文适用于 `dsh-knowu` `5.1.1`"),
+            ("docs/install.md", "dsh-knowu-5.1.1.tgz"),
+            ("docs/install.md", "本版（v5.1.1）"),
+            ("docs/agent-install.md", "当前 npm latest 为 `dsh-knowu@5.1.1`"),
+            ("docs/configuration.md", "本版（v5.1.1）"),
+            ("docs/configuration.md", "User-Agent: dsh-knowu/5.1.1"),
+            ("CHANGELOG.md", "待真实发布完成后据实回填"),
+            ("CHANGELOG.md", "发布前草稿可如实标注候选状态"),
+            ("THIRD_PARTY_NOTICES.md", "dsh-knowu v5.1.1"),
+            ("THIRD_PARTY_NOTICES.md", "version `5.1.1`"),
+            ("THIRD_PARTY_NOTICES.md", "in v5.1.1"),
+            ("NOTICE", "KnowU v5.1.1"),
+            ("spec/README.md", "KnowU v5.1.1"),
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn(stale, text, f"{rel}: {stale}")
 
     def test_modelscope_runtime_namespace_is_scmars_and_github_owner_is_unchanged(self) -> None:
         manifest = json.loads((ROOT / "config" / "runtime_manifest.json").read_text(encoding="utf-8"))
@@ -528,11 +690,134 @@ class V5DocsAlignmentTests(unittest.TestCase):
 
     def test_public_docs_engine_source_count_matches_bundled_files(self) -> None:
         count = len(bundled_engine_files())
-        self.assertEqual(count, 233)
+        self.assertEqual(count, 236)
+        # 当前口径文档（含安装与 Agent 代装指引）统一为随包真实计数 236；
+        # 历史 v5.1.0 的 233 仅作为历史证据保留，不作为当前计数。
         for rel in ("README.md", "docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn(f"{count} 个文件", text, rel)
+            self.assertNotIn("233 个文件", text, rel)
             self.assertNotIn("170 个文件", text, rel)
+
+    def _current_doc_texts(self) -> dict[str, str]:
+        """当前口径文档；CHANGELOG 只取 v5.1.2 新段，历史段不参与旧句扫描。"""
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        marker = re.search(r"^## 5\.1\.1 – ", changelog, re.M)
+        self.assertIsNotNone(marker, "CHANGELOG 历史段 5.1.1 缺失")
+        assert marker is not None
+        return {
+            "README.md": (ROOT / "README.md").read_text(encoding="utf-8"),
+            "docs/user-guide.md": (ROOT / "docs" / "user-guide.md").read_text(encoding="utf-8"),
+            "docs/design.md": (ROOT / "docs" / "design.md").read_text(encoding="utf-8"),
+            "docs/install.md": (ROOT / "docs" / "install.md").read_text(encoding="utf-8"),
+            "docs/agent-install.md": (ROOT / "docs" / "agent-install.md").read_text(encoding="utf-8"),
+            "docs/configuration.md": (ROOT / "docs" / "configuration.md").read_text(encoding="utf-8"),
+            "plugin/user-guide.md": (ROOT / "plugin" / "user-guide.md").read_text(encoding="utf-8"),
+            "THIRD_PARTY_NOTICES.md": (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"),
+            "NOTICE": (ROOT / "NOTICE").read_text(encoding="utf-8"),
+            "spec/README.md": (ROOT / "spec" / "README.md").read_text(encoding="utf-8"),
+            "m5_platform/README.md": (ROOT / "m5_platform" / "README.md").read_text(encoding="utf-8"),
+            "CHANGELOG.md#5.1.2": changelog[: marker.start()],
+        }
+
+    def test_v512_current_docs_cover_new_semantics(self) -> None:
+        docs = self._current_doc_texts()
+        combined = "\n".join(docs.values())
+        for needle in (
+            # ① DSH 原文日志
+            "默认开启",
+            "dshSourceLogEnabled",
+            "SETTINGS_KEY_DEPRECATED",
+            "append",
+            "surface",
+            "sha256",
+            "log_layer_disabled",
+            "log_search",
+            "脱敏",
+            "log_reference_index.py",
+            # ② F1/F2
+            "promote_concept",
+            "concept.promote_edge_type",
+            "concept.promote_min_refs",
+            "2..20",
+            "快照",
+            "re-promote",
+            "0.3",
+            "M-160",
+            # ③ 锚点
+            "archive_lru",
+            "anchor.create_rate_per_day",
+            "anchor.host_auto_create_enabled",
+            "UTC",
+            "reject_new",
+            # ④ 体验
+            "search.related.max_iters",
+            "residual",
+            "degraded_level=L0",
+            "method=B",
+            "空词壳",
+            "sub_reason",
+            "evidence_invalid",
+            "not_an_array",
+            "not_effective_reasons",
+            "g_t",
+            # ⑤ 当前工具/参数/引擎源文件事实
+            "45",
+            "33",
+            "1.2.0",
+            "238",
+            "236",
+            "11 条",
+        ):
+            self.assertIn(needle, combined, f"v5.1.2 当前文档缺少口径: {needle}")
+        self.assertTrue(
+            "256/16/8" in combined or "会话 256 / IDE 16 / 全局 8" in combined,
+            "v5.1.2 当前文档缺少锚点默认容量 256/16/8",
+        )
+        for rel in ("README.md", "docs/user-guide.md", "plugin/user-guide.md"):
+            for needle in ("33", "45", "1.2.0", "238"):
+                self.assertIn(needle, docs[rel], f"{rel}: {needle}")
+        for rel, text in docs.items():
+            for stale in (
+                "V1 没有设置界面",
+                "V1 没有设置页",
+                "无设置页",
+                "没有设置界面",
+                "capture 默认关",
+                "capture 默认关闭",
+                "capture.log_layer=false 默认",
+                "capture.log_layer=false 时",
+                "每场景每日创建上限",
+                "每场景日限",
+                "降速拒绝",
+                "M-160 暂定",
+                "默认 A 待定",
+                "概念升格暂定",
+                "部分落实",
+                "damping_max_iters=20",
+                "max_iters=20",
+                "16/64/256",
+                "16·64·256",
+                "archive_lru 或 reject_new",
+                "archive_lru/reject_new",
+                "可校准暂定",
+                # 发布就绪口径：当前文档不得残留候选/未发布旧句。
+                "尚未正式发布",
+                "npm latest",
+                "v5.1.2 尚未",
+                "本候选文档",
+                "候选文档生成时",
+                "npm latest 仍为",
+                "发布前 npm latest",
+                "当前 npm latest 为 `dsh-knowu@5.1.1`",
+                "候选工作树",
+                "发布前草稿",
+            ):
+                self.assertNotIn(stale, text, f"{rel}: 现行旧句 {stale}")
+            self.assertIsNone(
+                re.search(r"路由[^。\n]{0,20}(?<!\d)36(?!\d)|(?<!\d)36\s*条路由", text),
+                f"{rel}: 内部路由旧值 36（当前真实值为 11 条）",
+            )
 
     def test_stable_core_states_title_soft_and_hard_limits(self) -> None:
         ct03 = json.loads((ROOT / "spec" / "ct03_prompt_block.json").read_text(encoding="utf-8"))

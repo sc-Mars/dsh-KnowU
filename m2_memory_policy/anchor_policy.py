@@ -1,15 +1,20 @@
-"""Anchor governance and explicit structural-edge creation (v5.1 5715/5737/5738).
+"""Anchor governance and explicit structural-edge creation (v5.1.2 anchor core).
 
 Scope of this module (T-1826, spec v5.1.0 B.7 / E.2):
 
 * ``AnchorPolicyService`` keeps the one-scene-one-anchor invariant, rejects
   temporary/test workspace paths, records ``anchor_bindings`` rows for the
   ``scene``/``session``/``ide``/``global`` layers, enforces the externally
-  configured per-layer limits and daily creation rate, and implements the
-  ``archive_lru`` / ``reject_new`` overflow policies without deleting rows.
-  Programmatic ``session -> scene`` structural edges are maintained on
-  ``ensure_session_anchor`` with deterministic program evidence and silent
-  degradation / later repair.
+  configured per-layer limits with the single ``archive_lru`` overflow policy
+  (zero deletion, restorable), and emits a warning-only daily threshold audit
+  over the whole bank (UTC natural day, all four kinds).
+  Programmatic ``session -> scene`` and ``ide -> global`` structural edges are
+  maintained with deterministic program evidence and silent degradation /
+  later repair.  Trusted host identities (host adapter/profile fingerprint)
+  lazily create the canonical ``global`` anchor and one IDE anchor per host
+  installation domain; legacy libraries are repaired by the idempotent
+  ``reconcile_anchor_bindings`` (bindings/parent edges only, never creates
+  anchors).
 * ``StructuralEdgeService`` provides the explicit preview -> confirm -> apply
   flow for non-program structural edge creation (evidence required) and a
   programmatic helper for automatic maintenance.  Edges are created through the
@@ -34,6 +39,7 @@ import tempfile
 import threading
 import unicodedata
 import uuid
+import weakref
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -58,7 +64,56 @@ from m2_memory_policy.parameters import ParameterStore
 
 ANCHOR_KINDS = ("scene", "session", "ide", "global")
 LAYER_KINDS = ("session", "ide", "global")
-OVERFLOW_POLICIES = ("archive_lru", "reject_new")
+OVERFLOW_POLICIES = ("archive_lru",)
+GLOBAL_ANCHOR_SCOPE_KEY = "global"
+
+_HOST_KIND_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
+_HOST_INSTANCE_RE = re.compile(r"^[0-9a-f]{16,64}$")
+
+
+def normalize_host_identity(host_kind: Any, host_instance: Any) -> tuple[str, str] | None:
+    """Validate a trusted host identity (trim/NFC/lowercase + strict formats).
+
+    Missing, partial or malformed identities return ``None``; callers must not
+    guess an IDE/global scope from session/workspace/agent data.
+    """
+
+    if not isinstance(host_kind, str) or not isinstance(host_instance, str):
+        return None
+    kind = unicodedata.normalize("NFC", host_kind).strip().lower()
+    instance = unicodedata.normalize("NFC", host_instance).strip().lower()
+    if not _HOST_KIND_RE.match(kind) or not _HOST_INSTANCE_RE.match(instance):
+        return None
+    return kind, instance
+
+
+def host_scope_key(host_kind: Any, host_instance: Any) -> str | None:
+    """Return the IDE scope key ``<host_kind>:<host_instance>`` or ``None``."""
+
+    identity = normalize_host_identity(host_kind, host_instance)
+    if identity is None:
+        return None
+    return f"{identity[0]}:{identity[1]}"
+
+
+_ENGINE_LOCKS: "weakref.WeakKeyDictionary[Any, threading.RLock]" = weakref.WeakKeyDictionary()
+_ENGINE_LOCKS_GUARD = threading.Lock()
+
+
+def _engine_anchor_lock(engine: Any) -> threading.RLock:
+    """One process-wide lock per engine shared by all AnchorPolicyService instances.
+
+    The engine is a singleton in the product; sharing the RLock across service
+    instances keeps deterministic-ID checks and capacity governance strictly
+    serialized inside one process even when a caller builds several services.
+    """
+
+    with _ENGINE_LOCKS_GUARD:
+        lock = _ENGINE_LOCKS.get(engine)
+        if lock is None:
+            lock = threading.RLock()
+            _ENGINE_LOCKS[engine] = lock
+        return lock
 
 
 class AnchorPolicyError(KnowUError):
@@ -250,25 +305,57 @@ class AnchorBindingStore:
         return int(row["c"])
 
     def count_created_between(self, start_iso: str, end_iso: str) -> int:
+        """Count anchor nodes actually created in ``[start_iso, end_iso)``.
+
+        The source of truth is ``nodes`` (``anchor:v1:`` prefix, UTC creation
+        timestamp), not the derived ``anchor_bindings`` index: a failed binding
+        write must never hide a real creation, and reconcile/restore (which keep
+        the original ``created_at``) must never be counted as new.
+        """
+
         conn = self._connect_ro()
         try:
             row = conn.execute(
-                "SELECT COUNT(*) AS c FROM anchor_bindings WHERE created_at >= ? AND created_at < ?",
+                "SELECT COUNT(*) AS c FROM nodes WHERE id GLOB 'anchor:v1:*'"
+                " AND created_at >= ? AND created_at < ?",
                 (start_iso, end_iso),
             ).fetchone()
         finally:
             conn.close()
         return int(row["c"])
 
-    def lru_active(self, kind: str) -> dict[str, Any] | None:
+    def count_active_layer_nodes(self, kind: str) -> int:
+        """Count active anchor nodes of one layered kind directly from ``nodes``."""
+
+        if kind not in LAYER_KINDS:
+            raise ValueError(f"unknown layer kind: {kind}")
         conn = self._connect_ro()
         try:
             row = conn.execute(
-                "SELECT b.* FROM anchor_bindings b JOIN nodes n ON n.id = b.anchor_id"
-                " WHERE b.anchor_kind = ? AND n.status = 'active'"
-                " ORDER BY b.last_activated_at ASC, b.anchor_id ASC LIMIT 1",
-                (kind,),
+                "SELECT COUNT(*) AS c FROM nodes WHERE status = 'active' AND id GLOB ?",
+                (f"anchor:v1:{kind}:*",),
             ).fetchone()
+        finally:
+            conn.close()
+        return int(row["c"])
+
+    def lru_active(self, kind: str, *, exclude_anchor_id: str | None = None) -> dict[str, Any] | None:
+        conn = self._connect_ro()
+        try:
+            if exclude_anchor_id is None:
+                row = conn.execute(
+                    "SELECT b.* FROM anchor_bindings b JOIN nodes n ON n.id = b.anchor_id"
+                    " WHERE b.anchor_kind = ? AND n.status = 'active'"
+                    " ORDER BY b.last_activated_at ASC, b.anchor_id ASC LIMIT 1",
+                    (kind,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT b.* FROM anchor_bindings b JOIN nodes n ON n.id = b.anchor_id"
+                    " WHERE b.anchor_kind = ? AND n.status = 'active' AND b.anchor_id != ?"
+                    " ORDER BY b.last_activated_at ASC, b.anchor_id ASC LIMIT 1",
+                    (kind, exclude_anchor_id),
+                ).fetchone()
         finally:
             conn.close()
         return dict(row) if row is not None else None
@@ -420,7 +507,11 @@ class AnchorPolicyService:
         self._bindings = AnchorBindingStore(engine)
         self._audit = audit or AnchorAuditLog(Path(engine.bank_dir) / "logs" / "anchor-policy-audit.jsonl")
         self._edge_writer = edge_writer
-        self._lock = threading.RLock()
+        self._lock = _engine_anchor_lock(engine)
+        self._legacy_overflow_warned = False
+        # Layers where a newly created anchor could not yet be brought back to
+        # its cap because an archive failed; the next ensure retries eviction.
+        self._pending_evictions: set[str] = set()
 
     # ------------------------------------------------------------- parameters
     def _params(self) -> Any:
@@ -441,6 +532,18 @@ class AnchorPolicyService:
 
     def _overflow_policy(self) -> str:
         value = self._param_str("anchor.overflow_policy")
+        if value == "reject_new":
+            # Legacy explicit configuration is mapped to archive_lru in memory
+            # (never hard-reject); persistent rewrite is owned by SettingsService.
+            # Record one warning per service instance so hot paths stay quiet.
+            if not self._legacy_overflow_warned:
+                self._legacy_overflow_warned = True
+                self._record(
+                    "anchor_overflow_policy_legacy_mapped",
+                    "warning",
+                    {"configured": value, "effective": "archive_lru", "policy": "archive_lru"},
+                )
+            return "archive_lru"
         if value not in OVERFLOW_POLICIES:
             raise AnchorPolicyError(
                 "E_ANCHOR_POLICY_INVALID",
@@ -451,6 +554,9 @@ class AnchorPolicyService:
 
     def _auto_maintain_enabled(self) -> bool:
         return self._param_bool("edge.structural.auto_maintain_enabled")
+
+    def _host_auto_create_enabled(self) -> bool:
+        return self._param_bool("anchor.host_auto_create_enabled")
 
     def _param_int(self, key: str) -> int:
         try:
@@ -527,36 +633,66 @@ class AnchorPolicyService:
         end = start + timedelta(days=1)
         return to_rfc3339_millis(start), to_rfc3339_millis(end)
 
-    def _check_rate_limit(self, *, now_iso: str, kind: str, scope_key: str, prospective_anchor_id: str) -> None:
-        limit = self._rate_limit()
-        start, end = self._day_bounds(now_iso)
-        used = self._bindings.count_created_between(start, end)
-        if used >= limit:
-            self._record(
-                "anchor_rate_limited",
-                "warning",
+    def _warn_if_daily_threshold_exceeded(
+        self,
+        *,
+        now_iso: str,
+        kind: str,
+        scope_key: str,
+        anchor_id_value: str,
+        warnings: list[dict[str, Any]],
+    ) -> None:
+        """Append a warning audit when today's bank-wide creation count exceeds the threshold.
+
+        Called only after an anchor node was actually created (``created=True``).
+        The threshold never blocks, rolls back or raises; bookkeeping failures
+        only degrade to a warning.
+        """
+
+        try:
+            limit = self._rate_limit()
+            start, end = self._day_bounds(now_iso)
+            used = self._bindings.count_created_between(start, end)
+        except Exception as exc:  # noqa: BLE001 - alerting must never break creation
+            self._degraded(
+                "anchor_threshold_degraded",
+                exc,
+                anchor_kind=kind,
+                anchor_id=anchor_id_value,
+            )
+            warnings.append(
                 {
-                    "limit_key": "anchor.create_rate_per_day",
-                    "limit": limit,
-                    "used_today": used,
-                    "day_start": start,
-                    "day_end": end,
-                    "anchor_kind": kind,
-                    "scope_key": scope_key,
-                    "anchor_id": prospective_anchor_id,
-                    "created": False,
-                },
+                    "code": "anchor_threshold_degraded",
+                    "reason": type(exc).__name__,
+                    "error_code": getattr(exc, "code", None),
+                }
             )
-            raise AnchorPolicyError(
-                "E_ANCHOR_RATE_LIMITED",
-                "anchor creation daily rate limit reached; no anchor was created",
-                details={
-                    "limit_key": "anchor.create_rate_per_day",
-                    "limit": limit,
-                    "used_today": used,
-                    "anchor_kind": kind,
-                },
-            )
+            return
+        if used <= limit:
+            return
+        details = {
+            "limit_key": "anchor.create_rate_per_day",
+            "limit": limit,
+            "used_today": used,
+            "day_start": start,
+            "day_end": end,
+            "anchor_kind": kind,
+            "anchor_id": anchor_id_value,
+            "scope_key": scope_key,
+            "created": True,
+            "warned": True,
+        }
+        recorded = self._record("anchor_create_threshold_warning", "warning", details)
+        warnings.append(
+            {
+                "code": "anchor_create_threshold_warning",
+                "limit": limit,
+                "used_today": used,
+                "anchor_kind": kind,
+                "anchor_id": anchor_id_value,
+                "audit_written": bool(recorded),
+            }
+        )
 
     # ------------------------------------------------------------- public queries
     def get_binding(self, anchor_id_value: str) -> dict[str, Any] | None:
@@ -669,19 +805,16 @@ class AnchorPolicyService:
                     "warnings": warnings,
                 }
 
-            # New scene + anchor: rate-limit before touching storage.
+            # New scene + anchor: the daily threshold is warning-only and is
+            # evaluated after the node actually committed (never blocks).
             prospective_id = anchor_id_for("scene", normalized)
-            self._check_rate_limit(
-                now_iso=now_iso,
-                kind="scene",
-                scope_key=normalized,
-                prospective_anchor_id=prospective_id,
-            )
+            anchor_existed = self._engine.nodes.get(prospective_id) is not None
             ctx = self._context(actor, operation_id)
             scene = self._engine.scenes.bind_workspace(normalized, ctx)
             anchor_id_value = scene.scene_anchor_id
             node = self._engine.nodes.get(anchor_id_value)
             created_at = node.created_at if node is not None else now_iso
+            created = node is not None and not anchor_existed
             warnings: list[dict[str, Any]] = []
             binding_written, warnings = self._write_binding_safely(
                 anchor_id_value=anchor_id_value,
@@ -692,21 +825,29 @@ class AnchorPolicyService:
                 created_at=created_at,
                 warnings=warnings,
             )
-            self._record(
-                "anchor_created",
-                "info",
-                {
-                    "anchor_kind": "scene",
-                    "anchor_id": anchor_id_value,
-                    "scene_id": scene.scene_id,
-                    "scope_key": normalized,
-                },
-            )
+            if created:
+                self._record(
+                    "anchor_created",
+                    "info",
+                    {
+                        "anchor_kind": "scene",
+                        "anchor_id": anchor_id_value,
+                        "scene_id": scene.scene_id,
+                        "scope_key": normalized,
+                    },
+                )
+                self._warn_if_daily_threshold_exceeded(
+                    now_iso=created_at,
+                    kind="scene",
+                    scope_key=normalized,
+                    anchor_id_value=anchor_id_value,
+                    warnings=warnings,
+                )
             return {
                 "ok": True,
                 "anchor_kind": "scene",
-                "created": True,
-                "reused": False,
+                "created": created,
+                "reused": not created,
                 "restored": False,
                 "skipped": False,
                 "anchor_id": anchor_id_value,
@@ -776,18 +917,31 @@ class AnchorPolicyService:
         actor: Actor | None = None,
         operation_id: str | None = None,
     ) -> dict[str, Any]:
-        """Ensure one ``session``/``ide``/``global`` anchor plus binding/parent edge."""
+        """Ensure one ``session``/``ide``/``global`` anchor plus binding/parent edge.
+
+        Creation order is "insert node first, then archive": the new anchor is
+        committed before any LRU eviction, so a failed archive never loses the
+        replacement and never rejects the new anchor (zero-delete ``archive_lru``
+        only).  Reuse/restore keep the original ``created_at`` and never count
+        as new creations or trigger default-lowering cleanup.
+        """
 
         if kind not in LAYER_KINDS:
             raise ValueError("layer kind must be session, ide or global")
-        try:
-            normalized = normalize_scope_key(kind, scope_key)
-        except ValueError as exc:
-            raise AnchorPolicyError(
-                "E_ANCHOR_INVALID_SCOPE",
-                str(exc),
-                details={"anchor_kind": kind},
-            ) from exc
+        if kind == "global":
+            # Canonical global scope is a constant; a caller supplied automatic
+            # key is ignored (never creates a second automatic global anchor).
+            normalized = GLOBAL_ANCHOR_SCOPE_KEY
+            parent_anchor_id = None
+        else:
+            try:
+                normalized = normalize_scope_key(kind, scope_key)
+            except ValueError as exc:
+                raise AnchorPolicyError(
+                    "E_ANCHOR_INVALID_SCOPE",
+                    str(exc),
+                    details={"anchor_kind": kind},
+                ) from exc
         anchor_id_value = anchor_id(kind, normalized)
 
         with self._lock:
@@ -832,6 +986,19 @@ class AnchorPolicyService:
                         "info",
                         {"anchor_kind": kind, "anchor_id": anchor_id_value, "scope_key": normalized},
                     )
+                evicted: list[str] = []
+                if kind in self._pending_evictions:
+                    # Retry a previously failed eviction.  This is only armed by
+                    # an actual archive failure, never by lowering a default, so
+                    # a plain reuse after a default change archives nothing.
+                    limit = self._layer_limit(kind)
+                    self._overflow_policy()
+                    evicted, _capacity_failed = self._enforce_layer_capacity(
+                        kind=kind,
+                        limit=limit,
+                        exclude_anchor_id=anchor_id_value,
+                        warnings=warnings,
+                    )
                 return {
                     "ok": True,
                     "anchor_kind": kind,
@@ -843,58 +1010,37 @@ class AnchorPolicyService:
                     "scope_key": normalized,
                     "parent_anchor_id": effective_parent,
                     "anchor_status": "active",
+                    "evicted_anchor_id": evicted[-1] if evicted else None,
+                    "evicted_anchor_ids": evicted,
                     "binding_written": binding_written,
                     **edge_info,
                     "degraded": bool(warnings),
                     "warnings": warnings,
                 }
 
-            # New layered anchor: rate limit first, then layer cap/overflow.
-            self._check_rate_limit(
-                now_iso=now_iso,
-                kind=kind,
-                scope_key=normalized,
-                prospective_anchor_id=anchor_id_value,
-            )
+            # New layered anchor: read hot parameters first, then insert the
+            # node, and only afterwards enforce the layer cap (archive_lru).
             limit = self._layer_limit(kind)
-            active_count = self._bindings.count_active(kind)
-            evicted: list[str] = []
-            # Evict until the layer is back under its (possibly hot-lowered) cap.
-            while active_count >= limit:
-                policy = self._overflow_policy()
-                if policy == "reject_new":
-                    self._record(
-                        "anchor_limit_rejected",
-                        "warning",
-                        {
-                            "anchor_kind": kind,
-                            "scope_key": normalized,
-                            "limit_key": f"anchor.max_per_{kind}",
-                            "limit": limit,
-                            "active_count": active_count,
-                            "policy": policy,
-                            "created": False,
-                        },
-                    )
-                    raise AnchorPolicyError(
-                        "E_ANCHOR_LIMIT",
-                        "anchor layer limit reached and overflow_policy=reject_new",
-                        details={
-                            "anchor_kind": kind,
-                            "limit": limit,
-                            "active_count": active_count,
-                            "policy": policy,
-                        },
-                    )
-                victim = self._bindings.lru_active(kind)
-                if victim is None:
-                    break
-                evicted.append(
-                    self._archive_lru_victim(
-                        victim["anchor_id"], kind=kind, limit=limit, active_count=active_count
-                    )
-                )
-                active_count -= 1
+            self._overflow_policy()
+            if kind in ("ide", "global") and not self._host_auto_create_enabled():
+                # Single hot kill switch: stops new IDE/global anchors only;
+                # existing anchors are untouched and session/scene still work.
+                return {
+                    "ok": True,
+                    "anchor_kind": kind,
+                    "created": False,
+                    "reused": False,
+                    "restored": False,
+                    "skipped": True,
+                    "skip_reason": "host_auto_create_disabled",
+                    "anchor_id": None,
+                    "scope_key": normalized,
+                    "parent_anchor_id": parent_anchor_id,
+                    "anchor_status": None,
+                    "binding_written": False,
+                    "degraded": False,
+                    "warnings": [],
+                }
 
             ctx = self._context(actor, operation_id)
             node_create = NodeCreate(
@@ -918,10 +1064,11 @@ class AnchorPolicyService:
                 type=None,
             )
             try:
-                self._engine.nodes.insert(node_create, ctx)
+                inserted = self._engine.nodes.insert(node_create, ctx)
             except StorageError as exc:
                 if getattr(exc, "code", None) == "E_NODE_ALREADY_EXISTS":
-                    # Lost a race with another creator: reuse and repair below.
+                    # Lost a race with another creator: reuse and repair, never
+                    # evict anything (the winner owns capacity governance).
                     return self.ensure_layer_anchor(
                         kind,
                         scope_key,
@@ -937,14 +1084,21 @@ class AnchorPolicyService:
                     details={"anchor_kind": kind, "engine_code": getattr(exc, "code", None)},
                 ) from exc
 
+            created_at = getattr(inserted, "created_at", None) or now_iso
             warnings = []
+            evicted, capacity_failed = self._enforce_layer_capacity(
+                kind=kind,
+                limit=limit,
+                exclude_anchor_id=anchor_id_value,
+                warnings=warnings,
+            )
             binding_written, warnings = self._write_binding_safely(
                 anchor_id_value=anchor_id_value,
                 anchor_kind=kind,
                 scope_key=normalized,
                 parent_anchor_id=parent_anchor_id,
                 last_activated_at=now_iso,
-                created_at=now_iso,
+                created_at=created_at,
                 warnings=warnings,
             )
             edge_info = self._ensure_parent_edge_safely(
@@ -965,6 +1119,13 @@ class AnchorPolicyService:
                     "evicted_anchor_ids": evicted,
                 },
             )
+            self._warn_if_daily_threshold_exceeded(
+                now_iso=created_at,
+                kind=kind,
+                scope_key=normalized,
+                anchor_id_value=anchor_id_value,
+                warnings=warnings,
+            )
             return {
                 "ok": True,
                 "anchor_kind": kind,
@@ -978,11 +1139,93 @@ class AnchorPolicyService:
                 "anchor_status": "active",
                 "evicted_anchor_id": evicted[-1] if evicted else None,
                 "evicted_anchor_ids": evicted,
+                "capacity_degraded": capacity_failed,
                 "binding_written": binding_written,
                 **edge_info,
                 "degraded": bool(warnings),
                 "warnings": warnings,
             }
+
+    def _enforce_layer_capacity(
+        self,
+        *,
+        kind: str,
+        limit: int,
+        exclude_anchor_id: str,
+        warnings: list[dict[str, Any]],
+    ) -> tuple[list[str], bool]:
+        """Archive LRU active anchors of one layer until ``active <= limit``.
+
+        Never raises: a read/archive failure records ``anchor_evict_failed``,
+        stops further eviction and leaves the new anchor in place; the layer is
+        remembered so the next ensure retries eviction.
+        """
+
+        evicted: list[str] = []
+        failed = False
+        active_count: int | None = None
+        try:
+            active_count = self._bindings.count_active_layer_nodes(kind)
+            while active_count > limit:
+                victim = self._bindings.lru_active(kind, exclude_anchor_id=exclude_anchor_id)
+                if victim is None:
+                    break
+                victim_id = victim["anchor_id"]
+                try:
+                    self._archive_lru_victim(
+                        victim_id, kind=kind, limit=limit, active_count=active_count
+                    )
+                except Exception as exc:  # noqa: BLE001 - degrade, never raise
+                    engine_code = (getattr(exc, "details", None) or {}).get("engine_code")
+                    self._degraded(
+                        "anchor_evict_failed",
+                        exc,
+                        anchor_kind=kind,
+                        anchor_id=exclude_anchor_id,
+                        archived_anchor_id=victim_id,
+                        engine_code=engine_code,
+                    )
+                    warnings.append(
+                        {
+                            "code": "anchor_evict_failed",
+                            "anchor_kind": kind,
+                            "anchor_id": exclude_anchor_id,
+                            "victim_anchor_id": victim_id,
+                            "limit": limit,
+                            "reason": type(exc).__name__,
+                            "error_code": engine_code or getattr(exc, "code", None),
+                            "message": str(exc)[:400],
+                        }
+                    )
+                    failed = True
+                    break
+                evicted.append(victim_id)
+                active_count -= 1
+        except Exception as exc:  # noqa: BLE001 - capacity bookkeeping never blocks creation
+            self._degraded(
+                "anchor_evict_failed",
+                exc,
+                anchor_kind=kind,
+                anchor_id=exclude_anchor_id,
+            )
+            warnings.append(
+                {
+                    "code": "anchor_evict_failed",
+                    "anchor_kind": kind,
+                    "anchor_id": exclude_anchor_id,
+                    "victim_anchor_id": None,
+                    "limit": limit,
+                    "reason": type(exc).__name__,
+                    "error_code": getattr(exc, "code", None),
+                    "message": str(exc)[:400],
+                }
+            )
+            failed = True
+        if failed:
+            self._pending_evictions.add(kind)
+        elif active_count is not None and active_count <= limit and kind in self._pending_evictions:
+            self._pending_evictions.discard(kind)
+        return evicted, failed
 
     def _archive_lru_victim(self, victim_id: str, *, kind: str, limit: int, active_count: int) -> str:
         ctx = self._context(Actor("migration", "program:anchor-policy"), None)
@@ -994,12 +1237,6 @@ class AnchorPolicyService:
         try:
             self._engine.nodes.archive(victim_id, ctx, audit)
         except Exception as exc:  # noqa: BLE001 - structured policy error
-            self._degraded(
-                "anchor_evict_failed",
-                exc,
-                anchor_kind=kind,
-                archived_anchor_id=victim_id,
-            )
             raise AnchorPolicyError(
                 "E_ANCHOR_EVICT_FAILED",
                 "archive_lru could not archive the least-recently-activated anchor",
@@ -1007,6 +1244,7 @@ class AnchorPolicyService:
                     "anchor_kind": kind,
                     "victim_anchor_id": victim_id,
                     "engine_code": getattr(exc, "code", None),
+                    "reason": type(exc).__name__,
                 },
             ) from exc
         self._record(
@@ -1102,21 +1340,198 @@ class AnchorPolicyService:
 
     def ensure_global_anchor(
         self,
-        scope_key: Any = "global",
+        scope_key: Any = GLOBAL_ANCHOR_SCOPE_KEY,
         *,
         parent_anchor_id: str | None = None,
         scene_id: str | None = None,
         actor: Actor | None = None,
         operation_id: str | None = None,
     ) -> dict[str, Any]:
+        """Ensure the one canonical ``global`` anchor (scope key is a constant).
+
+        A caller supplied automatic key is ignored; legacy non-canonical global
+        anchors are left untouched (never merged or deleted).
+        """
+
         return self.ensure_layer_anchor(
             "global",
-            scope_key,
-            parent_anchor_id=parent_anchor_id,
+            GLOBAL_ANCHOR_SCOPE_KEY,
+            parent_anchor_id=None,
             scene_id=scene_id,
             actor=actor,
             operation_id=operation_id,
         )
+
+    def safe_ensure_host_anchors(
+        self,
+        host_kind: Any = None,
+        host_instance: Any = None,
+        *,
+        scene_id: str | None = None,
+        actor: Actor | None = None,
+        operation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Best-effort automatic creation of host-layer anchors (global then IDE).
+
+        Only a trusted caller host identity (normalized ``host_kind`` +
+        ``host_instance`` from the authenticated caller context) triggers it.
+        Missing/partial/malformed identity, the hot kill switch, or an
+        unresolved scene skip quietly (no guessing from session/workspace/agent).
+        A global failure skips the IDE anchor for this call.  Never raises and
+        never blocks retrieval/injection.
+        """
+
+        result: dict[str, Any] = {
+            "ok": True,
+            "anchor_kind": "host",
+            "host_kind": None,
+            "host_instance": None,
+            "host_scope_key": None,
+            "created": False,
+            "skipped": False,
+            "skip_reason": None,
+            "global": None,
+            "ide": None,
+            "degraded": False,
+            "warnings": [],
+            "error": None,
+        }
+        try:
+            kind_provided = host_kind not in (None, "")
+            instance_provided = host_instance not in (None, "")
+            identity = normalize_host_identity(host_kind, host_instance)
+            if identity is None:
+                result["skipped"] = True
+                if not kind_provided and not instance_provided:
+                    result["skip_reason"] = "no_host_identity"
+                else:
+                    result["skip_reason"] = "invalid_host_identity"
+                    self._record(
+                        "anchor_host_skipped",
+                        "warning",
+                        {
+                            "reason": "invalid_host_identity",
+                            "host_kind_present": bool(kind_provided),
+                            "host_instance_present": bool(instance_provided),
+                        },
+                    )
+                return result
+            kind, instance = identity
+            scope_key = f"{kind}:{instance}"
+            result["host_kind"] = kind
+            result["host_instance"] = instance
+            result["host_scope_key"] = scope_key
+            if not self._host_auto_create_enabled():
+                result["skipped"] = True
+                result["skip_reason"] = "host_auto_create_disabled"
+                return result
+            if not isinstance(scene_id, str) or not scene_id.strip():
+                result["skipped"] = True
+                result["skip_reason"] = "scene_not_resolved"
+                return result
+            if self._engine.scenes.get(scene_id) is None:
+                result["skipped"] = True
+                result["skip_reason"] = "scene_not_resolved"
+                return result
+            try:
+                # The host anchors are attached to the triggering scene so the
+                # scene-scoped memory_status view counts all four anchor kinds
+                # (anchor_count) while keeping card_count+anchor_count=active_total.
+                global_result = self.ensure_global_anchor(
+                    scene_id=scene_id, actor=actor, operation_id=operation_id
+                )
+            except Exception as exc:  # noqa: BLE001 - host layers degrade silently
+                self._degraded(
+                    "anchor_ensure_degraded",
+                    exc,
+                    anchor_kind="global",
+                    host_scope_key=scope_key,
+                )
+                result.update(
+                    {
+                        "ok": False,
+                        "created": False,
+                        "skipped": True,
+                        "skip_reason": "global_ensure_failed",
+                        "degraded": True,
+                        "error": {
+                            "code": getattr(exc, "code", None) or type(exc).__name__,
+                            "message": str(exc)[:400],
+                        },
+                    }
+                )
+                return result
+            result["global"] = global_result
+            global_id = global_result.get("anchor_id")
+            if not isinstance(global_id, str) or not global_id:
+                result.update(
+                    {
+                        "ok": False,
+                        "created": bool(global_result.get("created")),
+                        "skipped": True,
+                        "skip_reason": global_result.get("skip_reason") or "global_unavailable",
+                        "degraded": bool(global_result.get("degraded")) or bool(global_result.get("skipped")),
+                        "warnings": list(global_result.get("warnings") or []),
+                    }
+                )
+                return result
+            try:
+                ide_result = self.ensure_layer_anchor(
+                    "ide",
+                    scope_key,
+                    parent_anchor_id=global_id,
+                    scene_id=scene_id,
+                    actor=actor,
+                    operation_id=operation_id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._degraded(
+                    "anchor_ensure_degraded",
+                    exc,
+                    anchor_kind="ide",
+                    host_scope_key=scope_key,
+                )
+                result.update(
+                    {
+                        "ok": False,
+                        "created": bool(global_result.get("created")),
+                        "skipped": False,
+                        "skip_reason": "ide_ensure_failed",
+                        "degraded": True,
+                        "warnings": list(global_result.get("warnings") or []),
+                        "error": {
+                            "code": getattr(exc, "code", None) or type(exc).__name__,
+                            "message": str(exc)[:400],
+                        },
+                    }
+                )
+                return result
+            result["ide"] = ide_result
+            result["created"] = bool(global_result.get("created") or ide_result.get("created"))
+            result["degraded"] = bool(global_result.get("degraded") or ide_result.get("degraded"))
+            warnings: list[dict[str, Any]] = []
+            warnings.extend(global_result.get("warnings") or [])
+            warnings.extend(ide_result.get("warnings") or [])
+            result["warnings"] = warnings
+            if ide_result.get("skipped"):
+                result["skipped"] = True
+                result["skip_reason"] = ide_result.get("skip_reason")
+            return result
+        except Exception as exc:  # noqa: BLE001 - retrieval/injection must never fail here
+            self._degraded("anchor_ensure_degraded", exc, anchor_kind="host")
+            result.update(
+                {
+                    "ok": False,
+                    "skipped": True,
+                    "skip_reason": "degraded",
+                    "degraded": True,
+                    "error": {
+                        "code": getattr(exc, "code", None) or type(exc).__name__,
+                        "message": str(exc)[:400],
+                    },
+                }
+            )
+            return result
 
     def safe_ensure_session_anchor(self, session_key: Any, **kwargs: Any) -> dict[str, Any]:
         """Best-effort variant for request pipelines: never raises (5738 degradation)."""
@@ -1201,6 +1616,306 @@ class AnchorPolicyService:
             "degraded": bool(warnings),
             "warnings": warnings,
         }
+
+    # ------------------------------------------------------------- legacy library reconcile
+    @staticmethod
+    def _parse_anchor_body(body: Any) -> dict[str, Any] | None:
+        if not isinstance(body, str) or not body.strip():
+            return None
+        try:
+            value = json.loads(body)
+        except ValueError:
+            return None
+        return value if isinstance(value, dict) else None
+
+    def _reconcile_note(
+        self,
+        summary: dict[str, Any],
+        kind: str,
+        *,
+        exc: Exception | None = None,
+        **details: Any,
+    ) -> None:
+        payload = dict(details)
+        if exc is not None:
+            payload.update(
+                {
+                    "reason": type(exc).__name__,
+                    "error_code": getattr(exc, "code", None),
+                    "message": str(exc)[:400],
+                }
+            )
+        self._record(kind, "warning", payload)
+        summary["warnings"].append({"kind": kind, **payload})
+
+    def reconcile_anchor_bindings(self, *, actor: Actor | None = None) -> dict[str, Any]:
+        """Idempotent repair of the derived binding index and parent edges.
+
+        Startup/upgrade repair only touches already existing data: it fills
+        missing ``anchor_bindings`` rows from the ``scenes`` table / anchor node
+        bodies and repairs missing parent structural edges.  It never creates
+        anchor nodes, never changes ``nodes.status``, never archives or deletes,
+        never counts as new creations and never emits daily-threshold warnings.
+        Historical IDE/global anchors are not invented (no host identity exists
+        in old data); a library simply gains canonical ones lazily on the first
+        normal v5.1.2 query.  Legacy non-canonical global bindings are kept.
+        """
+
+        summary: dict[str, Any] = {
+            "ok": True,
+            "bindings_created": 0,
+            "bindings_existing": 0,
+            "bindings_skipped": 0,
+            "bindings_conflict": 0,
+            "edges_created": 0,
+            "edges_restored": 0,
+            "edges_existing": 0,
+            "edges_skipped": 0,
+            "edges_degraded": 0,
+            "warnings": [],
+        }
+        with self._lock:
+            now_iso = self.now_iso()
+            try:
+                existing_bindings: dict[str, dict[str, Any]] = {
+                    row["anchor_id"]: row for row in self._bindings.list()
+                }
+            except Exception as exc:  # noqa: BLE001 - startup repair never blocks
+                summary["ok"] = False
+                self._reconcile_note(summary, "anchor_reconcile_degraded", exc=exc, stage="read_bindings")
+                return summary
+            try:
+                scenes = list(self._engine.scenes.list())
+                scene_workspace_by_anchor = {
+                    scene.scene_anchor_id: scene.workspace_path for scene in scenes
+                }
+
+                # 1. scenes table rows whose derived binding is missing.
+                for scene in scenes:
+                    anchor_id_value = scene.scene_anchor_id
+                    existing = existing_bindings.get(anchor_id_value)
+                    if existing is not None:
+                        if (
+                            existing.get("anchor_kind") != "scene"
+                            or existing.get("scope_key") != scene.workspace_path
+                        ):
+                            summary["bindings_conflict"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_binding_conflict",
+                                anchor_id=anchor_id_value,
+                                anchor_kind="scene",
+                                reason="scope_mismatch",
+                                existing_kind=existing.get("anchor_kind"),
+                                existing_scope=existing.get("scope_key"),
+                            )
+                        else:
+                            summary["bindings_existing"] += 1
+                        continue
+                    node = self._engine.nodes.get(anchor_id_value)
+                    if node is None:
+                        summary["bindings_skipped"] += 1
+                        self._reconcile_note(
+                            summary,
+                            "anchor_reconcile_skipped",
+                            anchor_id=anchor_id_value,
+                            anchor_kind="scene",
+                            reason="node_missing",
+                        )
+                        continue
+                    try:
+                        self._write_binding(
+                            anchor_id_value=anchor_id_value,
+                            anchor_kind="scene",
+                            scope_key=scene.workspace_path,
+                            parent_anchor_id=None,
+                            last_activated_at=now_iso,
+                            created_at=node.created_at,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - per-row degradation
+                        if getattr(exc, "code", None) == "E_ANCHOR_BINDING_CONFLICT":
+                            summary["bindings_conflict"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_binding_conflict",
+                                anchor_id=anchor_id_value,
+                                anchor_kind="scene",
+                                reason="scope_mismatch",
+                            )
+                        else:
+                            summary["bindings_skipped"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_reconcile_degraded",
+                                exc=exc,
+                                anchor_id=anchor_id_value,
+                                anchor_kind="scene",
+                            )
+                        continue
+                    summary["bindings_created"] += 1
+                    existing_bindings[anchor_id_value] = {
+                        "anchor_id": anchor_id_value,
+                        "anchor_kind": "scene",
+                        "scope_key": scene.workspace_path,
+                        "parent_anchor_id": None,
+                        "created_at": node.created_at,
+                    }
+
+                # 2. existing anchor nodes whose derived binding is missing.
+                for node in self._engine.nodes.list():
+                    node_id = str(node.id)
+                    if not node_id.startswith("anchor:v1:") or node_id in existing_bindings:
+                        continue
+                    parts = node_id.split(":")
+                    if len(parts) != 4 or parts[2] not in ANCHOR_KINDS:
+                        continue
+                    kind = parts[2]
+                    parent: str | None = None
+                    if kind == "scene":
+                        scope_key = scene_workspace_by_anchor.get(node_id)
+                        if scope_key is None:
+                            parsed = self._parse_anchor_body(getattr(node, "body", None))
+                            if parsed is not None:
+                                candidate = parsed.get("scope_key") or parsed.get("workspace_path")
+                                if isinstance(candidate, str) and candidate.strip():
+                                    scope_key = candidate
+                        if not isinstance(scope_key, str) or not scope_key.strip():
+                            summary["bindings_skipped"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_reconcile_skipped",
+                                anchor_id=node_id,
+                                anchor_kind="scene",
+                                reason="scope_unresolved",
+                            )
+                            continue
+                    else:
+                        parsed = self._parse_anchor_body(getattr(node, "body", None))
+                        if parsed is None:
+                            summary["bindings_skipped"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_reconcile_skipped",
+                                anchor_id=node_id,
+                                anchor_kind=kind,
+                                reason="body_unparsable",
+                            )
+                            continue
+                        body_kind = parsed.get("kind")
+                        if body_kind is not None and body_kind != kind:
+                            summary["bindings_skipped"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_reconcile_skipped",
+                                anchor_id=node_id,
+                                anchor_kind=kind,
+                                reason="kind_mismatch",
+                            )
+                            continue
+                        raw_scope = parsed.get("scope_key")
+                        if not isinstance(raw_scope, str) or not raw_scope.strip():
+                            summary["bindings_skipped"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_reconcile_skipped",
+                                anchor_id=node_id,
+                                anchor_kind=kind,
+                                reason="scope_missing",
+                            )
+                            continue
+                        try:
+                            scope_key = normalize_scope_key(kind, raw_scope)
+                        except ValueError:
+                            summary["bindings_skipped"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_reconcile_skipped",
+                                anchor_id=node_id,
+                                anchor_kind=kind,
+                                reason="scope_invalid",
+                            )
+                            continue
+                        raw_parent = parsed.get("parent_anchor_id")
+                        if kind == "global":
+                            parent = None
+                        elif isinstance(raw_parent, str) and raw_parent.strip():
+                            parent = raw_parent.strip()
+                    try:
+                        self._write_binding(
+                            anchor_id_value=node_id,
+                            anchor_kind=kind,
+                            scope_key=scope_key,
+                            parent_anchor_id=parent,
+                            last_activated_at=now_iso,
+                            created_at=node.created_at,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - per-row degradation
+                        if getattr(exc, "code", None) == "E_ANCHOR_BINDING_CONFLICT":
+                            summary["bindings_conflict"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_binding_conflict",
+                                anchor_id=node_id,
+                                anchor_kind=kind,
+                                reason="scope_mismatch",
+                            )
+                        else:
+                            summary["bindings_skipped"] += 1
+                            self._reconcile_note(
+                                summary,
+                                "anchor_reconcile_degraded",
+                                exc=exc,
+                                anchor_id=node_id,
+                                anchor_kind=kind,
+                            )
+                        continue
+                    summary["bindings_created"] += 1
+                    existing_bindings[node_id] = {
+                        "anchor_id": node_id,
+                        "anchor_kind": kind,
+                        "scope_key": scope_key,
+                        "parent_anchor_id": parent,
+                        "created_at": node.created_at,
+                    }
+            except Exception as exc:  # noqa: BLE001 - startup repair never blocks
+                summary["ok"] = False
+                self._reconcile_note(summary, "anchor_reconcile_degraded", exc=exc, stage="bindings")
+
+            # 3. Missing parent structural edges (only when auto-maintain is on).
+            try:
+                edges_enabled = self._auto_maintain_enabled()
+            except Exception as exc:  # noqa: BLE001 - degrade to bindings only
+                edges_enabled = False
+                summary["edges_skipped"] += 1
+                self._reconcile_note(summary, "anchor_edge_degraded", exc=exc, stage="reconcile")
+            if edges_enabled:
+                for binding in sorted(existing_bindings.values(), key=lambda row: str(row.get("anchor_id"))):
+                    child_id = binding.get("anchor_id")
+                    parent_id = binding.get("parent_anchor_id")
+                    if not isinstance(child_id, str) or not isinstance(parent_id, str) or not parent_id:
+                        continue
+                    if parent_id == child_id:
+                        continue
+                    edge_warnings: list[dict[str, Any]] = []
+                    info = self._ensure_parent_edge_safely(
+                        child_id=child_id,
+                        parent_id=parent_id,
+                        operation_id=None,
+                        warnings=edge_warnings,
+                    )
+                    if info.get("edge_created"):
+                        summary["edges_created"] += 1
+                    elif info.get("edge_restored"):
+                        summary["edges_restored"] += 1
+                    elif info.get("edge_degraded"):
+                        summary["edges_degraded"] += 1
+                    elif info.get("edge_id") is not None:
+                        summary["edges_existing"] += 1
+                    else:
+                        summary["edges_skipped"] += 1
+                    if edge_warnings:
+                        summary["warnings"].extend(edge_warnings)
+        return summary
 
     # ------------------------------------------------------------- automatic structural edges
     def _ensure_parent_edge_safely(

@@ -11,6 +11,7 @@ from m1_memory_core.storage import Actor
 from ..write.errors import WRITE_REQUEST_INVALID_CODE, PolicyError
 from ..write.params import resolve_policy_params
 from ..write.text import is_anchor_id
+from .shell import is_term_shell
 
 
 def _read_raw(source: Any, key: str) -> Any:
@@ -159,30 +160,45 @@ class TermExtractionService:
     def _existing_same_title_node(
         self, scene_id: str, normalized_title: str
     ) -> str | None:
-        record = self._engine.term_keys.get(scene_id, normalized_title)
-        if record is not None:
-            node = self._engine.nodes.get(record["node_id"])
-            if (
-                node is not None
-                and node.status == "active"
-                and node.scene_id == scene_id
-                and not is_anchor_id(node.id)
-            ):
-                return node.id
+        """Prefer a substantive same-title card; fall back to a term_shell.
+
+        v5.1.2 KU-PRD-C-6030: term write-back reusing a substantive node must
+        bind/rebind term_keys only; when a title has both a legacy shell and a
+        substantive card, the real card is the binding target.
+        """
+
         superseded = {
             edge.src_id
             for edge in self._engine.edges.list(
                 edge_type="supersede", status="active"
             )
         }
+        shell_candidate: str | None = None
+        record = self._engine.term_keys.get(scene_id, normalized_title)
+        if record is not None:
+            node = self._engine.nodes.get(record["node_id"])
+            if (
+                node is not None
+                and node.status == "active"
+                and node.id not in superseded
+                and node.scene_id == scene_id
+                and not is_anchor_id(node.id)
+            ):
+                if not is_term_shell(node):
+                    return node.id
+                shell_candidate = node.id
         for node in self._engine.nodes.list(status="active", exclude_anchors=True):
             if node.id in superseded or is_anchor_id(node.id):
                 continue
             if node.scene_id != scene_id:
                 continue
-            if self.normalize_title(node.title) == normalized_title:
+            if self.normalize_title(node.title) != normalized_title:
+                continue
+            if not is_term_shell(node):
                 return node.id
-        return None
+            if shell_candidate is None:
+                shell_candidate = node.id
+        return shell_candidate
 
     # ------------------------------------------------------------------ upsert API
     def get_or_create_term(

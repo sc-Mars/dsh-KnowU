@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -448,56 +449,105 @@ class LayeredAnchorTests(AnchorPolicyTestBase):
         self.assertTrue(any(item["kind"] == "anchor_restored" for item in policy.audit_records()))
         self.assertEqual(self.engine.nodes.get(regular.id).status, "active")
 
-    def test_reject_new_raises_limit_without_creating(self):
+    def test_legacy_reject_new_maps_to_archive_lru_without_raising(self):
+        class LegacyOverflowParams:
+            """Simulates a runtime object still handing out the retired policy value."""
+
+            def __init__(self, inner):
+                self._inner = inner
+
+            def get_int(self, key):
+                return self._inner.get_int(key)
+
+            def get_bool(self, key):
+                return self._inner.get_bool(key)
+
+            def get_str(self, key):
+                if key == "anchor.overflow_policy":
+                    return "reject_new"
+                return self._inner.get_str(key)
+
         self.set_params(
             **{
                 "anchor.max_per_session": 1,
-                "anchor.overflow_policy": "reject_new",
                 "anchor.create_rate_per_day": 100,
             }
         )
-        policy = self.policy()
+        policy = AnchorPolicyService(self.engine, parameters=LegacyOverflowParams(self.store))
         first = self._session(policy, "one")
         self.assertTrue(first["created"])
-        with self.assertRaises(AnchorPolicyError) as caught:
-            self._session(policy, "two")
-        self.assertEqual(caught.exception.code, "E_ANCHOR_LIMIT")
-        self.assertEqual(caught.exception.details["policy"], "reject_new")
+        second = self._session(policy, "two")
+        self.assertTrue(second["created"])
+        self.assertFalse(second["degraded"])
+        self.assertEqual(second["evicted_anchor_ids"], [first["anchor_id"]])
+        self.assertEqual(self.engine.nodes.get(first["anchor_id"]).status, "archived")
+        self.assertEqual(self.engine.nodes.get(second["anchor_id"]).status, "active")
+        # zero delete: every row (node + binding) is still present and restorable
+        self.assertEqual(len(policy.list_bindings(kind="session")), 2)
         self.assertEqual(policy.count_anchors("session", active_only=True), 1)
-        self.assertEqual(len(policy.list_bindings(kind="session")), 1)
-        self.assertFalse(self.engine.nodes.exists(anchor_id_for("session", "two")))
-        self.assertEqual(self.engine.nodes.get(first["anchor_id"]).status, "active")
-        rejected = [item for item in policy.audit_records() if item["kind"] == "anchor_limit_rejected"]
-        self.assertEqual(len(rejected), 1)
-        self.assertEqual(rejected[0]["details"]["policy"], "reject_new")
-        self.assertFalse(rejected[0]["details"]["created"])
+        audit = policy.audit_records()
+        mapped = [item for item in audit if item["kind"] == "anchor_overflow_policy_legacy_mapped"]
+        self.assertEqual(len(mapped), 1)
+        self.assertEqual(mapped[0]["severity"], "warning")
+        self.assertEqual(mapped[0]["details"]["effective"], "archive_lru")
+        self.assertFalse(any(item["kind"] == "anchor_limit_rejected" for item in audit))
+        # a third ensure does not repeat the legacy mapping warning
+        third = self._session(policy, "one")
+        self.assertTrue(third["restored"])
+        mapped = [
+            item
+            for item in policy.audit_records()
+            if item["kind"] == "anchor_overflow_policy_legacy_mapped"
+        ]
+        self.assertEqual(len(mapped), 1)
 
-    def test_daily_rate_limit_alerts_audits_and_resets_next_day(self):
+    def test_daily_threshold_warns_allows_and_resets_next_day(self):
         self.set_params(**{"anchor.create_rate_per_day": 2})
         policy = self.policy()
         scene = policy.ensure_scene_anchor(WORKSPACE_A)
         self.assertTrue(scene["created"])
         first = self._session(policy, "s1")
         self.assertTrue(first["created"])
-        with self.assertRaises(AnchorPolicyError) as caught:
-            self._session(policy, "s2")
-        self.assertEqual(caught.exception.code, "E_ANCHOR_RATE_LIMITED")
-        self.assertEqual(caught.exception.details["limit"], 2)
-        self.assertEqual(caught.exception.details["used_today"], 2)
-        self.assertFalse(self.engine.nodes.exists(anchor_id_for("session", "s2")))
-        self.assertEqual(len(policy.list_bindings(kind="session")), 1)
-        self.assertEqual(self.engine.scenes.list().__len__(), 1)
-        rate_records = [item for item in policy.audit_records() if item["kind"] == "anchor_rate_limited"]
-        self.assertEqual(len(rate_records), 1)
-        self.assertEqual(rate_records[0]["severity"], "warning")
-        self.assertEqual(rate_records[0]["details"]["limit"], 2)
-        self.assertEqual(rate_records[0]["details"]["used_today"], 2)
-        self.assertFalse(rate_records[0]["details"]["created"])
-        # Next UTC day: persisted binding created_at rows no longer count today.
+
+        def warnings():
+            return [
+                item
+                for item in policy.audit_records()
+                if item["kind"] == "anchor_create_threshold_warning"
+            ]
+
+        # limit=2: the first two actual creations of the UTC day do not warn.
+        self.assertEqual(warnings(), [])
+        # Third creation still succeeds, with a warning audit (used_today=3).
+        third = self._session(policy, "s2")
+        self.assertTrue(third["created"])
+        self.assertEqual(len(warnings()), 1)
+        record = warnings()[0]
+        self.assertEqual(record["severity"], "warning")
+        self.assertEqual(record["details"]["limit_key"], "anchor.create_rate_per_day")
+        self.assertEqual(record["details"]["limit"], 2)
+        self.assertEqual(record["details"]["used_today"], 3)
+        self.assertEqual(record["details"]["anchor_kind"], "session")
+        self.assertEqual(record["details"]["anchor_id"], third["anchor_id"])
+        self.assertTrue(record["details"]["created"])
+        self.assertTrue(record["details"]["warned"])
+        self.assertEqual(record["details"]["day_start"], "2026-12-30T00:00:00.000Z")
+        self.assertEqual(record["details"]["day_end"], "2026-12-31T00:00:00.000Z")
+        # Fourth creation still succeeds and warns again (no rate limiting).
+        fourth = self._session(policy, "s3")
+        self.assertTrue(fourth["created"])
+        self.assertEqual(len(warnings()), 2)
+        self.assertEqual(warnings()[1]["details"]["used_today"], 4)
+        self.assertEqual(len(policy.list_bindings(kind="session")), 3)
+        self.assertFalse(
+            any("rate_limited" in str(item.get("kind")) for item in policy.audit_records())
+        )
+        # Next UTC day: the counter starts from zero, no warning for the first creation.
         self.clock.advance(seconds=24 * 3600)
-        second = self._session(policy, "s2")
-        self.assertTrue(second["created"])
-        self.assertEqual(len(policy.list_bindings(kind="session")), 2)
+        next_day = self._session(policy, "s4")
+        self.assertTrue(next_day["created"])
+        self.assertEqual(len(warnings()), 2)
+        self.assertEqual(len(policy.list_bindings(kind="session")), 4)
 
     def test_ide_and_global_layers_bind_parent_edges(self):
         policy = self.policy()
@@ -548,11 +598,12 @@ class LayeredAnchorTests(AnchorPolicyTestBase):
 
     def test_parameters_are_external_and_no_cap8_product_rule(self):
         policy = self.policy()
-        self.assertEqual(self.store.get_int("anchor.max_per_session"), 16)
-        self.assertEqual(self.store.get_int("anchor.max_per_ide"), 64)
-        self.assertEqual(self.store.get_int("anchor.max_per_global"), 256)
+        self.assertEqual(self.store.get_int("anchor.max_per_session"), 256)
+        self.assertEqual(self.store.get_int("anchor.max_per_ide"), 16)
+        self.assertEqual(self.store.get_int("anchor.max_per_global"), 8)
         self.assertEqual(self.store.get_int("anchor.create_rate_per_day"), 50)
         self.assertEqual(self.store.get_str("anchor.overflow_policy"), "archive_lru")
+        self.assertTrue(self.store.get_bool("anchor.host_auto_create_enabled"))
         source = Path("m2_memory_policy/anchor_policy.py").read_text(encoding="utf-8")
         self.assertNotIn("cap=8", source)
         self.assertNotIn("cap = 8", source)
@@ -575,6 +626,408 @@ class LayeredAnchorTests(AnchorPolicyTestBase):
         self.assertEqual(
             fourth["evicted_anchor_ids"],
             [anchor_id_for("session", "a"), third["anchor_id"]],
+        )
+
+
+class AnchorCapacityAndThresholdTests(AnchorPolicyTestBase):
+    def _session(self, policy, key, workspace=WORKSPACE_A):
+        return policy.ensure_session_anchor(key, workspace_path=workspace)
+
+    def _threshold_warnings(self, policy):
+        return [
+            item
+            for item in policy.audit_records()
+            if item["kind"] == "anchor_create_threshold_warning"
+        ]
+
+    def test_lowering_default_does_not_archive_existing_until_next_create(self):
+        self.set_params(**{"anchor.max_per_session": 5, "anchor.create_rate_per_day": 1000})
+        policy = self.policy()
+        created = []
+        for index in range(5):
+            self.clock.advance(seconds=1)
+            result = self._session(policy, f"old-{index}")
+            self.assertTrue(result["created"])
+            created.append(result["anchor_id"])
+        nodes_before = self.engine.nodes.count()
+        bindings_before = len(policy.list_bindings())
+
+        # Hot reload lowers the cap (what an upgrade to the new 256/16/8 defaults does).
+        self.set_params(**{"anchor.max_per_session": 2, "anchor.create_rate_per_day": 1000})
+        policy2 = self.policy()  # fresh service instance simulates a restart
+        reconcile = policy2.reconcile_anchor_bindings()
+        self.assertEqual(reconcile["bindings_created"], 0)
+        # Reusing an existing anchor must not trigger cleanup either.
+        reused = self._session(policy2, "old-4")
+        self.assertFalse(reused["created"])
+        self.assertTrue(reused["reused"])
+        audit = policy2.audit_records()
+        self.assertFalse(any(item["kind"] == "anchor_archived_lru" for item in audit))
+        for anchor_id_value in created:
+            self.assertEqual(self.engine.nodes.get(anchor_id_value).status, "active")
+        self.assertEqual(self.engine.nodes.count(), nodes_before)
+        self.assertEqual(len(policy2.list_bindings()), bindings_before)
+        self.assertEqual(policy2.count_anchors("session", active_only=True), 5)
+
+        # Only the next real creation archives (LRU, possibly several at once) to the cap.
+        self.clock.advance(seconds=1)
+        new = self._session(policy2, "new")
+        self.assertTrue(new["created"])
+        self.assertEqual(new["evicted_anchor_ids"], created[:4])
+        self.assertEqual(policy2.count_anchors("session", active_only=True), 2)
+        self.assertEqual(len(policy2.list_bindings(kind="session")), 6)  # zero delete
+        self.assertEqual(self.engine.nodes.count(), nodes_before + 1)
+        evictions = [item for item in policy2.audit_records() if item["kind"] == "anchor_archived_lru"]
+        self.assertEqual(len(evictions), 4)
+        self.assertTrue(all(item["details"]["rows_deleted"] == 0 for item in evictions))
+        self.assertTrue(all(item["details"]["recoverable"] for item in evictions))
+
+    def test_archive_failure_keeps_new_anchor_warns_and_retries_next_ensure(self):
+        self.set_params(**{"anchor.max_per_session": 1, "anchor.create_rate_per_day": 1000})
+        policy = self.policy()
+        self.clock.advance(seconds=1)
+        first = self._session(policy, "keep-old")
+        self.assertTrue(first["created"])
+        self.clock.advance(seconds=1)
+        with mock.patch.object(
+            self.engine.nodes, "archive", side_effect=RuntimeError("injected archive failure")
+        ):
+            second = self._session(policy, "new-one")
+        self.assertTrue(second["created"])  # new anchor survives
+        self.assertTrue(second["degraded"])
+        self.assertTrue(second["capacity_degraded"])
+        self.assertEqual(second["evicted_anchor_ids"], [])
+        codes = [warning["code"] for warning in second["warnings"]]
+        self.assertIn("anchor_evict_failed", codes)
+        self.assertEqual(self.engine.nodes.get(first["anchor_id"]).status, "active")
+        self.assertEqual(self.engine.nodes.get(second["anchor_id"]).status, "active")
+        self.assertEqual(len(policy.list_bindings(kind="session")), 2)
+        self.assertTrue(policy.get_binding(second["anchor_id"]) is not None)
+        failed = [
+            item for item in policy.audit_records() if item["kind"] == "anchor_evict_failed"
+        ]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["severity"], "warning")
+        self.assertEqual(failed[0]["details"]["anchor_kind"], "session")
+        self.assertEqual(failed[0]["details"]["archived_anchor_id"], first["anchor_id"])
+        self.assertFalse(
+            any(item["kind"] == "anchor_archived_lru" for item in policy.audit_records())
+        )
+
+        # The next ensure retries the failed eviction and converges to the cap.
+        self.clock.advance(seconds=1)
+        retried = self._session(policy, "new-one")
+        self.assertFalse(retried["created"])
+        self.assertEqual(retried["evicted_anchor_ids"], [first["anchor_id"]])
+        self.assertEqual(self.engine.nodes.get(first["anchor_id"]).status, "archived")
+        self.assertEqual(self.engine.nodes.get(second["anchor_id"]).status, "active")
+        self.assertEqual(policy.count_anchors("session", active_only=True), 1)
+        archived_audit = [
+            item for item in policy.audit_records() if item["kind"] == "anchor_archived_lru"
+        ]
+        self.assertEqual(len(archived_audit), 1)
+        self.assertEqual(archived_audit[0]["details"]["rows_deleted"], 0)
+        self.assertTrue(archived_audit[0]["details"]["recoverable"])
+        self.assertEqual(len(policy.list_bindings(kind="session")), 2)
+        self.assertEqual(
+            len([n for n in self.engine.nodes.list() if n.id.startswith("anchor:v1:session:")]),
+            2,
+        )
+
+    def test_daily_threshold_counts_all_kinds_across_scenes_and_utc_day_switch(self):
+        self.set_params(**{"anchor.create_rate_per_day": 2})
+        policy = self.policy()
+        scene_a = policy.ensure_scene_anchor(WORKSPACE_A)
+        self.assertTrue(scene_a["created"])
+        session_a = policy.ensure_session_anchor("s-a", workspace_path=WORKSPACE_A)
+        self.assertTrue(session_a["created"])
+        self.assertEqual(self._threshold_warnings(policy), [])
+        global_anchor = policy.ensure_global_anchor()
+        self.assertTrue(global_anchor["created"])
+        ide = policy.ensure_ide_anchor("dsh:00a37488931e1c48", parent_anchor_id=global_anchor["anchor_id"])
+        self.assertTrue(ide["created"])
+        scene_b = policy.ensure_scene_anchor(WORKSPACE_B)
+        self.assertTrue(scene_b["created"])
+        session_b = policy.ensure_session_anchor("s-b", workspace_path=WORKSPACE_B)
+        self.assertTrue(session_b["created"])
+        warnings = self._threshold_warnings(policy)
+        self.assertEqual([w["details"]["used_today"] for w in warnings], [3, 4, 5, 6])
+        self.assertEqual(
+            [w["details"]["anchor_kind"] for w in warnings],
+            ["global", "ide", "scene", "session"],
+        )
+        for warning in warnings:
+            self.assertEqual(warning["severity"], "warning")
+            self.assertEqual(warning["details"]["limit"], 2)
+            self.assertTrue(warning["details"]["created"])
+            self.assertEqual(warning["details"]["day_start"], "2026-12-30T00:00:00.000Z")
+            self.assertEqual(warning["details"]["day_end"], "2026-12-31T00:00:00.000Z")
+        # Daily threshold is bank-wide across scenes, never per-scene.
+        self.assertEqual(warnings[2]["details"]["anchor_id"], scene_b["anchor_id"])
+        self.assertEqual(warnings[3]["details"]["anchor_id"], session_b["anchor_id"])
+
+        # Reuse/restore/reconcile never count as new and add no warnings.
+        self.clock.advance(seconds=1)
+        self.assertFalse(policy.ensure_scene_anchor(WORKSPACE_A)["created"])
+        self.assertFalse(policy.ensure_session_anchor("s-a", workspace_path=WORKSPACE_A)["created"])
+        self.assertFalse(policy.ensure_global_anchor()["created"])
+        self.assertFalse(
+            policy.ensure_ide_anchor(
+                "dsh:00a37488931e1c48", parent_anchor_id=global_anchor["anchor_id"]
+            )["created"]
+        )
+        policy.reconcile_anchor_bindings()
+        self.assertEqual(len(self._threshold_warnings(policy)), 4)
+
+        # UTC day switch: today's counter starts from zero again.
+        self.clock.advance(seconds=24 * 3600)
+        next_day = policy.ensure_scene_anchor("D:/KnowU-Fixtures/WS-Gamma")
+        self.assertTrue(next_day["created"])
+        self.assertEqual(len(self._threshold_warnings(policy)), 4)
+        self.assertEqual(
+            len(policy.list_bindings()),
+            7,  # scene A/B/Gamma + session a/b + global + ide
+        )
+
+    def test_daily_threshold_utc_midnight_boundary(self):
+        self.clock.advance(seconds=86399, milliseconds=999)  # 2026-12-30T23:59:59.999Z
+        self.set_params(**{"anchor.create_rate_per_day": 1})
+        policy = self.policy()
+        late = policy.ensure_scene_anchor(WORKSPACE_A)
+        self.assertTrue(late["created"])
+        self.assertEqual(self._threshold_warnings(policy), [])
+        self.clock.advance(milliseconds=1)  # 2026-12-31T00:00:00.000Z
+        early = policy.ensure_scene_anchor(WORKSPACE_B)
+        self.assertTrue(early["created"])
+        self.assertEqual(self._threshold_warnings(policy), [])
+        third = policy.ensure_scene_anchor("D:/KnowU-Fixtures/WS-Delta")
+        self.assertTrue(third["created"])
+        warnings = self._threshold_warnings(policy)
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0]["details"]["used_today"], 2)
+        self.assertEqual(warnings[0]["details"]["day_start"], "2026-12-31T00:00:00.000Z")
+        self.assertEqual(warnings[0]["details"]["day_end"], "2027-01-01T00:00:00.000Z")
+        self.assertEqual(warnings[0]["details"]["anchor_kind"], "scene")
+
+    def test_reuse_restore_and_reconcile_are_not_counted_as_new(self):
+        self.set_params(**{"anchor.create_rate_per_day": 1, "anchor.max_per_session": 1})
+        policy = self.policy()
+        scene = policy.ensure_scene_anchor(WORKSPACE_A)  # day count 1 -> no warning
+        self.assertTrue(scene["created"])
+        self.clock.advance(seconds=1)
+        s1 = policy.ensure_session_anchor("s1", workspace_path=WORKSPACE_A)
+        self.assertTrue(s1["created"])
+        self.clock.advance(seconds=1)
+        s2 = policy.ensure_session_anchor("s2", workspace_path=WORKSPACE_A)
+        self.assertTrue(s2["created"])
+        self.assertEqual(s2["evicted_anchor_ids"], [s1["anchor_id"]])
+        created_at_s1 = self.engine.nodes.get(s1["anchor_id"]).created_at
+        self.assertEqual(len(self._threshold_warnings(policy)), 2)
+
+        # Reuse (same scene / same session) adds nothing.
+        self.clock.advance(seconds=1)
+        self.assertFalse(policy.ensure_scene_anchor(WORKSPACE_A)["created"])
+        self.assertFalse(policy.ensure_session_anchor("s2", workspace_path=WORKSPACE_A)["created"])
+        # Restore of an archived anchor keeps id/created_at and is not a new creation.
+        restored = policy.restore_anchor(s1["anchor_id"])
+        self.assertTrue(restored["restored"])
+        node = self.engine.nodes.get(s1["anchor_id"])
+        self.assertEqual(node.status, "active")
+        self.assertEqual(node.created_at, created_at_s1)
+        # Restore does not archive immediately even though the layer is over its cap.
+        self.assertEqual(policy.count_anchors("session", active_only=True), 2)
+        # Reconcile repairs derived rows only, never counts or warns.
+        summary = policy.reconcile_anchor_bindings()
+        self.assertEqual(summary["bindings_created"], 0)
+        self.assertEqual(summary["edges_created"], 0)
+        self.assertEqual(len(self._threshold_warnings(policy)), 2)
+        self.assertEqual(len(policy.list_bindings(kind="session")), 2)
+        self.assertEqual(
+            len([n for n in self.engine.nodes.list() if n.id.startswith("anchor:v1:session:")]),
+            2,
+        )
+        self.assertEqual(
+            len(self._threshold_warnings(policy)),
+            2,
+            "reuse/restore/reconcile must not append threshold warnings",
+        )
+
+    def test_scene_anchors_do_not_consume_layer_capacity_but_count_for_daily_warning(self):
+        self.set_params(
+            **{
+                "anchor.max_per_session": 1,
+                "anchor.max_per_ide": 1,
+                "anchor.max_per_global": 1,
+                "anchor.create_rate_per_day": 1,
+            }
+        )
+        policy = self.policy()
+        scene_a = policy.ensure_scene_anchor(WORKSPACE_A)
+        self.assertTrue(scene_a["created"])
+        self.clock.advance(seconds=1)
+        scene_b = policy.ensure_scene_anchor(WORKSPACE_B)
+        self.assertTrue(scene_b["created"])
+        self.clock.advance(seconds=1)
+        session = policy.ensure_session_anchor("s1", workspace_path=WORKSPACE_A)
+        self.assertTrue(session["created"])
+        global_anchor = policy.ensure_global_anchor()
+        self.assertTrue(global_anchor["created"])
+        ide = policy.ensure_ide_anchor(
+            "dsh:00a37488931e1c48", parent_anchor_id=global_anchor["anchor_id"]
+        )
+        self.assertTrue(ide["created"])
+        # scene anchors are exempt from the three layer caps and stay active
+        scene_nodes = [n for n in self.engine.nodes.list() if n.id.startswith("anchor:v1:scene:")]
+        self.assertEqual(len(scene_nodes), 2)
+        self.assertTrue(all(n.status == "active" for n in scene_nodes))
+        self.assertEqual(policy.count_anchors("session", active_only=True), 1)
+        self.assertEqual(policy.count_anchors("ide", active_only=True), 1)
+        self.assertEqual(policy.count_anchors("global", active_only=True), 1)
+        warnings = self._threshold_warnings(policy)
+        self.assertEqual(
+            [w["details"]["anchor_kind"] for w in warnings],
+            ["scene", "session", "global", "ide"],
+        )
+        self.assertEqual([w["details"]["used_today"] for w in warnings], [2, 3, 4, 5])
+        self.assertFalse(
+            any(item["kind"] == "anchor_archived_lru" for item in policy.audit_records())
+        )
+
+
+class AnchorConcurrencyTests(AnchorPolicyTestBase):
+    def _run(self, funcs):
+        barrier = threading.Barrier(len(funcs))
+        results = [None] * len(funcs)
+        errors = []
+
+        def runner(index, fn):
+            try:
+                barrier.wait(timeout=10)
+                results[index] = fn()
+            except Exception as exc:  # noqa: BLE001 - surfaced via assertion below
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=runner, args=(index, fn), daemon=True)
+            for index, fn in enumerate(funcs)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+        self.assertFalse(any(thread.is_alive() for thread in threads), "worker did not finish")
+        self.assertEqual(errors, [])
+        return results
+
+    def test_concurrent_same_key_ensures_dedup_across_service_instances(self):
+        self.set_params(
+            **{
+                "anchor.max_per_session": 1,
+                "anchor.max_per_ide": 1,
+                "anchor.max_per_global": 1,
+                "anchor.create_rate_per_day": 1000,
+            }
+        )
+        services = [self.policy(), self.policy()]
+        results = self._run(
+            [
+                (lambda policy=services[i % 2]: policy.ensure_session_anchor(
+                    "same-session", workspace_path=WORKSPACE_A
+                ))
+                for i in range(8)
+            ]
+        )
+        self.assertTrue(all(result["ok"] for result in results))
+        self.assertEqual(sum(1 for result in results if result["created"]), 1)
+        self.assertTrue(all(result["reused"] for result in results if not result["created"]))
+        session_nodes = [
+            n for n in self.engine.nodes.list() if n.id.startswith("anchor:v1:session:")
+        ]
+        scene_nodes = [n for n in self.engine.nodes.list() if n.id.startswith("anchor:v1:scene:")]
+        self.assertEqual(len(session_nodes), 1)
+        self.assertEqual(len(scene_nodes), 1)
+        session_bindings = services[0].list_bindings(kind="session")
+        self.assertEqual(len(session_bindings), 1)
+        edges = self.engine.edges.list(edge_type="structural", status="active")
+        self.assertEqual(
+            {(edge.src_id, edge.dst_id) for edge in edges},
+            {(session_nodes[0].id, scene_nodes[0].id)},
+        )
+        self.assertFalse(
+            any(item["kind"] == "anchor_archived_lru" for item in services[0].audit_records())
+        )
+
+        scene = self.engine.scenes.list()[0]
+        host_results = self._run(
+            [
+                (lambda policy=services[i % 2]: policy.safe_ensure_host_anchors(
+                    "dsh", "00a37488931e1c48", scene_id=scene.scene_id
+                ))
+                for i in range(8)
+            ]
+        )
+        self.assertTrue(all(result["ok"] for result in host_results))
+        self.assertEqual(sum(1 for result in host_results if result["global"]["created"]), 1)
+        self.assertEqual(sum(1 for result in host_results if result["ide"]["created"]), 1)
+        global_bindings = services[0].list_bindings(kind="global")
+        ide_bindings = services[0].list_bindings(kind="ide")
+        self.assertEqual(len(global_bindings), 1)
+        self.assertEqual(len(ide_bindings), 1)
+        self.assertEqual(global_bindings[0]["scope_key"], "global")
+        self.assertEqual(global_bindings[0]["anchor_id"], anchor_id("global", "global"))
+        self.assertEqual(ide_bindings[0]["scope_key"], "dsh:00a37488931e1c48")
+        self.assertEqual(ide_bindings[0]["parent_anchor_id"], global_bindings[0]["anchor_id"])
+        edges = self.engine.edges.list(edge_type="structural", status="active")
+        self.assertEqual(len(edges), 2)
+        self.assertEqual(
+            {(edge.src_id, edge.dst_id) for edge in edges},
+            {
+                (session_nodes[0].id, scene_nodes[0].id),
+                (ide_bindings[0]["anchor_id"], global_bindings[0]["anchor_id"]),
+            },
+        )
+        self.assertEqual(len(services[0].list_bindings(kind="ide")), 1)
+        self.assertEqual(len(services[0].list_bindings(kind="global")), 1)
+
+    def test_concurrent_different_keys_keep_rows_and_converge(self):
+        self.set_params(**{"anchor.max_per_session": 2, "anchor.create_rate_per_day": 1000})
+        services = [self.policy(), self.policy()]
+        regular = make_node(self.engine, title="普通知识", body="普通正文")
+        self.clock.advance(seconds=1)
+        services[0].ensure_session_anchor("pre-0", workspace_path=WORKSPACE_A)
+        self.clock.advance(seconds=1)
+        services[0].ensure_session_anchor("pre-1", workspace_path=WORKSPACE_A)
+        keys = [f"key-{i}" for i in range(6)]
+        results = self._run(
+            [
+                (lambda key=key, policy=services[i % 2]: policy.ensure_session_anchor(
+                    key, workspace_path=WORKSPACE_A
+                ))
+                for i, key in enumerate(keys)
+            ]
+        )
+        self.assertTrue(all(result["created"] for result in results))
+        session_nodes = [
+            n for n in self.engine.nodes.list() if n.id.startswith("anchor:v1:session:")
+        ]
+        self.assertEqual(len(session_nodes), 8)  # zero delete under concurrency
+        self.assertEqual(len(services[0].list_bindings(kind="session")), 8)
+        self.clock.advance(seconds=1)
+        tail = services[1].ensure_session_anchor("key-tail", workspace_path=WORKSPACE_A)
+        self.assertTrue(tail["created"])
+        self.assertLessEqual(services[0].count_anchors("session", active_only=True), 2)
+        self.assertEqual(
+            len([n for n in self.engine.nodes.list() if n.id.startswith("anchor:v1:session:")]),
+            9,
+        )
+        self.assertEqual(self.engine.nodes.get(regular.id).status, "active")
+        archived = [n for n in session_nodes if self.engine.nodes.get(n.id).status == "archived"]
+        self.assertGreater(len(archived), 0)
+        restored = services[0].restore_anchor(archived[0].id)
+        self.assertTrue(restored["restored"])
+        self.assertEqual(self.engine.nodes.get(archived[0].id).status, "active")
+        self.assertTrue(
+            any(item["kind"] == "anchor_archived_lru" for item in services[0].audit_records())
         )
 
 

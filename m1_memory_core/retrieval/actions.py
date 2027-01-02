@@ -7,6 +7,8 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
+from .cache import is_legacy_action_payload, sanitize_action_payload
+
 _HINT_REQUIRED = ["scene_id", "query_id", "used|unused|rejected"]
 _HINT_OPTIONAL = ["rcpt", "effect", "evidence", "reason", "confidence", "idempotency_key"]
 
@@ -38,6 +40,11 @@ def _dumps(value: Any) -> str:
 
 
 def insert_action(conn: sqlite3.Connection, action: QueryAction) -> None:
+    payload = (
+        sanitize_action_payload(action.payload)
+        if is_legacy_action_payload(action.payload)
+        else action.payload
+    )
     conn.execute(
         "INSERT INTO query_actions(query_id, scene_id, session_id, created_at, expires_at, payload) "
         "VALUES (?, ?, ?, ?, ?, ?)",
@@ -47,15 +54,16 @@ def insert_action(conn: sqlite3.Connection, action: QueryAction) -> None:
             action.session_id,
             action.created_at,
             action.expires_at,
-            _dumps(action.payload),
+            _dumps(payload),
         ),
     )
 
 
 def update_action_payload(conn: sqlite3.Connection, action: QueryAction) -> None:
+    payload = sanitize_action_payload(action.payload)
     conn.execute(
         "UPDATE query_actions SET payload = ?, expires_at = ? WHERE query_id = ?",
-        (_dumps(action.payload), action.expires_at, action.query_id),
+        (_dumps(payload), action.expires_at, action.query_id),
     )
 
 
@@ -71,6 +79,10 @@ def load_action(conn: sqlite3.Connection, query_id: str) -> QueryAction | None:
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
+    elif is_legacy_action_payload(payload):
+        # Never re-persist or expose legacy raw query fields in memory; the
+        # startup migration owns adoption into the process-local context cache.
+        payload = sanitize_action_payload(payload)
     return QueryAction(
         query_id=str(row["query_id"]),
         scene_id=str(row["scene_id"]),

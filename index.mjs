@@ -14,8 +14,98 @@ import { createManagedBlockRefresher } from "./plugin/lib/managed-block-refresh.
 import { createInjectionController } from "./plugin/lib/injection.mjs";
 import { startHostReader } from "./plugin/lib/host-reader.mjs";
 import { createToolBridge } from "./plugin/lib/tool-bridge.mjs";
+import { OriginalsIndexer } from "./plugin/lib/originals-indexer.mjs";
+import {
+  DSH_SOURCE_LOG_FIELD,
+  confirmLegacyParametersFile,
+  isDefinitiveGateCause,
+  resolveInitialGate,
+} from "./plugin/lib/originals-config.mjs";
 
 export const name = "dsh-knowu";
+
+// Profile row id of this bundle (cordis.patch.yml and the client form key).
+export const PLUGIN_ENTRY_ID = "dsh-knowu";
+
+// DSH serves host packages from its installation. A profile-local install
+// resolves them automatically, but a linked local plugin (`dsh plugin --profile
+// web add link:<dir>`) goes through peer-aware lookup: package.json must list
+// the host package under peerDependencies for `@deepseek-ai/schemastery` to
+// resolve from the running DSH installation. peerDependenciesMeta.optional
+// keeps npm/pnpm from downloading a copy; DSH supplies it at runtime.
+//
+// Plain `node --test` has no DSH installation, so the import fails there and
+// the schema falls back to a metadata-only builder with the same field
+// metadata. That fallback is NOT a validator: Cordis validates through
+// Config["~standard"].validate, so its `~standard` getter throws a descriptive
+// error if a real host ever reaches it (fail-closed, never silently accepted).
+function createMetadataSchema() {
+  const field = (type) => {
+    const node = {
+      type,
+      meta: {},
+      description(text) { node.meta.description = text; return node; },
+      default(value) { node.meta.default = value; return node; },
+      volatile() { node.meta.volatile = true; return node; },
+    };
+    return node;
+  };
+  return {
+    string: () => field("string"),
+    boolean: () => field("boolean"),
+    object(dict) {
+      const schema = { type: "object", meta: {}, dict, __knowuMetadataSchema: true };
+      Object.defineProperty(schema, "~standard", {
+        enumerable: false,
+        configurable: true,
+        get() {
+          throw new Error(
+            "dsh-knowu: Config validation requires the host-provided @deepseek-ai/schemastery; "
+            + "the package could not be resolved from the DSH installation (check the peerDependencies declaration).",
+          );
+        },
+      });
+      return schema;
+    },
+  };
+}
+
+let hostSchema = null;
+try {
+  const schemastery = await import("@deepseek-ai/schemastery");
+  hostSchema = schemastery?.default ?? schemastery;
+} catch {
+  hostSchema = null;
+}
+
+function buildConfigSchema(api) {
+  return api.object({
+    // Existing keys (L-M1): string, optional and non-volatile; apply() keeps
+    // reading them with its previous fallbacks.
+    dshHome: api.string().description("DSH home 目录（既有键，可选）"),
+    profileDir: api.string().description("DSH profile 目录（既有键，可选）"),
+    dataRoot: api.string().description("KnowU data root（既有键，可选）"),
+    pluginDataDir: api.string().description("KnowU 插件数据目录（既有键，可选）"),
+    runtimeManifest: api.string().description("运行时清单路径（既有键，可选）"),
+    // The only new key, and the only volatile one: read live through .get().
+    [DSH_SOURCE_LOG_FIELD]: api.boolean().default(true).volatile()
+      .description("在本机索引我本人发送的 DSH 会话文本；关闭后停止新采集/索引"),
+  });
+}
+
+let hostConfig = null;
+if (hostSchema && typeof hostSchema.object === "function" && typeof hostSchema.string === "function" && typeof hostSchema.boolean === "function") {
+  try {
+    hostConfig = buildConfigSchema(hostSchema);
+    if (typeof hostConfig["~standard"]?.validate !== "function") hostConfig = null;
+  } catch {
+    hostConfig = null;
+  }
+}
+// Only a host schema implementing Standard Schema validation may be exported
+// as the real Config. Component tests without a DSH installation get the
+// metadata-only fallback, whose `~standard` getter fails closed if validated.
+export const Config = hostConfig ?? buildConfigSchema(createMetadataSchema());
 
 // Injection is a best-effort enhancement appended to a user turn. DSH awaits
 // the whole agent/pre-step waterfall before it checks the turn's abort signal,
@@ -118,7 +208,16 @@ function pluginMessage(text) {
 }
 
 export function apply(ctx, config = {}) {
-  let params = createParams();
+  // A corrupt legacy parameters file must not prevent the Host plugin from
+  // loading: the gate decision below reports legacy_settings_unreadable and
+  // stays closed, while the rest of the plugin runs with registry defaults.
+  // createParams' own invalid-file behavior is unchanged for other callers.
+  let params;
+  try {
+    params = createParams();
+  } catch {
+    params = createParams({ overridesFile: null });
+  }
   let paths = resolvePaths({
     params,
     dshHome: config.dshHome,
@@ -132,7 +231,11 @@ export function apply(ctx, config = {}) {
   // an explicit override still wins and the re-resolve keeps path parameters hot.
   if (!process.env.KNOWU_PARAMETERS_FILE && (!params.file || path.resolve(params.file) !== paths.parametersFile)) {
     // config.pluginDataDir may point at a plugin directory other than the env default.
-    params = createParams({ defaultFile: paths.parametersFile });
+    try {
+      params = createParams({ defaultFile: paths.parametersFile });
+    } catch {
+      params = createParams({ overridesFile: null });
+    }
     paths = resolvePaths({
       params,
       dshHome: config.dshHome,
@@ -141,12 +244,26 @@ export function apply(ctx, config = {}) {
       pluginDataDir: config.pluginDataDir,
     });
   }
+  // The file the gate must inspect (same precedence as createParams) even when
+  // createParams fell back to defaults because the file itself is invalid.
+  const parametersFile = process.env.KNOWU_PARAMETERS_FILE || paths.parametersFile;
   const version = packageVersion();
   const heartbeatIntervalMs = 5000;
   let disposed = false;
   let reader = null;
+  let readerPromise = null;
+  let indexer = null;
   let enginePromise = null;
+  let engineReady = false;
+  let engineRetryUsed = false;
   let toolBridge = null;
+  let currentGate = null;
+  let lastResolution = null;
+  let gateDecided = false;
+  let initInFlight = null;
+  let pendingSettingsEvent = false;
+  let pendingServices = null;
+  let resolutionServices = null;
   const turnBySession = new Map();
   const injection = createInjectionController({ paths, params, dependencies: { atomicWriteJson } });
   const managedBlockRefresher = createManagedBlockRefresher({ paths });
@@ -185,18 +302,49 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => () => {
     disposed = true;
     clearInterval(heartbeat);
-    writeState("stopped");
+    // Cleanup order: stop the indexer (clears queues/aborts in-flight work)
+    // before closing the host reader, then the tool bridge.
+    try { indexer?.dispose?.(); } catch { /* ignore */ }
     try { reader?.close?.(); } catch { /* ignore */ }
     try { toolBridge?.dispose?.(); } catch { /* ignore */ }
+    writeState("stopped");
   });
 
-  startHostReader({ ctx, paths }).then((handle) => {
+  // Publish the closed/pending gate before any decision can be made. The
+  // reader HTTP service stays up while closed so already-deposited memory
+  // provenance readback keeps working.
+  readerPromise = startHostReader({
+    ctx,
+    paths,
+    initialOriginals: { enabled: false, cause: "migration_pending" },
+  }).then((handle) => {
     if (disposed) {
       try { handle.close(); } catch { /* ignore */ }
-    } else {
-      reader = handle;
+      return null;
     }
-  }).catch(() => { reader = null; });
+    reader = handle;
+    const originals = handle.record?.originals || {};
+    currentGate = {
+      enabled: originals.enabled === true,
+      cause: typeof originals.cause === "string" ? originals.cause : "migration_pending",
+      generation: Number.isInteger(originals.generation) ? originals.generation : 0,
+    };
+    try { indexer?.setGate(false, currentGate.generation); } catch { /* ignore */ }
+    return handle;
+  }).catch(() => {
+    reader = null;
+    return null;
+  });
+
+  // start() only registers the official session-persistence/delete listeners;
+  // it stays closed (gate.enabled=false) until the initial decision publishes
+  // a generation and calls setGate. Purge stays independent of the gate.
+  try {
+    indexer = new OriginalsIndexer({ ctx, paths, params });
+    indexer.start();
+  } catch {
+    indexer = null;
+  }
 
   enginePromise = ensureEngine({
     paths,
@@ -204,6 +352,16 @@ export function apply(ctx, config = {}) {
     manifestPath: config.runtimeManifest || path.join(PACKAGE_ROOT, "config", "runtime_manifest.json"),
   }).catch(() => null);
   if (enginePromise && typeof enginePromise.catch === "function") enginePromise.catch(() => null);
+  enginePromise.then((engine) => {
+    if (disposed || !engine || engine.available !== true || engine.ready !== true) return;
+    engineReady = true;
+    maybeRetryForEngine();
+    // The original-log indexer may have reconciled while the engine was still
+    // warming up (sync then failed transiently). Re-run the checkpoint-gated
+    // reconcile now that the engine is ready, so persisted sessions are
+    // auto-backfilled without waiting for a manual open or flush event.
+    try { indexer?.reconcileAll(); } catch { /* ignore */ }
+  }).catch(() => null);
 
   // DSH's stock MCP client shares one stdio process and forwards no per-call
   // session/agent identity. Register the same MCP catalog as host tools so each
@@ -217,6 +375,200 @@ export function apply(ctx, config = {}) {
     resolveTurn: (sessionId) => turnBySession.get(String(sessionId)) ?? null,
   });
   toolBridge.ensureRegistered(enginePromise).catch(() => false);
+
+  // -------------------------------------------------------------------------
+  // Original-log gate wiring (v5.1.2, design-log-layer §3.3 / §5.1 / §5.2).
+  // The volatile Config field is the only runtime authority; the layered
+  // explicit-value decision and the legacy migration run once per startup in
+  // a single flight. Events received before the decision cannot open the gate.
+  const serviceFromCtx = (name) => {
+    try {
+      return typeof ctx.get === "function" ? (ctx.get(name) ?? null) : null;
+    } catch {
+      return null;
+    }
+  };
+  const serviceFromScope = (scope, name) => {
+    try {
+      if (scope && scope[name]) return scope[name];
+      if (scope && typeof scope.get === "function") {
+        const value = scope.get(name);
+        if (value) return value;
+      }
+    } catch { /* fall through */ }
+    return serviceFromCtx(name);
+  };
+  const readConfiguredEnabled = () => {
+    const holder = config && typeof config === "object" ? config[DSH_SOURCE_LOG_FIELD] : undefined;
+    if (holder && typeof holder.get === "function") {
+      try {
+        const value = holder.get();
+        return typeof value === "boolean" ? value : null;
+      } catch {
+        return null;
+      }
+    }
+    // Plain object configs (older host shape / component tests).
+    return typeof holder === "boolean" ? holder : null;
+  };
+  const publishGate = async (enabled, cause) => {
+    if (disposed) return false;
+    const handle = await readerPromise;
+    if (disposed || !handle) return false;
+    const nextEnabled = enabled === true;
+    if (currentGate && currentGate.enabled === nextEnabled && currentGate.cause === cause) return true;
+    try {
+      const state = handle.setOriginalsState({ enabled: nextEnabled, cause });
+      currentGate = {
+        enabled: state.enabled === true,
+        cause: state.cause,
+        generation: state.generation,
+      };
+      try { indexer?.setGate(currentGate.enabled, currentGate.generation); } catch { /* ignore */ }
+      return true;
+    } catch {
+      // Descriptor write failed: never leave the indexer running half-open.
+      try { indexer?.setGate(false, currentGate?.generation ?? 0); } catch { /* ignore */ }
+      return false;
+    }
+  };
+  const applyLatestConfigValue = async () => {
+    if (disposed || !gateDecided) return;
+    const value = readConfiguredEnabled();
+    if (value === null) {
+      // Missing/non-boolean: treat as not explicitly set and re-run the layered
+      // rules instead of guessing an on state.
+      await runResolution({ trigger: "config_value_unset" });
+      return;
+    }
+    lastResolution = { enabled: value, cause: "user" };
+    // Same enabled state: no gate transition, so do not bump the generation or
+    // rewrite a migration/default cause just because a form descriptor refreshed.
+    if (currentGate && currentGate.enabled === value) return;
+    await publishGate(value, "user");
+  };
+  const runResolution = async ({ trigger = "startup", services = null } = {}) => {
+    if (disposed) return null;
+    if (initInFlight) return initInFlight;
+    let rerunForSettingsEvent = false;
+    initInFlight = (async () => {
+      let settings = services?.settings ?? serviceFromCtx("settings");
+      let configEditor = services?.configEditor ?? serviceFromCtx("configEditor");
+      if ((!settings || !configEditor) && pendingServices) {
+        settings = settings ?? pendingServices.settings;
+        configEditor = configEditor ?? pendingServices.configEditor;
+        pendingServices = null;
+      }
+      resolutionServices = { settings, configEditor };
+      let result;
+      try {
+        result = await resolveInitialGate({
+          settings,
+          configEditor,
+          ownEntryId: PLUGIN_ENTRY_ID,
+          paramsFile: parametersFile,
+          legacyConfirm: () => confirmLegacyParametersFile({ paths, params, paramsFile: parametersFile }),
+        });
+      } catch {
+        result = { enabled: false, cause: "settings_layers_unreadable" };
+      }
+      if (disposed) return result;
+      gateDecided = isDefinitiveGateCause(result.cause);
+      if (pendingSettingsEvent) {
+        pendingSettingsEvent = false;
+        if (gateDecided) {
+          // Apply the newest Host value before publishing, so an event that
+          // arrived while the initial decision was in flight cannot make the
+          // gate open (or close) on a stale value first.
+          const latest = readConfiguredEnabled();
+          if (latest !== null && latest !== (result.enabled === true)) {
+            result = { enabled: latest, cause: "user" };
+          }
+        } else {
+          rerunForSettingsEvent = true;
+        }
+      }
+      lastResolution = result;
+      await publishGate(gateDecided && result.enabled === true, result.cause);
+      return result;
+    })();
+    try {
+      return await initInFlight;
+    } finally {
+      initInFlight = null;
+      if (!disposed) {
+        if (pendingServices && !gateDecided) {
+          const next = pendingServices;
+          pendingServices = null;
+          queueMicrotask(() => { void runResolution({ trigger: "services_ready", services: next }); });
+        } else {
+          pendingServices = null;
+          if (gateDecided && pendingSettingsEvent) {
+            pendingSettingsEvent = false;
+            queueMicrotask(() => { void applyLatestConfigValue(); });
+          } else if (!gateDecided && (rerunForSettingsEvent || pendingSettingsEvent)) {
+            pendingSettingsEvent = false;
+            queueMicrotask(() => { void runResolution({ trigger: "settings_event" }); });
+          } else if (!gateDecided && engineReady && !engineRetryUsed
+            && lastResolution?.cause === "legacy_params_unconfirmed") {
+            engineRetryUsed = true;
+            queueMicrotask(() => { void runResolution({ trigger: "engine_ready" }); });
+          }
+        }
+      }
+    }
+  };
+  const maybeRetryForEngine = () => {
+    if (disposed || !engineReady || engineRetryUsed || gateDecided || initInFlight) return;
+    if (lastResolution?.cause !== "legacy_params_unconfirmed") return;
+    engineRetryUsed = true;
+    void runResolution({ trigger: "engine_ready" });
+  };
+  const onDocumentUpdated = (ns) => {
+    if (disposed) return;
+    if (typeof ns !== "string" || ns !== PLUGIN_ENTRY_ID) return;
+    if (initInFlight) {
+      pendingSettingsEvent = true;
+      return;
+    }
+    if (!gateDecided) {
+      // Fail-closed or not yet decided: recompute from the official layers;
+      // a settings notification alone never opens the gate.
+      void runResolution({ trigger: "settings_event" });
+      return;
+    }
+    // After a real decision, the Host's committed volatile value is the
+    // authority; nothing here opens the gate from local UI state.
+    void applyLatestConfigValue();
+  };
+  ctx.on("settings/document-updated", onDocumentUpdated);
+  const onServicesReady = (scope) => {
+    if (disposed) return;
+    const nextServices = {
+      settings: serviceFromScope(scope, "settings"),
+      configEditor: serviceFromScope(scope, "configEditor"),
+    };
+    const sameServices = resolutionServices
+      && resolutionServices.settings === nextServices.settings
+      && resolutionServices.configEditor === nextServices.configEditor;
+    if (initInFlight) {
+      // The same service objects already used by the in-flight attempt need
+      // no second judgment; only newly available/replaced services do.
+      if (!sameServices) pendingServices = nextServices;
+      return;
+    }
+    if (gateDecided) return;
+    if (sameServices && lastResolution) return;
+    void runResolution({ trigger: "services_ready", services: nextServices });
+  };
+  if (typeof ctx.inject === "function") {
+    try {
+      ctx.inject(["settings", "configEditor"], onServicesReady);
+    } catch { /* initial attempt below fails closed */ }
+  }
+  // Never start enabled: the first decision is asynchronous and publishes a
+  // new generation through setOriginalsState only after it is confirmed.
+  void runResolution({ trigger: "startup" });
 
   // A new entered agent/session is ready for initialization here; the event is
   // awaited before creation resolves, so refreshing the existing managed block
@@ -308,4 +660,7 @@ export function apply(ctx, config = {}) {
   ctx.on("agent/disposed", (payload) => { emitSessionSummary(payload?.agent?.id); });
 }
 
-export default { name, apply };
+// DSH's loader unwraps `exports.default ?? exports`, so Config must also be on
+// this default export object to be seen by the host; the named export stays
+// for component tests and direct importers.
+export default { name, Config, apply };

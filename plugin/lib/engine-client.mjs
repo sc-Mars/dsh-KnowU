@@ -758,6 +758,42 @@ export async function callInternalRetrievalQuery({ paths, params, sessionId, bod
   return response.json.data;
 }
 
+const INTERNAL_LOG_LAYER_PATHS = new Set([
+  "/internal/log-layer/status",
+  "/internal/log-layer/sync",
+  "/internal/log-layer/purge-session",
+]);
+
+// Internal log-layer routes (status/sync/purge-session). Loopback only, internal
+// file token in x-knowu-internal, timeout from engine.request_timeout_ms. Returns
+// only the structured `data` payload; transport details never leak to callers
+// and raw-original text is never logged here.
+export async function callInternalLogLayer({ paths, params, requestPath, payload = {} }) {
+  if (!INTERNAL_LOG_LAYER_PATHS.has(requestPath)) {
+    throw Object.assign(new Error("unsupported internal log-layer route"), { code: "invalid_request_path" });
+  }
+  const port = readPortFile(paths.portFile);
+  const token = readInternalToken(paths.tokenFile);
+  if (!token) throw Object.assign(new Error("internal token missing"), { code: "internal_auth_missing" });
+  const response = await httpJson({
+    port,
+    method: "POST",
+    requestPath,
+    timeoutMs: params.get("engine.request_timeout_ms"),
+    headers: { "x-knowu-internal": token },
+    payload,
+  });
+  if (response.status !== 200 || !response.json?.ok) {
+    const code = response.json?.error?.code || "engine_request_failed";
+    throw Object.assign(new Error(response.json?.error?.message || `HTTP ${response.status}`), {
+      code,
+      status: response.status,
+      details: response.json?.error?.details || {},
+    });
+  }
+  return response.json.data ?? null;
+}
+
 export async function callInternalModel({ paths, params, requestPath, payload = {} }) {
   const port = readPortFile(paths.portFile);
   let token;

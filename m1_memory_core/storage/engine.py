@@ -40,6 +40,7 @@ from .operations import (
     RefreshSnapshotParamsOp,
     RelatedCreateOp,
     RelatedDeltaOp,
+    RetrievalPLinkOp,
     RelationMergeOp,
     RelationOpRecordOp,
     RelationOpAppendOp,
@@ -72,6 +73,7 @@ from .write_edges import (
     handle_structural_create,
     handle_supersede_create,
 )
+from .write_p_links import handle_retrieval_p_link
 from .write_feedback import (
     FeedbackLedgerStore,
     handle_feedback_apply,
@@ -122,6 +124,7 @@ _HANDLERS = {
     NodeRestoreOp: handle_node_restore,
     RelatedCreateOp: handle_related_create,
     RelatedDeltaOp: handle_related_delta,
+    RetrievalPLinkOp: handle_retrieval_p_link,
     StructuralCreateOp: handle_structural_create,
     SupersedeCreateOp: handle_supersede_create,
     EdgeArchiveOp: handle_edge_archive,

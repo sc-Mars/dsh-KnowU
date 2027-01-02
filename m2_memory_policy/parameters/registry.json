@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "registry_id": "KU-M2-PARAM-REGISTRY",
-  "registry_version": "1.1.0",
+  "registry_version": "1.2.0",
   "owner": "m2_memory_policy",
   "status": "active",
   "updated_at": "2027-01-01",
@@ -83,7 +83,7 @@
         "node.scope.max_chars",
         "scene.cross_scene_weight_factor"
       ],
-      "active_keys": 237,
+      "active_keys": 238,
       "inactive_keys": [],
       "calibration_pending_keys": [],
       "reserved_v2_keys": [],
@@ -95,6 +95,14 @@
       "re_defaulted": 1,
       "re_wired": 3,
       "total": 237
+    },
+    "v5_1_2_delta": {
+      "added": 1,
+      "re_defaulted": 5,
+      "enum_changed": 2,
+      "re_described": 10,
+      "calibratable_removed": 1,
+      "total": 238
     }
   },
   "calibratable_keys": [
@@ -124,8 +132,7 @@
     "search.explore.quota_ratio",
     "anchor.max_per_session",
     "anchor.max_per_ide",
-    "anchor.max_per_global",
-    "anchor.overflow_policy"
+    "anchor.max_per_global"
   ],
   "cross_key_constraints": [
     {
@@ -3513,13 +3520,13 @@
       "key": "search.related.max_iters",
       "group": "search",
       "type": "integer",
-      "default": 20,
+      "default": 64,
       "constraints": {
         "min": 1,
         "max": 200
       },
       "contract_constraints": "1..200",
-      "description": "阻尼迭代上限",
+      "description": "带重启阻尼扩散迭代上限：出厂默认固定为 64，不按运行参数派生；允许范围 1..200，hot 可调、显式覆盖优先。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
@@ -4114,7 +4121,7 @@
       "default": true,
       "constraints": {},
       "contract_constraints": "true|false",
-      "description": "T10 抽词回写独立开关，默认开无影子",
+      "description": "T10 抽词回写总开关（长期口径）：默认开；开启后命中即建/复用词节点并经受控 P 入口写普通 related 边；关闭后首轮与完整档都不写，查询结果照常返回；hot、可覆盖。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
@@ -4131,7 +4138,7 @@
       "default": true,
       "constraints": {},
       "contract_constraints": "true|false",
-      "description": "M-160 暂定：T10 首轮也运行",
+      "description": "T10 首轮回写开关（长期口径）：默认开、首轮也运行；关闭仅停首轮回写，完整档仍运行；hot、可覆盖。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
@@ -4219,14 +4226,15 @@
       "key": "concept.promote_edge_type",
       "group": "concept",
       "type": "enum",
-      "default": "none",
+      "default": "related",
       "constraints": {
         "enum": [
+          "related",
           "none"
         ]
       },
-      "contract_constraints": "enum(none)",
-      "description": "M-158 钩子；v5.1 仅允许 none，不自动写边",
+      "contract_constraints": "enum(related,none)",
+      "description": "概念升格连边形态：related=用普通 related 边连接普通上位节点（出包默认）；none=关闭写边（照常升格节点/阈值/证据/操作记录，不写连接边）；非法值拒绝；hot、可覆盖。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
@@ -4243,7 +4251,7 @@
       "default": false,
       "constraints": {},
       "contract_constraints": "true|false",
-      "description": "原始日志层捕获，默认 false；开启需用户书面确认",
+      "description": "已退役（deprecated）：仅作 v5.1.1 显式关闭的迁移输入，不再参与 DSH 原文日志层运行时判定；新开关在 DSH 插件设置页。默认值保持 false，仅保留参数文件加载兼容。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
@@ -4471,13 +4479,13 @@
       "key": "anchor.max_per_session",
       "group": "anchor",
       "type": "integer",
-      "default": 16,
+      "default": 256,
       "constraints": {
         "min": 1,
         "max": 1000
       },
       "contract_constraints": "1..1000",
-      "description": "会话层上限暂定初值（待用户确认）",
+      "description": "会话层锚点容量上限（默认 256）。hot、可覆盖；修改默认或降低容量只治理其后新建，不在启动、升级或迁移时清理/归档既有锚点。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
@@ -4491,13 +4499,13 @@
       "key": "anchor.max_per_ide",
       "group": "anchor",
       "type": "integer",
-      "default": 64,
+      "default": 16,
       "constraints": {
         "min": 1,
         "max": 10000
       },
       "contract_constraints": "1..10000",
-      "description": "IDE 层上限暂定初值（待用户确认）",
+      "description": "IDE 层（DSH profile 域）锚点容量上限（默认 16）。hot、可覆盖；修改默认或降低容量只治理其后新建，不在启动、升级或迁移时清理/归档既有锚点。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
@@ -4511,13 +4519,13 @@
       "key": "anchor.max_per_global",
       "group": "anchor",
       "type": "integer",
-      "default": 256,
+      "default": 8,
       "constraints": {
         "min": 1,
         "max": 100000
       },
       "contract_constraints": "1..100000",
-      "description": "全局层上限暂定初值（待用户确认）",
+      "description": "全局层锚点容量上限（默认 8）。hot、可覆盖；修改默认或降低容量只治理其后新建，不在启动、升级或迁移时清理/归档既有锚点。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
@@ -4537,7 +4545,7 @@
         "max": 10000
       },
       "contract_constraints": "1..10000",
-      "description": "每场景每日创建上限",
+      "description": "全库每日新建锚点告警阈值（场景/会话/IDE/全局合计）：按 UTC 自然日统计全库四类锚点实际新建成功数，超过只追加告警不拒绝；默认 50。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
@@ -4554,19 +4562,35 @@
       "default": "archive_lru",
       "constraints": {
         "enum": [
-          "archive_lru",
-          "reject_new"
+          "archive_lru"
         ]
       },
-      "contract_constraints": "enum(archive_lru,reject_new)",
-      "description": "超限策略暂定 archive_lru（零删除可恢复），待用户确认",
+      "contract_constraints": "enum(archive_lru)",
+      "description": "超限唯一策略 archive_lru：只归档同层最久未激活的 active 锚点（置 archived，零删除、可恢复）；reject_new 已停用，不再作为可选值（旧显式配置仅作迁移输入由设置迁移处理，新写拒绝）。",
       "reloadable": "hot",
       "status": "initial",
       "v1_active": true,
       "overridable": true,
       "owner": "m2_memory_policy",
       "origin": "v5.1-spec",
-      "calibratable": true,
+      "calibratable": false,
+      "wired": true
+    },
+    {
+      "key": "anchor.host_auto_create_enabled",
+      "group": "anchor",
+      "type": "boolean",
+      "default": true,
+      "constraints": {},
+      "contract_constraints": "true|false",
+      "description": "IDE/全局锚点自动创建开关（kill switch）：默认 true；false 只停 IDE/全局新建、不删除已有锚点，session/scene 锚点不受影响；hot、可覆盖。",
+      "reloadable": "hot",
+      "status": "initial",
+      "v1_active": true,
+      "overridable": true,
+      "owner": "m2_memory_policy",
+      "origin": "v5.1.2-spec",
+      "calibratable": false,
       "wired": true
     },
     {

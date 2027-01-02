@@ -4,11 +4,24 @@ No storage access happens here: callers pass active related edge views (with cur
 U/A/P values), optional exposure counters and optional attribution paths; the planner
 returns deterministic actions and ledger entries. Magnitudes, caps, edge limit and
 attribution decay are read from the injected PolicyParams (resolved from the registry).
+
+Receipt-only observability (v5.1.2 E4): ``receipt_channel_deltas`` mirrors
+``channel_deltas`` with additive inline ``weight_before``/``weight_after``/``weight_cap``/
+``weight_saturated``/``weight_delta`` computed from the same planning state, and
+``not_effective_reasons`` maps a real-path reason to its subjects:
+  * edge ids: ``at_cap``, ``weight_saturated``, ``max_edges_per_update``, ``zero_magnitude``;
+  * node ids: ``no_incident_edges`` (action-source nodes with no active related edge),
+    ``no_used_nodes`` (recorded non-used nodes when neither used nodes nor path credit exist);
+  * path indexes: ``no_path_credit`` (submitted attribution paths that credited no edge).
+``channel_deltas`` itself stays the ledger payload, byte-for-byte unchanged; none of the
+receipt-only fields are written to feedback_events or used by replay/g_t/weight formulas.
 """
 
 from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
+
+from m1_memory_core.storage import compose_related_weight
 
 from .tiers import (
     TIER_CHANNELS,
@@ -198,6 +211,17 @@ def _normalize_paths(
             }
         )
     return accepted, skipped
+
+
+def _compose_edge_weight(u: float, a: float, p: float, params: Any) -> float:
+    """Read-only related-edge weight used for receipt observability.
+
+    The formula itself stays owned by M1 (``compose_related_weight``); nothing computed
+    here is written to the ledger or to an edge snapshot.
+    """
+
+    edge_params = params.edge_compose_params() if hasattr(params, "edge_compose_params") else params
+    return float(compose_related_weight(float(u), float(a), float(p), edge_params))
 
 
 def plan_feedback(
@@ -489,6 +513,83 @@ def plan_feedback(
     strengthened_edges = {a["edge_id"] for a in applied_actions if a["direction"] == "+"}
     weakened_edges = {a["edge_id"] for a in applied_actions if a["direction"] == "-"}
 
+    # ------------------------------------------------------------------ receipt-only observability
+    # Additive response fields computed inline from the real planning path. ``channel_deltas``
+    # above stays byte-for-byte the ledger payload; these copies never reach feedback_events.
+    weight_cap = float(params.w_cap)
+    weight_tolerance = 1e-12
+    weight_state = {edge_id: dict(values) for edge_id, values in initial_state.items()}
+    receipt_channel_deltas: list[dict[str, Any]] = []
+    for entry in channel_deltas:
+        edge_id = entry["edge_id"]
+        channel = entry["channel"]
+        state = weight_state[edge_id]
+        weight_before = _compose_edge_weight(state["U"], state["A"], state["P"], params)
+        if entry["applied"]:
+            state[channel] = float(entry["after"])
+        weight_after = _compose_edge_weight(state["U"], state["A"], state["P"], params)
+        weight_delta = weight_after - weight_before
+        weight_saturated = bool(
+            entry["applied"]
+            and entry["direction"] == "+"
+            and weight_before >= weight_cap - weight_tolerance
+            and weight_after >= weight_cap - weight_tolerance
+            and weight_delta <= weight_tolerance
+        )
+        receipt_channel_deltas.append(
+            {
+                **entry,
+                "weight_before": weight_before,
+                "weight_after": weight_after,
+                "weight_cap": weight_cap,
+                "weight_saturated": weight_saturated,
+                "weight_delta": weight_delta,
+            }
+        )
+
+    reasons: dict[str, list[Any]] = {}
+
+    def _reason(name: str, subject: Any) -> None:
+        bucket = reasons.setdefault(name, [])
+        if subject not in bucket:
+            bucket.append(subject)
+
+    for entry in receipt_channel_deltas:
+        if entry["weight_saturated"]:
+            _reason("weight_saturated", entry["edge_id"])
+    for entry in channel_deltas:
+        if entry["applied"]:
+            continue
+        skipped_reason = entry.get("skipped_reason")
+        if isinstance(skipped_reason, str) and skipped_reason:
+            _reason(skipped_reason, entry["edge_id"])
+    for item in skipped_edges:
+        _reason(item["reason"], item["edge_id"])
+
+    # Nodes that were real action sources for this event but have no active related edge.
+    source_nodes: set[str] = set(rejected_all)
+    if tier in ("T1", "T2", "T3", "T4"):
+        source_nodes.update(explicit_nodes)
+    for node in sorted(source_nodes):
+        if not incident.get(node):
+            _reason("no_incident_edges", node)
+
+    if tier in ("T2", "T3", "T4") and not explicit_nodes:
+        path_credit_available = bool(accepted_paths and applied_direction == "+")
+        if not path_credit_available:
+            # No explicit used node and no attributable path: record the non-credited nodes
+            # carried by the event (may be empty when the event named no node at all).
+            reasons["no_used_nodes"] = sorted(set(unused_eff) | rejected_eff_set)
+        if paths and applied_direction == "+" and not positive_credit_by_edge:
+            reasons["no_path_credit"] = sorted(
+                {
+                    skipped["path_index"]
+                    for skipped in skipped_paths
+                    if isinstance(skipped.get("path_index"), int)
+                }
+            )
+    not_effective_reasons = {key: sorted(value) for key, value in sorted(reasons.items())}
+
     supersede_candidates: list[str] = []
     correction_required = False
     if tier == "T1":
@@ -568,6 +669,8 @@ def plan_feedback(
         "label": resolved["label"],
         "actions": applied_actions,
         "channel_deltas": channel_deltas,
+        "receipt_channel_deltas": receipt_channel_deltas,
+        "not_effective_reasons": not_effective_reasons,
         "exposure_updates": exposure_updates,
         "attribution": attribution,
         "skipped": skipped_edges,

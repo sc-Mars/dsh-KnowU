@@ -5,9 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { envCaller } from "../../bin/knowu-mcp.mjs";
 import { callerFromExec, callerHeaders, encodeCallerContext } from "../../plugin/lib/caller-context.mjs";
+import { hostIdentityFromProfileDir } from "../../plugin/lib/host-identity.mjs";
 import { createToolBridge, publicToolName } from "../../plugin/lib/tool-bridge.mjs";
-import { rmrf, writeFile } from "./helpers.mjs";
+import { REPO_ROOT, rmrf, writeFile } from "./helpers.mjs";
 
 function decodeCallerHeader(value) {
   return JSON.parse(Buffer.from(String(value), "base64url").toString("utf8"));
@@ -155,6 +157,65 @@ test("caller context encodes trusted identity and requires agent/session/workspa
   assert.equal(decodeCallerHeader(headers["x-knowu-caller-context"]).session_id, "session-1");
 });
 
+test("caller context additive host identity: v=1 with valid host, omitted for missing/half/invalid", () => {
+  const base = { agentId: "agent-1", sessionId: "session-1", workspaceRoots: ["D:\\Work\\项目"] };
+  const withHost = decodeCallerHeader(encodeCallerContext({
+    ...base,
+    hostKind: " DSH ",
+    hostInstance: " 00A37488931E1C48 ",
+  }));
+  assert.equal(withHost.v, 1);
+  assert.equal(withHost.agent_id, "agent-1");
+  assert.equal(withHost.host_kind, "dsh");
+  assert.equal(withHost.host_instance, "00a37488931e1c48");
+  for (const variant of [
+    {},
+    { hostKind: "dsh" },
+    { hostInstance: "00a37488931e1c48" },
+    { hostKind: "D!", hostInstance: "00a37488931e1c48" },
+    { hostKind: "dsh", hostInstance: "not-hex" },
+    { hostKind: 123, hostInstance: "00a37488931e1c48" },
+  ]) {
+    const decoded = decodeCallerHeader(encodeCallerContext({ ...base, ...variant }));
+    assert.equal(decoded.v, 1);
+    assert.equal("host_kind" in decoded, false);
+    assert.equal("host_instance" in decoded, false);
+  }
+});
+
+test("stdio proxy envCaller reads optional host env only when both variables are valid", () => {
+  const baseEnv = {
+    KNOWU_CALLER_WORKSPACE: "D:\\Work\\Demo",
+    KNOWU_CALLER_SESSION: "env-session",
+  };
+  const withHost = envCaller({
+    ...baseEnv,
+    KNOWU_CALLER_HOST_KIND: " DSH ",
+    KNOWU_CALLER_HOST_INSTANCE: "00A37488931E1C48",
+  });
+  assert.ok(withHost);
+  assert.equal(withHost.hostKind, "dsh");
+  assert.equal(withHost.hostInstance, "00a37488931e1c48");
+  const decoded = decodeCallerHeader(encodeCallerContext(withHost));
+  assert.equal(decoded.v, 1);
+  assert.equal(decoded.host_kind, "dsh");
+  assert.equal(decoded.host_instance, "00a37488931e1c48");
+  for (const variant of [
+    { KNOWU_CALLER_HOST_KIND: "dsh" },
+    { KNOWU_CALLER_HOST_INSTANCE: "00a37488931e1c48" },
+    { KNOWU_CALLER_HOST_KIND: "D!", KNOWU_CALLER_HOST_INSTANCE: "00a37488931e1c48" },
+    { KNOWU_CALLER_HOST_KIND: "dsh", KNOWU_CALLER_HOST_INSTANCE: "xyz" },
+  ]) {
+    const caller = envCaller({ ...baseEnv, ...variant });
+    assert.ok(caller);
+    assert.equal("hostKind" in caller, false);
+    assert.equal("hostInstance" in caller, false);
+    const header = decodeCallerHeader(encodeCallerContext(caller));
+    assert.equal("host_kind" in header, false);
+    assert.equal("host_instance" in header, false);
+  }
+});
+
 test("tool bridge registers MCP catalog as host tools and forwards per-call caller context", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "knowu-tool-bridge-"));
   const server = await startFakeMcp();
@@ -207,5 +268,63 @@ test("tool bridge registers MCP catalog as host tools and forwards per-call call
   } finally {
     await server.close();
     rmrf(root);
+  }
+});
+
+test("tool bridge attaches host identity only from a non-temp paths.profileDir; model caller/host args cannot override it", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "knowu-tool-bridge-host-"));
+  const profileRoot = path.join(REPO_ROOT, ".knowu-test-workspaces", `a2-tool-bridge-${process.pid}-${Date.now()}`);
+  const profileDir = path.join(profileRoot, "profiles", "desktop");
+  fs.mkdirSync(profileDir, { recursive: true });
+  const tempProfile = fs.mkdtempSync(path.join(os.tmpdir(), "knowu-a2-tool-temp-"));
+  const server = await startFakeMcp();
+  let secondServer = null;
+  try {
+    const paths = { ...makePaths(root, server.port), profileDir };
+    const { ctx, registered } = makeToolsStub();
+    const bridge = createToolBridge({ ctx, paths, serverName: "knowu", sessionId: "fallback-session" });
+    assert.equal(await bridge.ensureRegistered(), true);
+    const definition = registered.get("mcp__knowu__query_memory");
+    const expected = hostIdentityFromProfileDir(profileDir);
+    assert.ok(expected, "non-temp profileDir must produce a host identity");
+    const forged = { host_kind: "evil", host_instance: "f".repeat(16) };
+    const result = await definition.execute(
+      { query: "自动场景", caller: forged, ...forged },
+      { agent: { id: "agent-1", session: { id: "session-1", header: { cwd: "D:\\Work\\Demo" } } } },
+    );
+    assert.equal(result.scene_id, "scene-1");
+    const call = server.requests.find((item) => item.message.method === "tools/call");
+    // Model-controlled arguments are forwarded untouched and never become caller facts.
+    assert.deepEqual(call.message.params.arguments, { query: "自动场景", caller: forged, ...forged });
+    const context = decodeCallerHeader(call.headers["x-knowu-caller-context"]);
+    assert.equal(context.v, 1);
+    assert.equal(context.host_kind, "dsh");
+    assert.equal(context.host_instance, expected.hostInstance);
+    assert.notEqual(context.host_instance, forged.host_instance);
+    bridge.dispose();
+
+    // temp profileDir -> no host identity in the header, even when the model lies.
+    secondServer = await startFakeMcp();
+    const tempPaths = { ...makePaths(root, secondServer.port), profileDir: tempProfile };
+    const stub = makeToolsStub();
+    const tempBridge = createToolBridge({ ctx: stub.ctx, paths: tempPaths, serverName: "knowu", sessionId: "fallback-session" });
+    assert.equal(await tempBridge.ensureRegistered(), true);
+    const tempDefinition = stub.registered.get("mcp__knowu__query_memory");
+    await tempDefinition.execute(
+      { query: "x", host_kind: "dsh", host_instance: "00a37488931e1c48" },
+      { agent: { id: "agent-1", session: { id: "session-1", header: { cwd: "D:\\Work\\Demo" } } } },
+    );
+    const tempCall = secondServer.requests.find((item) => item.message.method === "tools/call");
+    const tempContext = decodeCallerHeader(tempCall.headers["x-knowu-caller-context"]);
+    assert.equal(tempContext.v, 1);
+    assert.equal("host_kind" in tempContext, false);
+    assert.equal("host_instance" in tempContext, false);
+    tempBridge.dispose();
+  } finally {
+    if (secondServer) await secondServer.close();
+    await server.close();
+    rmrf(root);
+    rmrf(profileRoot);
+    rmrf(tempProfile);
   }
 });

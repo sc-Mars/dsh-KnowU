@@ -1,8 +1,9 @@
 // Trusted caller-context encoding shared by the DSH plugin bridge and the stdio proxy.
 // The context is produced only by host adapter code from host-owned session facts
 // (never from model tool arguments or user messages).
+import { normalizeHostIdentity } from "./host-identity.mjs";
 
-export function encodeCallerContext({ agentId, sessionId, workspaceRoots, currentWorkspace, turnId } = {}) {
+export function encodeCallerContext({ agentId, sessionId, workspaceRoots, currentWorkspace, turnId, hostKind, hostInstance } = {}) {
   if (typeof agentId !== "string" || !agentId.trim()) return null;
   if (typeof sessionId !== "string" || !sessionId.trim()) return null;
   const roots = Array.isArray(workspaceRoots)
@@ -18,6 +19,13 @@ export function encodeCallerContext({ agentId, sessionId, workspaceRoots, curren
     current_workspace: current,
   };
   if (Number.isInteger(turnId) && turnId >= 0) payload.turn_id = turnId;
+  // Additive (still v=1): host_kind/host_instance only when the trusted host
+  // supplied a complete, well-formed host identity; otherwise omitted (no host).
+  const host = normalizeHostIdentity(hostKind, hostInstance);
+  if (host) {
+    payload.host_kind = host.hostKind;
+    payload.host_instance = host.hostInstance;
+  }
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 }
 

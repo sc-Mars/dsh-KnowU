@@ -35,6 +35,24 @@ _INTERNAL_ROUTES = (
     ("POST", "/internal/status", {}),
     ("POST", "/internal/retrieval/query", {"scene_id": "main", "query": "正文"}),
     ("POST", "/internal/feedback/record", {"scene_id": "main", "used": ["node:1"]}),
+    ("POST", "/internal/log-layer/status", {}),
+    (
+        "POST",
+        "/internal/log-layer/sync",
+        {
+            "schema_version": 1,
+            "host": "dsh",
+            "generation": 0,
+            "session": "s",
+            "cwd": "x",
+            "turns": [],
+        },
+    ),
+    (
+        "POST",
+        "/internal/log-layer/purge-session",
+        {"schema_version": 1, "host": "dsh", "session": "s"},
+    ),
 )
 
 
@@ -218,6 +236,48 @@ class InternalHttpTests(unittest.TestCase):
         self.assertEqual(missing.payload["error"]["code"], "route_not_found")
         public_missing = self._post("/health", {}, method="POST")
         self.assertEqual(public_missing.status, 405)
+
+    def test_log_layer_routes_are_internal_only_and_structured_before_wiring(self):
+        table = {route["path"]: route for route in self.app.route_table()}
+        expected = {
+            "/internal/log-layer/status": "read-only",
+            "/internal/log-layer/sync": "controlled-write",
+            "/internal/log-layer/purge-session": "controlled-write",
+        }
+        for path, tier in expected.items():
+            with self.subTest(path=path):
+                self.assertEqual(table[path]["method"], "POST")
+                self.assertEqual(table[path]["auth"], "internal")
+                self.assertEqual(table[path]["tier"], tier)
+        # The fake facade here has no W1 log-layer methods: with a valid token the
+        # routes must still answer with a structured 503, never a stack/500.
+        valid_payloads = {
+            "/internal/log-layer/status": {},
+            "/internal/log-layer/sync": {
+                "schema_version": 1,
+                "host": "dsh",
+                "generation": 0,
+                "session": "s",
+                "cwd": "x",
+                "turns": [{"turn": "1", "pointers": []}],
+            },
+            "/internal/log-layer/purge-session": {
+                "schema_version": 1,
+                "host": "dsh",
+                "session": "s",
+            },
+        }
+        for path in expected:
+            with self.subTest(path=path, case="unwired"):
+                response = self._post(path, valid_payloads[path], token=self.token)
+                self.assertEqual(response.status, 503)
+                body = response.payload
+                self.assertFalse(body["ok"])
+                self.assertEqual(body["error"]["code"], "log_layer_unavailable")
+                text = response.body.decode("utf-8")
+                self.assertNotIn("Traceback", text)
+                self.assertNotIn(self.token, text)
+                self.assertNotIn(str(self.root), text)
 
 
 class PublicEndpointTests(unittest.TestCase):

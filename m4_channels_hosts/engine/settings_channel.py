@@ -31,6 +31,21 @@ _DANGEROUS_EXACT = {
 }
 _DANGEROUS_SUBSTRINGS = ("capture", "verify_host", "fail_open", ".enabled")
 
+# v5.1.2: retired keys stay readable through settings_get/settings_history but
+# are hidden from settings_list and accept no write/confirm/reset.  The DSH
+# original-log switch moved to the DSH plugin settings page
+# (Config.dshSourceLogEnabled); this channel never maps or dual-writes to it.
+_DEPRECATED_KEYS: dict[str, dict[str, str]] = {
+    "capture.log_layer": {
+        "replacement": "DSH 插件设置页 → KnowU → DSH 会话原文检索（dshSourceLogEnabled）",
+        "message": (
+            "capture.log_layer 已退役：不再控制 DSH 原文采集，仅作 v5.1.1 显式关闭的迁移输入；"
+            "新开关在 DSH 插件设置页的「DSH 会话原文检索」（dshSourceLogEnabled），"
+            "本通道只读回显，不写入、不映射、不双写。"
+        ),
+    }
+}
+
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -51,6 +66,32 @@ def _requires_confirmation(key: str) -> bool:
     if key in _DANGEROUS_EXACT:
         return True
     return any(part in key for part in _DANGEROUS_SUBSTRINGS)
+
+
+def _deprecation(key: str, spec: Mapping[str, Any]) -> dict[str, str] | None:
+    """Return deprecation metadata for retired setting keys (None if active)."""
+
+    meta = _DEPRECATED_KEYS.get(key)
+    if meta is not None:
+        return meta
+    if spec.get("deprecated"):
+        return {
+            "replacement": str(spec.get("replacement") or "无替代开关"),
+            "message": str(
+                spec.get("deprecated_message")
+                or spec.get("description")
+                or f"设置键 {key} 已弃用"
+            ),
+        }
+    return None
+
+
+def _migration_error(exc: Exception) -> dict[str, str]:
+    if isinstance(exc, ToolError):
+        return {"code": exc.code, "message": exc.message}
+    if isinstance(exc, ParameterError):
+        return {"code": exc.code, "message": str(exc)}
+    return {"code": "SETTINGS_MIGRATION_FAILED", "message": f"{type(exc).__name__}: {exc}"}
 
 
 class SettingsService:
@@ -103,6 +144,20 @@ class SettingsService:
 
     @staticmethod
     def _validate_candidate(path: Path, overrides: Mapping[str, Any]) -> None:
+        # Load-time compatibility (ParameterStore normalizes a legacy on-disk
+        # reject_new to archive_lru in memory) must NOT make reject_new a valid
+        # NEW write.  The retired hard-reject policy is rejected here explicitly
+        # so set/confirm/reset-to-previous all surface SETTINGS_INVALID_VALUE.
+        if overrides.get("anchor.overflow_policy") == "reject_new":
+            raise ToolError(
+                "SETTINGS_INVALID_VALUE",
+                "anchor.overflow_policy 不再接受新写入 reject_new：新值只能是 archive_lru（仅旧文件加载时兼容归一）",
+                details={
+                    "key": "anchor.overflow_policy",
+                    "expected": "archive_lru",
+                    "actual": "reject_new",
+                },
+            )
         document = {"schema_version": 1, "overrides": dict(overrides)}
         candidate = path.parent / f".knowu.tmp.params.{os.getpid()}.{secrets.token_hex(4)}"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -128,7 +183,12 @@ class SettingsService:
             except OSError:
                 pass
 
-    def _atomic_write_overrides(self, document: Mapping[str, Any]) -> list[str]:
+    def _atomic_write_overrides(
+        self,
+        document: Mapping[str, Any],
+        *,
+        backups_out: list[str] | None = None,
+    ) -> list[str]:
         path = self.overrides_path
         if path is None:
             raise ToolError("SETTINGS_FILE_INVALID", "当前参数源没有外置覆盖文件路径，无法写入设置")
@@ -142,6 +202,8 @@ class SettingsService:
                 counter += 1
             backup.write_bytes(path.read_bytes())
             backups.append(str(backup))
+            if backups_out is not None:
+                backups_out.append(str(backup))
         payload = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         fd, temp_name = tempfile.mkstemp(prefix=f".knowu.tmp.{path.name}.", dir=str(path.parent))
         try:
@@ -171,12 +233,13 @@ class SettingsService:
 
     def _item(self, key: str) -> dict[str, Any]:
         spec = self._specs[key]
+        deprecation = _deprecation(key, spec)
         sensitive = _is_sensitive(key)
         current = self._current(key)
         if sensitive and current is not None:
             current = "***"
         constraints = spec.get("constraints") or {}
-        return {
+        item = {
             "key": key,
             "type": spec["type"],
             "default": "***" if sensitive else spec["default"],
@@ -194,10 +257,43 @@ class SettingsService:
             "confirm_required": _requires_confirmation(key),
             "sensitive": sensitive,
             "source": self._parameters.source_path or "registry-default",
+            "deprecated": deprecation is not None,
         }
+        if deprecation is not None:
+            # Retired keys are read-only echoes: never advertise a writable channel.
+            item["writable_by"] = None
+            item["overridable"] = False
+            item["access"] = "read-only"
+            item["confirm_required"] = False
+            item["deprecated_message"] = deprecation["message"]
+            item["replacement"] = deprecation["replacement"]
+        return item
+
+    def _reject_if_deprecated(
+        self, key: Any, spec: Mapping[str, Any], *, operation: str
+    ) -> None:
+        if not isinstance(key, str):
+            return
+        deprecation = _deprecation(key, spec)
+        if deprecation is None:
+            return
+        raise ToolError(
+            "SETTINGS_KEY_DEPRECATED",
+            (
+                f"设置键 {key} 已退役，{operation}被拒绝（零写入、未签发确认令牌）："
+                f"{deprecation['message']} 请改用 {deprecation['replacement']}。"
+            ),
+            details={
+                "key": key,
+                "deprecated": True,
+                "replacement": deprecation["replacement"],
+                "writable": False,
+            },
+        )
 
     def _apply_value(self, key: str, value: Any, *, request_id: str | None, actor: str) -> dict[str, Any]:
         spec = self._spec(key)
+        self._reject_if_deprecated(key, spec, operation="写入")
         if not spec.get("overridable"):
             raise ToolError("SETTINGS_READ_ONLY", f"设置键 {key} 不可覆盖（只读参数）")
         document = self._read_overrides_document()
@@ -272,14 +368,19 @@ class SettingsService:
 
     # ------------------------------------------------------------------ tool handlers
     def list(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        keys = [spec["key"] for spec in self._registry["keys"] if spec.get("v1_active")]
+        keys = [
+            spec["key"]
+            for spec in self._registry["keys"]
+            if spec.get("v1_active") and _deprecation(spec["key"], spec) is None
+        ]
         return {"items": [self._item(key) for key in keys], "total": len(keys)}
 
     def get(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         key = arguments.get("key")
         self._spec(key)
         assert isinstance(key, str)
-        return {"item": self._item(key), **self._item(key)}
+        item = self._item(key)
+        return {"item": item, **item}
 
     def history(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         key = arguments.get("key")
@@ -310,6 +411,9 @@ class SettingsService:
         key = arguments.get("key")
         spec = self._spec(key)
         assert isinstance(key, str)
+        # Reject retired keys BEFORE any confirmation-token logic so that no
+        # token is issued and no value file/audit entry is touched.
+        self._reject_if_deprecated(key, spec, operation="写入")
         if not spec.get("overridable"):
             raise ToolError("SETTINGS_READ_ONLY", f"设置键 {key} 不可覆盖（只读参数）")
         if "value" not in arguments:
@@ -347,6 +451,10 @@ class SettingsService:
             raise ToolError("CONFIRMATION_INVALID", "confirm_token 无效、已过期或已使用；零状态变更")
         pending = self._pending.get(token)
         assert pending is not None
+        spec = self._spec(pending["key"])
+        self._reject_if_deprecated(pending["key"], spec, operation="确认写入")
+        # NOTE: the pending token is intentionally left untouched on rejection
+        # (zero state change; no write, no new token, no consumption side effect).
         if "value" in arguments and arguments["value"] is not None and arguments["value"] != pending["value"]:
             raise ToolError("CONFIRMATION_INVALID", "value 与首次写入不一致；零状态变更")
         if arguments.get("request_id") and pending.get("request_id") and arguments["request_id"] != pending["request_id"]:
@@ -358,6 +466,7 @@ class SettingsService:
         key = arguments.get("key")
         spec = self._spec(key)
         assert isinstance(key, str)
+        self._reject_if_deprecated(key, spec, operation="重置")
         if not spec.get("overridable"):
             raise ToolError("SETTINGS_READ_ONLY", f"设置键 {key} 不可覆盖（只读参数）")
         target = arguments.get("to", "default")
@@ -398,5 +507,149 @@ class SettingsService:
             "rule_version_bumped": bool(rule_version_bump),
         }
 
+    # ------------------------------------------------------- legacy migration
+    def migrate_legacy_anchor_overflow(self) -> dict[str, Any]:
+        """Persist ``anchor.overflow_policy: reject_new -> archive_lru`` once.
 
-__all__ = ["SettingsService"]
+        Called at startup by the composition wiring (W1) only after the
+        version-level P0 parameter gate has passed.  For an override file that
+        still carries the retired value: validate the candidate (archive_lru),
+        back up the current file bytes, atomically replace the file, append an
+        audit line (``action="migrate:legacy"``, ``reason="reject_new_disabled"``)
+        and reload the ParameterStore.
+
+        - Files without the legacy override are never rewritten (byte-identical,
+          no backup, no audit).
+        - A second call (or next startup) reads archive_lru and does nothing.
+        - A failed write never raises out of startup: the ParameterStore already
+          normalizes reject_new to archive_lru in memory, the failure is
+          audited with the backup(s) created so far, and the next call retries.
+        """
+
+        key = "anchor.overflow_policy"
+        legacy_value = "reject_new"
+        replacement_value = "archive_lru"
+        path = self.overrides_path
+        base: dict[str, Any] = {
+            "ok": True,
+            "migrated": False,
+            "key": key,
+            "old": legacy_value,
+            "new": replacement_value,
+            "reason": "reject_new_disabled",
+            "action": "migrate:legacy",
+            "backups": [],
+            "warnings": [],
+        }
+        if path is None:
+            return {**base, "reason": "no_override_file_path"}
+        if not path.exists():
+            return {**base, "reason": "no_override_file"}
+        try:
+            document = self._read_overrides_document()
+        except ToolError as exc:
+            return {
+                **base,
+                "ok": False,
+                "reason": "override_file_invalid",
+                "error": {"code": exc.code, "message": exc.message},
+            }
+        overrides = dict(document["overrides"])
+        if overrides.get(key) != legacy_value:
+            return {
+                **base,
+                "reason": "no_legacy_override",
+                "effective_current": self._safe_current(key),
+            }
+
+        new_overrides = dict(overrides)
+        new_overrides[key] = replacement_value
+        backups: list[str] = []
+        try:
+            self._validate_candidate(path, new_overrides)
+            self._atomic_write_overrides(
+                {"schema_version": 1, "overrides": new_overrides},
+                backups_out=backups,
+            )
+            warnings = self._parameters.reload()
+        except Exception as exc:  # noqa: BLE001 - startup migration must not crash the engine
+            error = _migration_error(exc)
+            self._append_audit(
+                {
+                    "at": _utc_now(),
+                    "action": "migrate:legacy",
+                    "key": key,
+                    "old": legacy_value,
+                    "new": replacement_value,
+                    "reason": "reject_new_disabled",
+                    "result": "failed",
+                    "error": error,
+                    "source": "settings_channel.migrate_legacy_anchor_overflow",
+                    "backups": list(backups),
+                }
+            )
+            return {
+                **base,
+                "ok": False,
+                "reason": "write_failed",
+                "error": error,
+                "backups": list(backups),
+                "effective_current": self._safe_current(key),
+            }
+
+        self._append_audit(
+            {
+                "at": _utc_now(),
+                "action": "migrate:legacy",
+                "key": key,
+                "old": legacy_value,
+                "new": replacement_value,
+                "reason": "reject_new_disabled",
+                "result": "applied",
+                "source": "settings_channel.migrate_legacy_anchor_overflow",
+                "backups": list(backups),
+            }
+        )
+        return {
+            **base,
+            "migrated": True,
+            "effective_current": self._safe_current(key),
+            "backups": list(backups),
+            "warnings": [
+                warning.to_dict() for warning in warnings if warning.code == "PARAM_RESTART_REQUIRED"
+            ],
+        }
+
+    def _safe_current(self, key: str) -> Any:
+        try:
+            return self._current(key)
+        except ToolError:
+            return None
+
+
+def migrate_legacy_anchor_overflow(
+    settings_or_parameters: SettingsService | ParameterStore,
+    *,
+    audit_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Startup entry point for the legacy ``reject_new`` migration (W1 wiring).
+
+    Accepts either an existing :class:`SettingsService` (the preferred form in
+    ``composition/engine.py``: ``migrate_legacy_anchor_overflow(settings_service)``)
+    or a :class:`ParameterStore` plus ``audit_path``.  Never raises for file /
+    write failures; inspect ``result["ok"]`` / ``result["migrated"]``.
+    """
+
+    if isinstance(settings_or_parameters, SettingsService):
+        return settings_or_parameters.migrate_legacy_anchor_overflow()
+    if isinstance(settings_or_parameters, ParameterStore):
+        if audit_path is None:
+            raise TypeError(
+                "migrate_legacy_anchor_overflow(parameters, audit_path=...) 需要 audit_path"
+            )
+        service = SettingsService(settings_or_parameters, audit_path=audit_path)
+        return service.migrate_legacy_anchor_overflow()
+    raise TypeError("migrate_legacy_anchor_overflow 需要 SettingsService 或 ParameterStore")
+
+
+__all__ = ["SettingsService", "migrate_legacy_anchor_overflow"]

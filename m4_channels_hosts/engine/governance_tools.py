@@ -156,6 +156,7 @@ class GovernanceTools:
                     "scene_id": node.scene_id,
                     "title": node.title,
                     "body": node.body,
+                    "source_kind": node.source_kind,
                     "status": node.status,
                     "derived_status": "superseded" if node.id in superseded else None,
                 }

@@ -179,7 +179,7 @@ test("host plugin entry writes activation marker + heartbeat, registers pre-step
       assert.ok(await waitFor(() => fs.existsSync(stateFile) && fs.existsSync(readerFile)), "marker files written");
       const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
       assert.equal(state.plugin, "dsh-knowu");
-      assert.equal(state.plugin_version, "5.1.1");
+      assert.equal(state.plugin_version, "5.1.2");
       assert.equal(state.state, "active");
       assert.equal(state.host_instance_id, `dsh-${process.pid}`);
       assert.equal(state.host_pid, process.pid);

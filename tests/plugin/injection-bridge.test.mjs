@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { callMcpTool } from "../../plugin/lib/engine-client.mjs";
+import { hostIdentityFromProfileDir } from "../../plugin/lib/host-identity.mjs";
 import { createInjectionController, normalizeTitle, renderInjectionBlock, selectInjectable } from "../../plugin/lib/injection.mjs";
 import { createParams } from "../../plugin/lib/params.mjs";
 import { normalizeWorkspacePath, resolvePaths } from "../../plugin/lib/paths.mjs";
 import { readInternalToken } from "../../plugin/lib/engine-client.mjs";
 import { callerHeaders } from "../../plugin/lib/caller-context.mjs";
-import { rmrf, tempDir, writeFile } from "./helpers.mjs";
+import { REPO_ROOT, rmrf, tempDir, writeFile } from "./helpers.mjs";
 import { startEngine } from "./engine-helper.mjs";
 
 const SESSION = `dsh-${process.pid}`;
@@ -82,6 +84,83 @@ test("injection selection D-02: within-batch duplicate node id / normalized titl
   ], policy, { ids: new Map(), titles: new Map() }, 1);
   assert.deepEqual(duplicateIds.selected.map((entry) => entry.node_id), ["node:x"]);
   assert.equal(duplicateIds.deduped, 1);
+});
+
+test("term_shell layered order: injection preserves upstream substantive-first order and never re-sorts by score", async () => {
+  // v5.1.2 KU-PRD-C-6030 (T-1866): upstream retrieval already returns the
+  // stable content-tier order (substantive cards first, term_shell last).
+  // Injection may filter but must consume that same result set in that order:
+  // re-sorting by (-score, node_id) here would promote the higher-scoring
+  // shell ahead of the substantive card at max_titles=1.
+  const policy = {
+    maxTitles: 1,
+    sourceAllow: ["user_direct", "user_confirmed"],
+    anchorExclusion: true,
+    dedupeWindowScope: "session",
+    dedupeWindowTurns: 20,
+  };
+  const upstreamOrdered = [
+    { node_id: "node:card1", title: "实质知识卡", source_category: "user_confirmed", score: 0.226514 },
+    { node_id: "node:shell1", title: "V512KW01", source_category: "user_confirmed", score: 0.5 },
+  ];
+  const one = selectInjectable(upstreamOrdered, policy, { ids: new Map(), titles: new Map() }, 1);
+  assert.deepEqual(one.selected.map((entry) => entry.node_id), ["node:card1"]);
+  assert.equal(one.truncated, 1);
+
+  // max_titles >= 2 keeps the same result set: shell retained after the card.
+  const two = selectInjectable(
+    upstreamOrdered,
+    { ...policy, maxTitles: 2 },
+    { ids: new Map(), titles: new Map() },
+    1,
+  );
+  assert.deepEqual(two.selected.map((entry) => entry.node_id), ["node:card1", "node:shell1"]);
+  assert.deepEqual(two.selected.map((entry) => entry.score), [0.226514, 0.5]);
+
+  // Shell-only result set remains selectable.
+  const shellOnly = selectInjectable(
+    [upstreamOrdered[1]],
+    policy,
+    { ids: new Map(), titles: new Map() },
+    1,
+  );
+  assert.deepEqual(shellOnly.selected.map((entry) => entry.node_id), ["node:shell1"]);
+
+  // injectForStep consumes the same query result set (search.result.top_k=30)
+  // and surfaces the tiered order without reworking it.
+  const dir = fs.mkdtempSync(path.join(process.env.TEMP || process.env.TMP || ".", `knowu-inj-termshell-${process.pid}-`));
+  try {
+    const paramsPath = path.join(dir, "params.json");
+    fs.writeFileSync(paramsPath, JSON.stringify({ schema_version: 1, overrides: { "inject.max_titles": 1 } }));
+    const params = createParams({ overridesFile: paramsPath });
+    const queries = [];
+    const controller = createInjectionController({
+      paths: { workspaceScenesFile: path.join(dir, "workspace-scenes.json") },
+      params,
+      dependencies: {
+        callInternalRetrievalQuery: async ({ body }) => {
+          queries.push(body);
+          return {
+            scene_id: "scene:probe",
+            query_id: "qid_probe",
+            matches: body.query === "V512KW01" ? upstreamOrdered.map((m) => ({ ...m })) : [{ ...upstreamOrdered[1] }],
+          };
+        },
+      },
+    });
+    const mixed = await controller.injectForStep({ sessionId: "s-mixed", workspacePath: "c:/work/e2a", seed: "V512KW01", turn: 1 });
+    assert.equal(queries[0].query, "V512KW01");
+    assert.equal(queries[0].top_k, 30);
+    assert.deepEqual(mixed.entries.map((entry) => entry.node_id), ["node:card1"]);
+    assert.equal(mixed.count, 1);
+
+    const shellResult = await controller.injectForStep({ sessionId: "s-shell", workspacePath: "c:/work/e2a", seed: "孤词V512", turn: 1 });
+    assert.equal(queries[1].top_k, 30);
+    assert.deepEqual(shellResult.entries.map((entry) => entry.node_id), ["node:shell1"]);
+    assert.equal(shellResult.count, 1);
+  } finally {
+    rmrf(dir);
+  }
 });
 
 test("injection selection: source gate runs before the n budget (disallowed high ranks never occupy slots)", () => {
@@ -178,6 +257,61 @@ test("injection controller deferCommit leaves dedupe/counters untouched until co
   const deduped = await controller.injectForStep({ sessionId: "s-defer", workspacePath: "C:\\Work\\Demo", seed: "查询", turn: 2, deferCommit: true });
   assert.equal(deduped, null, "committed titles are deduped for later turns");
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("injection caller carries host identity from a non-temp profileDir; temp profile sends no host fields", async () => {
+  const root = path.join(REPO_ROOT, ".knowu-test-workspaces", `a2-inject-host-${process.pid}-${Date.now()}`);
+  const profileDir = path.join(root, "profiles", "desktop");
+  fs.mkdirSync(profileDir, { recursive: true });
+  const tempProfile = fs.mkdtempSync(path.join(os.tmpdir(), "knowu-a2-inject-"));
+  try {
+    const params = createParams({ overridesFile: null });
+    const calls = [];
+    const controller = createInjectionController({
+      paths: { profileDir, portFile: "unused", tokenFile: "unused", serverSessionId: "dsh-test" },
+      params,
+      dependencies: {
+        callInternalRetrievalQuery: async ({ caller }) => {
+          calls.push(caller);
+          return { query_id: "qid_host", matches: [] };
+        },
+      },
+    });
+    assert.equal(await controller.injectForStep({ sessionId: "s-host", workspacePath: "C:\\Work\\Demo", seed: "查询", turn: 1 }), null);
+    assert.equal(calls.length, 1);
+    const expected = hostIdentityFromProfileDir(profileDir);
+    assert.ok(expected, "non-temp profileDir must produce a host identity");
+    assert.equal(calls[0].hostKind, "dsh");
+    assert.equal(calls[0].hostInstance, expected.hostInstance);
+    const decoded = JSON.parse(Buffer.from(callerHeaders(calls[0], "tok")["x-knowu-caller-context"], "base64url").toString("utf8"));
+    assert.equal(decoded.v, 1);
+    assert.equal(decoded.agent_id, "s-host");
+    assert.equal(decoded.host_kind, "dsh");
+    assert.equal(decoded.host_instance, expected.hostInstance);
+
+    const tempCalls = [];
+    const tempController = createInjectionController({
+      paths: { profileDir: tempProfile, portFile: "unused", tokenFile: "unused", serverSessionId: "dsh-test" },
+      params,
+      dependencies: {
+        callInternalRetrievalQuery: async ({ caller }) => {
+          tempCalls.push(caller);
+          return { query_id: "qid_temp", matches: [] };
+        },
+      },
+    });
+    assert.equal(await tempController.injectForStep({ sessionId: "s-temp", workspacePath: "C:\\Work\\Demo", seed: "查询", turn: 1 }), null);
+    assert.equal(tempCalls.length, 1);
+    assert.equal("hostKind" in tempCalls[0], false);
+    assert.equal("hostInstance" in tempCalls[0], false);
+    const decodedTemp = JSON.parse(Buffer.from(callerHeaders(tempCalls[0], "tok")["x-knowu-caller-context"], "base64url").toString("utf8"));
+    assert.equal(decodedTemp.v, 1);
+    assert.equal("host_kind" in decodedTemp, false);
+    assert.equal("host_instance" in decodedTemp, false);
+  } finally {
+    rmrf(tempProfile);
+    rmrf(root);
+  }
 });
 
 test("injection controller → engine query exposure → memory_feedback attribution bridge (MCP session shared)", async () => {

@@ -9,7 +9,7 @@
   "source": {
     "kind": "runtime_tool_catalog",
     "tool_specs": "m4_channels_hosts/mcp/tool_specs.json",
-    "tool_specs_sha256": "12e29bfae38ffaa6ae864e41be6bb94e8d08a773c27ed9147cad625f4debc8e5",
+    "tool_specs_sha256": "d1946a783a64843c62e3c929a904db016af05cc16cf66bab504cd49c0dbacf07",
     "registry_sha256": "8898759029e63b0a1725faa0f1c7c25d2dcf27c6a7516c5c764bf360292b8e8c",
     "legacy_baseline": "spec/runtime-interface.appendix.json (mcp.baseline, read-only inventory)"
   },
@@ -1642,7 +1642,7 @@
     },
     {
       "name": "query_memory",
-      "description": "查询记忆：返回与查询相关的记忆文本片段（筛选后按相关度排序；默认最多返回 30 条结果；include_content 默认 false 时 matches[].content 为简单档简短预览（按 search.snippet.head_chars/tail_chars 首尾截取，正文长度≤head+tail（默认 160 码点）时预览即全文，不保证不下发全文）；不默认强制下发完整正文，完整正文传 include_content=true 或按返回节点 id 调 read_memory 钻取）\n何时该用：需要回忆用户偏好、规范、决策、踩坑或项目约定，或用户说“上次/按老规矩”，动手改代码、配置或数据前查既定规范与踩坑时。场景由系统自动识别，无需传 scene_id 或先调用 list_scenes。\n何时不该用：闲聊、公开常识、本轮已明确给出的信息；要看某条完整正文时不要反复检索，改用 read_memory 按节点 id 钻取；不要用它承载自动循环注入。\n稳定核心·triggers：**何时查、何时不查**：遇到偏好/习惯、历史选择、项目约定、验收判据，或用户说「上次」「按老规矩」时先查记忆；动手改代码、配置或数据前先查既定规范与踩坑。公开常识、一次性语法、闲聊、用户本轮已明确给出的信息不必查。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。",
+      "description": "查询记忆：返回与查询相关的记忆文本片段（筛选后按相关度排序；默认最多返回 30 条结果；include_content 默认 false 时 matches[].content 为简单档简短预览（按 search.snippet.head_chars/tail_chars 首尾截取，正文长度≤head+tail（默认 160 码点）时预览即全文，不保证不下发全文）；不默认强制下发完整正文，完整正文传 include_content=true 或按返回节点 id 调 read_memory 钻取） v5.1.2 additive：retrieval.assoc.residual 仅最终降级级别 L0 且 method=B 时为数值（其余 null）；feedback_receipt.channel_deltas[] 可带 weight_before/weight_after/weight_cap/weight_saturated/weight_delta，feedback_receipt.not_effective_reasons 为未生效原因（两者仅响应内联，不写账本）。\n何时该用：需要回忆用户偏好、规范、决策、踩坑或项目约定，或用户说“上次/按老规矩”，动手改代码、配置或数据前查既定规范与踩坑时。场景由系统自动识别，无需传 scene_id 或先调用 list_scenes。\n何时不该用：闲聊、公开常识、本轮已明确给出的信息；要看某条完整正文时不要反复检索，改用 read_memory 按节点 id 钻取；不要用它承载自动循环注入。\n稳定核心·triggers：**何时查、何时不查**：遇到偏好/习惯、历史选择、项目约定、验收判据，或用户说「上次」「按老规矩」时先查记忆；动手改代码、配置或数据前先查既定规范与踩坑。公开常识、一次性语法、闲聊、用户本轮已明确给出的信息不必查。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。",
       "input": {
         "properties": {
           "deep_recall": {
@@ -1985,7 +1985,55 @@
           },
           "retrieval": {
             "type": "object",
-            "description": "检索元数据：modes_requested/modes_used（keyword/semantic/time/structural/related/supersede）、degraded/degraded_level(L0-L3)/degraded_from/scene_routing/query_opt/seed_routing/assoc/supersede_search_enabled/truncated/term_writeback 等 additive 字段"
+            "description": "检索元数据：modes_requested/modes_used（keyword/semantic/time/structural/related/supersede）、degraded/degraded_level(L0-L3)/degraded_from/scene_routing/query_opt/seed_routing/assoc/supersede_search_enabled/truncated/term_writeback 等 additive 字段；v5.1.2 additive：assoc.residual（仅最终 L0 且 method=B 为数值，A/seed、L1-L3、B 后转 A 等一律 null，不伪造 B 残差）",
+            "properties": {
+              "assoc": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "相关扩散元数据（additive）：level/method/reason/iterations/converged/stop_reason 等既有语义不变；residual 仅在最终结果由 B 真实迭代产生（degraded_level=L0 且 method=B）时为本轮 B 最后一轮 max_delta（=run_damping 返回值），其余一律 null。",
+                "properties": {
+                  "level": {
+                    "type": "string",
+                    "description": "最终降级级别（L0-L3）。"
+                  },
+                  "method": {
+                    "type": "string",
+                    "description": "最终 method（如 B/A/seed-only）。"
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "iterations": {
+                    "type": "integer"
+                  },
+                  "converged": {
+                    "type": "boolean"
+                  },
+                  "timed_out": {
+                    "type": "boolean"
+                  },
+                  "stop_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "residual": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "additive：仅最终 degraded_level=L0 且 method=B 时为本次 B 最后一轮 max_delta（number）；A/seed、L1-L3（含 b_timeout）以及 B 后转 A 等一律为 null，不伪造 B 残差。"
+                  }
+                },
+                "required": [
+                  "residual"
+                ]
+              }
+            }
           },
           "pending_feedback": {
             "type": "object",
@@ -1993,7 +2041,169 @@
           },
           "feedback_receipt": {
             "type": "object",
-            "description": "捎带反馈回执（仅本次请求带 feedback 时返回；失败不阻塞检索主结果）"
+            "description": "捎带反馈回执（仅本次请求带 feedback 时返回；失败不阻塞检索主结果）。含 applied/recorded/skipped/pending_feedback/error_code，以及 additive channel_deltas[]（权重字段仅响应内联）与 not_effective_reasons（仅响应内联，不写 feedback_events/JSONL 账本/镜像/回放）；重复幂等回执不内联伪造权重/未生效字段。",
+            "properties": {
+              "applied": {
+                "type": "boolean"
+              },
+              "recorded": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "skipped": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "pending_feedback": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "error_code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "channel_deltas": {
+                "type": "array",
+                "description": "反馈实际应用到边的通道增量回执（响应内联；仅非重复首次应用路径）。权重字段 weight_before/weight_after/weight_cap/weight_saturated/weight_delta 与 not_effective_reasons 仅在响应内联计算，不写入 feedback_events 账本、MCP JSONL mirror ledger 或回放重算；重复幂等回执不伪造这些字段。",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "edge_id": {
+                      "type": "string"
+                    },
+                    "channel": {
+                      "type": "string",
+                      "description": "通道（U/A/P）。"
+                    },
+                    "direction": {
+                      "type": "string",
+                      "enum": [
+                        "+",
+                        "-"
+                      ]
+                    },
+                    "magnitude": {
+                      "type": "number"
+                    },
+                    "before": {
+                      "type": "number"
+                    },
+                    "after": {
+                      "type": "number"
+                    },
+                    "applied": {
+                      "type": "boolean"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "description": "可选注解（如 adoption/silence_zero）。"
+                    },
+                    "skipped_reason": {
+                      "type": "string",
+                      "description": "可选跳过原因（如 at_cap）。"
+                    },
+                    "weight_before": {
+                      "type": "number",
+                      "description": "本条 delta 应用前该 related 边按既有公式 w = w_cap × min(1, w_cap_ratio × (U+A+P)) 计算的合成权重；仅响应内联，不写 feedback_events/JSONL 账本、镜像或回放。"
+                    },
+                    "weight_after": {
+                      "type": "number",
+                      "description": "本条 delta 应用后按同一公式计算的合成权重；仅响应内联，不写账本/镜像/回放。"
+                    },
+                    "weight_cap": {
+                      "type": "number",
+                      "description": "本次计算使用的权重上限（默认 0.8，cap 口径不变）；仅响应内联。"
+                    },
+                    "weight_saturated": {
+                      "type": "boolean",
+                      "description": "仅当本条 delta 真实 applied=true、方向为 +、应用前权重已在 cap（δ≤1e-12）且权重无变化时为 true；at_cap 跳过或无变化的 at_cap 为 false；仅响应内联。"
+                    },
+                    "weight_delta": {
+                      "type": "number",
+                      "description": "weight_after − weight_before；仅响应内联，不写账本/镜像/回放。"
+                    }
+                  }
+                }
+              },
+              "not_effective_reasons": {
+                "type": "object",
+                "description": "未生效/未增强原因映射 {reason: subjects[]}（仅响应内联，不写 feedback_events 或 MCP JSONL mirror ledger）。边 id：at_cap/weight_saturated/max_edges_per_update/zero_magnitude；节点 id：no_incident_edges/no_used_nodes；路径序号(int)：no_path_credit。仅由本次真实规划路径推导；缺失/空对象不代表已生效；重复幂等回执不内联伪造。",
+                "properties": {
+                  "at_cap": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "本次 applied=false 且 skipped_reason=at_cap 的 delta 所属边 id。"
+                  },
+                  "weight_saturated": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "真实 applied=true 但权重已在 cap 且无变化的边 id。"
+                  },
+                  "max_edges_per_update": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "因单事件边数上限被丢弃的边 id。"
+                  },
+                  "zero_magnitude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "零幅度边 id。"
+                  },
+                  "no_incident_edges": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "事件真实动作来源节点在 active related 边上无任何 incident 边的节点 id。"
+                  },
+                  "no_used_nodes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "无 used 节点且无可用路径归因时的事件未使用/拒绝节点 id（可为空数组）。"
+                  },
+                  "no_path_credit": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "提交的 attribution_paths 全部未产生边 credit 时对应的 skipped_paths[].path_index。"
+                  }
+                },
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  }
+                }
+              }
+            }
           },
           "scene_ids": {
             "type": "array",
@@ -2415,7 +2625,7 @@
     },
     {
       "name": "save_memory",
-      "description": "保存记忆：将一条记忆文本写入当前工作区场景\n何时该用：主动识别到值得日后复用的内容（偏好、规则/约束、纠正与决策承诺、稳定事实、可复用经验、任务上下文、接受/拒绝/反馈等；具体触发、scope、置信门槛、来源要求与每轮/每会话上限以 MCP instructions/托管块中动态渲染的「主动记笔记」规则段为准，由 note_taking.* 参数控制），或用户明确要求记住/采纳时写入独立节点；场景由系统自动识别并落在当前会话工作区（多工作区无唯一当前工作区时返回 E_SCENE_AMBIGUOUS）。给可解析 source_ref/证据（note_taking.require_source=true 时主动写入必须有来源，用户明示保存按写入闸门），并按真实产生方式选择 source（用户明示保存→user_direct；用户确认草稿→user_confirmed 且携带 user_confirmed 事件证据；agent 主动/推断→agent_inferred 或兼容旧值 model_save；不得把 agent 自述当作用户确认）。主动写入受 note_taking.enabled/trigger_mode/scope/min_confidence/写入上限门禁；用户明示保存（user_direct/user_confirmed）不受主动开关与限流限制。 注意：source 是模型调用时声明的语义字段，不是宿主认证；用户明示保存绕过主动开关/限流的设计允许模型自贴 user_direct，凭据模式检测与来源格式闸门仍会执行。\n何时不该用：寒暄闲聊、临时调试中间态、草稿待办、未确认猜测、密码/令牌/私钥/完整凭据与不必要高敏个人信息、整段原文、重复内容不要写入；无长期价值且可直接获取的内容不记；修订已有节点用 update_memory；不要用它绕过查重、敏感内容拒绝与写入闸门。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。\n稳定核心·source-privacy：**本机与隐私边界**：记忆进入模型上下文后随宿主通道传输。凭据/密钥/隐私仅模式尽力拦截（非完整 DLP），不要入库。来源/查重/限流见动态规则段；关闭后不注入，用户明示保存可用（来源模型声明）。\n确认边界：经引擎写入闸门、查重与 note_taking.* 门禁；常见凭据/密钥按模式尽力检测并拒绝（非完整 DLP）；用户明示保存仍按写入闸门要求来源；source=user_direct/user_confirmed 为模型声明语义字段，不是宿主密码学验证。",
+      "description": "保存记忆：将一条记忆文本写入当前工作区场景。evidence 键存在时原样进入写门禁（不静默改写/过滤）；显式非数组 evidence 归 evidence_invalid（sub_reason=not_an_array，属需披露的兼容变更），仅 evidence 键完全缺省时才允许由 source_ref/source_refs 生成 citation 便利。写门禁拦截错误保留 E_CARD_GATE_BLOCKED、既有 reason_code、findings/field，并在 details 增 issues[]（每项 code/path，必要处 index/allowed/expected/message）、sub_reason（首因 issue code）、field（首阻断字段），message 指首因具体文案（多因追加「另有 N 项问题」）。/mcp 传输层先按严格 input schema 校验：非数组 evidence、非对象 duplicate_decision、数组内非对象项、duplicate_decision 未知字段/类型错误在进入 handler 前返回 invalid_argument（details 仅 path，无 issues/sub_reason/reason_code）；handler/gate 级分因只在合法形状进入后产生。\n何时该用：主动识别到值得日后复用的内容（偏好、规则/约束、纠正与决策承诺、稳定事实、可复用经验、任务上下文、接受/拒绝/反馈等；具体触发、scope、置信门槛、来源要求与每轮/每会话上限以 MCP instructions/托管块中动态渲染的「主动记笔记」规则段为准，由 note_taking.* 参数控制），或用户明确要求记住/采纳时写入独立节点；场景由系统自动识别并落在当前会话工作区（多工作区无唯一当前工作区时返回 E_SCENE_AMBIGUOUS）。给可解析 source_ref/证据（note_taking.require_source=true 时主动写入必须有来源，用户明示保存按写入闸门），并按真实产生方式选择 source（用户明示保存→user_direct；用户确认草稿→user_confirmed 且携带 user_confirmed 事件证据；agent 主动/推断→agent_inferred 或兼容旧值 model_save；不得把 agent 自述当作用户确认）。主动写入受 note_taking.enabled/trigger_mode/scope/min_confidence/写入上限门禁；用户明示保存（user_direct/user_confirmed）不受主动开关与限流限制。 注意：source 是模型调用时声明的语义字段，不是宿主认证；用户明示保存绕过主动开关/限流的设计允许模型自贴 user_direct，凭据模式检测与来源格式闸门仍会执行。\n何时不该用：寒暄闲聊、临时调试中间态、草稿待办、未确认猜测、密码/令牌/私钥/完整凭据与不必要高敏个人信息、整段原文、重复内容不要写入；无长期价值且可直接获取的内容不记；修订已有节点用 update_memory；不要用它绕过查重、敏感内容拒绝与写入闸门。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。\n稳定核心·source-privacy：**本机与隐私边界**：记忆进入模型上下文后随宿主通道传输。凭据/密钥/隐私仅模式尽力拦截（非完整 DLP），不要入库。来源/查重/限流见动态规则段；关闭后不注入，用户明示保存可用（来源模型声明）。\n确认边界：经引擎写入闸门、查重与 note_taking.* 门禁；常见凭据/密钥按模式尽力检测并拒绝（非完整 DLP）；用户明示保存仍按写入闸门要求来源；source=user_direct/user_confirmed 为模型声明语义字段，不是宿主密码学验证。",
       "input": {
         "properties": {
           "content": {
@@ -2502,7 +2712,7 @@
           "duplicate_decision": {
             "type": "object",
             "additionalProperties": false,
-            "description": "同标题三选一回执（收到 same_title 回执后在下一次 save_memory 携带 action=keep/supersede/merge）。keep 需可区分标题（可传 keep_title，否则自动生成“（区分N）”）；supersede 建新节点+旧→新 supersede 边并写操作记录；merge 经 RelationOpsService preview→一次性 confirm_token→confirm+confirmed_by 执行。",
+            "description": "同标题三选一回执（save_memory 用）。接收后原样进入写门禁，不因形状非法而丢弃；非法子因包括 decision_not_object、unknown_fields、action_missing_or_invalid、candidate_missing_or_not_in_receipt、evidence_not_array、evidence_item_invalid（含 path/index）、reason_not_string、keep_title_invalid、confirm_flag_not_boolean、confirm_token_invalid、confirmed_by_not_string；merge 确认流另有 confirmation_required/confirm_token_invalid/confirmation_conflict/relation_ops_unavailable/merge_failed。门禁错误 details 含 sub_reason（首因）/field（首阻断字段）/issues[] 并保留 E_CARD_GATE_BLOCKED、reason_code、findings；真实 /mcp 传输层对非对象 duplicate_decision、未知字段、错误字段类型先按 input schema 返回 invalid_argument（details 仅 path，无 gate 级 issues）。",
             "properties": {
               "action": {
                 "type": "string",
@@ -2525,7 +2735,7 @@
                 "items": {
                   "type": "object"
                 },
-                "description": "可选证据列表（supersede 时作为替代边证据）"
+                "description": "可选证据列表（严格 array/items object）；非数组在真实 /mcp 传输层先报 invalid_argument（details 仅 path），handler/gate 直入时归 evidence_not_array；元素非法为 evidence_item_invalid（issue 带 path/index）。"
               },
               "keep_title": {
                 "type": "string",
@@ -2559,7 +2769,7 @@
           },
           "evidence": {
             "type": "array",
-            "description": "可选证据列表（additive；标准 EvidenceItem）。user_confirmed 来源必须含至少一条 {kind:\"event\", event_id:\"user_confirmed:<确认事件 id>\"}（INJ-05 用户确认覆盖/来源真实性）；缺省由 source_ref(s) 生成 citation 证据。",
+            "description": "可选证据列表（additive；标准 EvidenceItem，input schema 严格为 array/items object）。显式传入时原样进入写门禁：不静默改写为 citation、不过滤非法元素后改报缺失；仅当 evidence 键完全缺省时保留由 source_ref/source_refs 生成 citation 的便利。显式非数组 evidence 在 handler/gate 归 evidence_invalid（sub_reason=not_an_array，path=evidence；旧 evidence_missing→evidence_invalid 为需披露的兼容变更）；在真实 /mcp 传输层先被 input schema 以 invalid_argument 拒绝（details 仅 path）。",
             "items": {
               "type": "object"
             }
@@ -2875,7 +3085,7 @@
     },
     {
       "name": "settings_confirm",
-      "description": "确认危险设置写入（token 一次性，绑定 key/value/当前值；复用/过期/错配拒绝）。\n何时该用：对 settings_set 返回的确认 token 做二次确认时（token 一次性，绑定 key/value/当前值）。\n何时不该用：不要复用、伪造或跨设置项使用 token；不要在未收到确认 token 时调用。\n确认边界：仅确认 settings_set 签发的未过期 token；一次性使用。",
+      "description": "确认危险设置写入（token 一次性，绑定 key/value/当前值；复用/过期/错配拒绝）。若待确认 key 已退役（如 capture.log_layer），返回 SETTINGS_KEY_DEPRECATED，零写入且不消费 pending token。\n何时该用：对 settings_set 返回的确认 token 做二次确认时（token 一次性，绑定 key/value/当前值）。\n何时不该用：不要复用、伪造或跨设置项使用 token；不要在未收到确认 token 时调用；退役 key 的待确认请求会被 SETTINGS_KEY_DEPRECATED 拒绝（不写入、不签发/消费 token），改在 DSH 插件设置页使用 dshSourceLogEnabled。\n确认边界：确认 token 一次性绑定 key/value/当前值；退役 key 在确认前由设置通道返回 SETTINGS_KEY_DEPRECATED，无任何状态变更。",
       "input": {
         "additionalProperties": false,
         "properties": {
@@ -2912,7 +3122,7 @@
     },
     {
       "name": "settings_get",
-      "description": "读取单个设置项（同 settings_list 单项）；未知 key 返回 SETTINGS_KEY_NOT_FOUND。sensitive current 打码。\n何时该用：需要读取单个外置设置项的当前值与可选值范围时。\n何时不该用：不要用它探测未注册 key 或写入设置；写入用 settings_set（危险键需确认 token）。",
+      "description": "读取单个设置项（同 settings_list 单项）；未知 key 返回 SETTINGS_KEY_NOT_FOUND；退役 key（如 capture.log_layer）仍可读并返回 deprecated=true、deprecated_message、replacement；sensitive current 打码。\n何时该用：需要读取单个外置设置项的当前值、可选值范围，或确认退役 key（如 capture.log_layer）的 deprecated 状态、替代说明与只读回显时。\n何时不该用：不要用它探测未注册 key 或写入设置；退役 key 为只读回显，不写入、不映射、不双写，请改在 DSH 插件设置页使用 dshSourceLogEnabled；写入其他键用 settings_set（危险键需确认 token）。",
       "input": {
         "additionalProperties": false,
         "properties": {
@@ -2931,6 +3141,28 @@
         "properties": {
           "ok": {
             "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "current": {
+            "description": "当前生效值（sensitive 打码）。"
+          },
+          "item": {
+            "type": "object",
+            "description": "完整设置项对象（含 deprecated/deprecated_message/replacement 等字段）。"
+          },
+          "deprecated": {
+            "type": "boolean",
+            "description": "additive：是否为退役/弃用 key；capture.log_layer 为 true。"
+          },
+          "deprecated_message": {
+            "type": "string",
+            "description": "additive：仅 deprecated=true 时返回的退役说明。"
+          },
+          "replacement": {
+            "type": "string",
+            "description": "additive：仅 deprecated=true 时返回的替代入口说明（capture.log_layer 指向 DSH 插件设置页的 dshSourceLogEnabled）。"
           }
         },
         "type": "object"
@@ -2943,7 +3175,7 @@
     },
     {
       "name": "settings_history",
-      "description": "读取某设置的最近变更历史（settings_audit.jsonl，敏感值打码）。\n何时该用：需要查看某个设置项最近变更审计时。\n何时不该用：不用于读取记忆数据；不返回敏感值明文。",
+      "description": "读取某设置的最近变更历史（settings_audit.jsonl，敏感值打码）；退役 key（如 capture.log_layer）仍可读取历史审计，但不接受写入/确认/重置。\n何时该用：需要查看某个设置项（含已退役 key 的既有变更）最近变更审计时。\n何时不该用：不用于读取记忆数据；不返回敏感值明文。",
       "input": {
         "additionalProperties": false,
         "properties": {
@@ -2977,7 +3209,7 @@
     },
     {
       "name": "settings_list",
-      "description": "列出全部设置项（数量以 M2 参数注册表为准）：{key,type,default,options,range,description,danger,writable_by,access,confirm_required,sensitive,current,source}；sensitive 的 current/default 打码。\n何时该用：需要总览全部设置项、默认值与可写性时。\n何时不该用：普通记忆读写不需要设置；不要用它修改任何值。",
+      "description": "列出全部设置项（数量以 M2 参数注册表为准）：{key,type,default,options,range,description,danger,writable_by,access,confirm_required,sensitive,current,source,...}；sensitive 的 current/default 打码；退役 key（当前为 capture.log_layer）不出现在 items 中，仅 settings_get/settings_history 可读。\n何时该用：需要总览全部可配置设置项、默认值与可写性时；需要查看退役 key 时改用 settings_get（不会出现在本列表）。\n何时不该用：普通记忆读写不需要设置；不要用它修改任何值；不要把列表不含 capture.log_layer 误解为注册表丢失该键（它保留为只读退役回显与迁移输入）。",
       "input": {
         "additionalProperties": false,
         "properties": {},
@@ -2986,6 +3218,89 @@
       "output": {
         "additionalProperties": true,
         "properties": {
+          "items": {
+            "type": "array",
+            "description": "可写/生效设置项列表；退役 key（如 capture.log_layer）按设计隐藏，不出现在 items 中。",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "default": {},
+                "current": {},
+                "description": {
+                  "type": "string"
+                },
+                "constraints": {
+                  "type": "object"
+                },
+                "range": {
+                  "type": "string"
+                },
+                "group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reloadable": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "wired": {
+                  "type": "boolean"
+                },
+                "writable_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "overridable": {
+                  "type": "boolean"
+                },
+                "access": {
+                  "type": "string"
+                },
+                "confirm_required": {
+                  "type": "boolean"
+                },
+                "sensitive": {
+                  "type": "boolean"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "deprecated": {
+                  "type": "boolean",
+                  "description": "additive：退役 key 标记（列表隐藏退役项；单项/历史回显可见）。"
+                },
+                "deprecated_message": {
+                  "type": "string",
+                  "description": "additive：退役说明。"
+                },
+                "replacement": {
+                  "type": "string",
+                  "description": "additive：替代入口/开关说明。"
+                }
+              }
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
           "ok": {
             "type": "boolean"
           }
@@ -3000,7 +3315,7 @@
     },
     {
       "name": "settings_reset",
-      "description": "回滚设置到默认值或上一值；sensitive 项禁止 previous 回滚（CONFLICT）。\n何时该用：用户明确要求把某个设置项重置为默认值或上一值时。\n何时不该用：敏感项禁止回滚上一值；不要用它重置未改动的设置或绕过确认。\n确认边界：敏感项不可回滚上一值；其余按设置注册表校验。",
+      "description": "回滚设置到默认值或上一值；sensitive 项禁止 previous 回滚（CONFLICT）。退役 key（如 capture.log_layer）返回 SETTINGS_KEY_DEPRECATED，零写入、不签发 token。\n何时该用：用户明确要求把某个设置项重置为默认值或上一值时。\n何时不该用：敏感项禁止回滚上一值；不要用它重置未改动的设置或绕过确认；退役 key（capture.log_layer）不可重置，返回 SETTINGS_KEY_DEPRECATED，改在 DSH 插件设置页使用 dshSourceLogEnabled。\n确认边界：重置按注册表校验；退役 key 返回 SETTINGS_KEY_DEPRECATED（零写入、不签发 token）；sensitive 项禁止 previous 回滚。",
       "input": {
         "additionalProperties": false,
         "properties": {
@@ -3044,7 +3359,7 @@
     },
     {
       "name": "settings_set",
-      "description": "写入单个设置（校验/事务/乐观锁/幂等/confirm token）；错误码见设置通道契约。\n何时该用：需要按设置注册表修改单个设置项时；危险设置键先无 token 调用取得确认 token，再用 settings_confirm 确认。 危险键的 confirm_token 由同一调用者经 settings_confirm 完成，属流程令牌，不是宿主审批或真人认证。\n何时不该用：不要写未注册/只读/未启用 key；普通记忆读写无需改设置；不得绕过危险项确认 token。\n确认边界：经设置注册表校验；危险设置键须 settings_confirm 确认 token；不得绕过。",
+      "description": "写入单个设置（校验/事务/乐观锁/幂等/confirm token）；错误码见设置通道契约。退役 key（如 capture.log_layer）返回 SETTINGS_KEY_DEPRECATED，零写入、不签发 token。\n何时该用：需要按设置注册表修改单个设置项时；危险设置键先无 token 调用取得确认 token，再用 settings_confirm 确认。 危险键的 confirm_token 由同一调用者经 settings_confirm 完成，属流程令牌，不是宿主审批或真人认证。\n何时不该用：不要写未注册/只读/未启用/退役 key；capture.log_layer 已退役，写入固定返回 SETTINGS_KEY_DEPRECATED 且不写入、不签发确认 token，请改在 DSH 插件设置页使用 dshSourceLogEnabled；普通记忆读写无需改设置；不得绕过危险项确认 token。\n确认边界：设置键按注册表校验；危险键用 settings_set 取一次性 confirm token 再经 settings_confirm 确认；退役 key 在确认 token 逻辑前即返回 SETTINGS_KEY_DEPRECATED（零写入/零备份/零审计/不签发 token）；confirm_token 属流程令牌，不是宿主审批或真人认证。",
       "input": {
         "additionalProperties": false,
         "properties": {
@@ -3089,7 +3404,7 @@
     },
     {
       "name": "update_memory",
-      "description": "更新记忆：原地修订同一节点内容并同步重建检索索引/向量（节点 id 不变、revision 递增；编辑即生效）\n何时该用：需要原地修订已存在节点的标题/正文/类型/来源引用（节点 id 不变、不建新节点/替代边/不归档）时，携带 expected_revision 做乐观并发。\n何时不该用：同标题三选一（merge/supersede/keep）、拆分或替代旧节点时不要用 update_memory，改用 save_memory/memory_merge/memory_split；不要传 duplicate_decision。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。\n确认边界：仅原地修订当前节点的正文/标题/来源/标签等字段，不改场景绑定/状态；不创建新节点、不创建替代边、不归档。revision 为节点内容修订号（初始 1，成功修改 +1；失败/无变化/幂等重复不递增），不是产品版本号也不是替代链版本；可带 expected_revision 做乐观校验（不一致返回冲突且不覆盖，details.actual_revision 为当前 revision）；默认旧正文不保留为可检索版本，审计日志只追加操作 id/actor/时间/before-after sha256 与 revision；参数 update.keep_previous_body=false 默认关，开启时旧正文仅写入只读审计日志，仍不参与检索/注入。",
+      "description": "更新记忆：原地修订同一节点内容并同步重建检索索引/向量（节点 id 不变、revision 递增；编辑即生效）。写门禁拦截错误保留 E_CARD_GATE_BLOCKED、既有 reason_code、findings/field，并在 details 增 issues[]（每项 code/path，必要处 index/allowed/expected/message）、sub_reason（首因 issue code）、field，message 指首因具体文案；显式 duplicate_decision 原样传给 gate（update 路径任何 action 都被拒，典型 sub_reason=duplicate_decision_only_for_save），不静默丢弃。/mcp 传输层先按严格 schema 校验，非对象 duplicate_decision 等类型错误在进入 handler 前返回 invalid_argument（details 仅 path，无 gate 级 issues）。\n何时该用：需要原地修订已存在节点的标题/正文/类型/来源引用（节点 id 不变、不建新节点/替代边/不归档）时，携带 expected_revision 做乐观并发。\n何时不该用：同标题三选一（merge/supersede/keep）、拆分或替代旧节点时不要用 update_memory，改用 save_memory/memory_merge/memory_split；不要传 duplicate_decision。\n稳定核心·tools：**基本读写**：场景由系统按调用者工作区自动识别，无需传 `scene_id` 或先调 `list_scenes`；多工作区读写按调用上下文处理。检索用 `query_memory`（默认只回标题/摘要；看正文传 `include_content=true` 或按 id 调 `read_memory`）；详情与参考原文按 id 钻取，不臆造。写入用 `save_memory`（`content` 必填，`title` 建议≤16字、硬上限32字，`type` 为可选内容标签，不参与检索排序）；修订用 `update_memory`；状态用 `memory_status`；入参以实际 schema 为准。\n确认边界：仅原地修订当前节点的正文/标题/来源/标签等字段，不改场景绑定/状态；不创建新节点、不创建替代边、不归档。revision 为节点内容修订号（初始 1，成功修改 +1；失败/无变化/幂等重复不递增），不是产品版本号也不是替代链版本；可带 expected_revision 做乐观校验（不一致返回冲突且不覆盖，details.actual_revision 为当前 revision）；默认旧正文不保留为可检索版本，审计日志只追加操作 id/actor/时间/before-after sha256 与 revision；参数 update.keep_previous_body=false 默认关，开启时旧正文仅写入只读审计日志，仍不参与检索/注入。",
       "input": {
         "properties": {
           "card_id": {
@@ -3124,7 +3439,7 @@
           "duplicate_decision": {
             "type": "object",
             "additionalProperties": true,
-            "description": "update_memory 为原地修订，不接受 duplicate_decision（任何 action=merge/supersede/keep 都会 invalid_argument + E_WRITE_REQUEST_INVALID，零变更）；同标题三选一请改用 save_memory 新建节点。",
+            "description": "update_memory 为原地修订，不接受 duplicate_decision：键存在即原样传给写门禁（不静默丢弃）；任何 action（keep/supersede/merge）被拒并返回 sub_reason=duplicate_decision_only_for_save 与 issues[]/details.field，非对象值在 handler/gate 报 decision_not_object；真实 /mcp 传输层先按 input schema 以 invalid_argument 拒绝非对象 duplicate_decision（details 仅 path，不进入 handler/gate）。门禁错误保留 E_CARD_GATE_BLOCKED、reason_code、findings，并带 issues[]/sub_reason/field。同标题三选一请改用 save_memory 新建节点。",
             "properties": {
               "action": {
                 "type": "string",
@@ -4739,6 +5054,134 @@
           "forgetting": {
             "type": "object",
             "description": "遗忘/静默同事务回执（additive；silenced/restored 等）"
+          },
+          "channel_deltas": {
+            "type": "array",
+            "description": "反馈实际应用到边的通道增量回执（响应内联；仅非重复首次应用路径）。权重字段 weight_before/weight_after/weight_cap/weight_saturated/weight_delta 与 not_effective_reasons 仅在响应内联计算，不写入 feedback_events 账本、MCP JSONL mirror ledger 或回放重算；重复幂等回执不伪造这些字段。",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "edge_id": {
+                  "type": "string"
+                },
+                "channel": {
+                  "type": "string",
+                  "description": "通道（U/A/P）。"
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": [
+                    "+",
+                    "-"
+                  ]
+                },
+                "magnitude": {
+                  "type": "number"
+                },
+                "before": {
+                  "type": "number"
+                },
+                "after": {
+                  "type": "number"
+                },
+                "applied": {
+                  "type": "boolean"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "可选注解（如 adoption/silence_zero）。"
+                },
+                "skipped_reason": {
+                  "type": "string",
+                  "description": "可选跳过原因（如 at_cap）。"
+                },
+                "weight_before": {
+                  "type": "number",
+                  "description": "本条 delta 应用前该 related 边按既有公式 w = w_cap × min(1, w_cap_ratio × (U+A+P)) 计算的合成权重；仅响应内联，不写 feedback_events/JSONL 账本、镜像或回放。"
+                },
+                "weight_after": {
+                  "type": "number",
+                  "description": "本条 delta 应用后按同一公式计算的合成权重；仅响应内联，不写账本/镜像/回放。"
+                },
+                "weight_cap": {
+                  "type": "number",
+                  "description": "本次计算使用的权重上限（默认 0.8，cap 口径不变）；仅响应内联。"
+                },
+                "weight_saturated": {
+                  "type": "boolean",
+                  "description": "仅当本条 delta 真实 applied=true、方向为 +、应用前权重已在 cap（δ≤1e-12）且权重无变化时为 true；at_cap 跳过或无变化的 at_cap 为 false；仅响应内联。"
+                },
+                "weight_delta": {
+                  "type": "number",
+                  "description": "weight_after − weight_before；仅响应内联，不写账本/镜像/回放。"
+                }
+              }
+            }
+          },
+          "not_effective_reasons": {
+            "type": "object",
+            "description": "未生效/未增强原因映射 {reason: subjects[]}（仅响应内联，不写 feedback_events 或 MCP JSONL mirror ledger）。边 id：at_cap/weight_saturated/max_edges_per_update/zero_magnitude；节点 id：no_incident_edges/no_used_nodes；路径序号(int)：no_path_credit。仅由本次真实规划路径推导；缺失/空对象不代表已生效；重复幂等回执不内联伪造。",
+            "properties": {
+              "at_cap": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "本次 applied=false 且 skipped_reason=at_cap 的 delta 所属边 id。"
+              },
+              "weight_saturated": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "真实 applied=true 但权重已在 cap 且无变化的边 id。"
+              },
+              "max_edges_per_update": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "因单事件边数上限被丢弃的边 id。"
+              },
+              "zero_magnitude": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "零幅度边 id。"
+              },
+              "no_incident_edges": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "事件真实动作来源节点在 active related 边上无任何 incident 边的节点 id。"
+              },
+              "no_used_nodes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "无 used 节点且无可用路径归因时的事件未使用/拒绝节点 id（可为空数组）。"
+              },
+              "no_path_credit": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "description": "提交的 attribution_paths 全部未产生边 credit 时对应的 skipped_paths[].path_index。"
+              }
+            },
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              }
+            }
           }
         }
       },
@@ -4925,7 +5368,7 @@
     },
     {
       "name": "log_search",
-      "description": "双层统一查询（只读）：对记忆层与宿主原文日志层做统一关键词/语义/时间查询，逐条标 source_layer；不签发 query_id、不写曝光、不触发 P 连边或抽词回写。\n何时该用：需要跨记忆节点与 DSH 宿主原文片段做统一审计查询、且不需要反馈归因时；需要反馈归因的检索仍用 query_memory。\n何时不该用：不要用它替代 query_memory 的可反馈检索；capture.log_layer=false（默认）时 log 层返回 degraded 降级而不是报错；不要用它修改任何状态或尝试读取加密/不支持的宿主原文。",
+      "description": "双层统一查询（只读）：对记忆层与宿主原文日志层做统一关键词/语义/时间查询，逐条标 source_layer 与 source_layer_label；不签发 query_id、不写曝光、不触发 P 连边或抽词回写。\n何时该用：需要跨记忆节点与 DSH 宿主原文片段做统一审计查询、且不需要反馈归因时；需要反馈归因的检索仍用 query_memory。\n何时不该用：不要用它替代 query_memory 的可反馈检索；旧 capture.log_layer 已退役（仅作迁移输入），DSH 插件默认开启原文层：无插件 host reader 的默认装配按 host_reader_unavailable（disabled_cause=capture_state_missing）fail-closed 降级，采集被关闭时按 log_layer_disabled 返回并给 disabled_cause，均为结构化 degraded 而非报错；不要用它修改任何状态或尝试读取加密/不支持的宿主原文。",
       "input": {
         "type": "object",
         "properties": {
@@ -5004,10 +5447,12 @@
                   "type": "string"
                 },
                 "snippet": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "简短预览；原文项仅回读校验通过后下发，失败项不给。"
                 },
                 "content": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "完整正文；仅 include_content=true 且原文项回读校验通过后下发。"
                 },
                 "reference_pointers": {
                   "type": "array",
@@ -5016,10 +5461,50 @@
                   }
                 },
                 "readback_status": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "原文项回读完整性状态：verified/failed/unavailable/invalid；仅 verified 项可带 snippet，include_content=true 才带 content，失败项不伪造文本。"
                 },
                 "reason": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "原文项回读/指针失败时的明确原因码（如 hash mismatch/越界/不存在/宿主不可用）；正常项不下发。"
+                },
+                "source_layer_label": {
+                  "type": "string",
+                  "enum": [
+                    "记忆层",
+                    "原文层"
+                  ],
+                  "description": "additive 来源层标签：memory 项为「记忆层」，log 项为「原文层」；不混标。"
+                },
+                "ref_id": {
+                  "type": "string",
+                  "description": "原文层片段稳定标识（log 项；与指针/索引实例一致）。"
+                },
+                "ts": {
+                  "type": "number",
+                  "description": "原文来源 turn 的时间戳（索引中存在时下发，log 项）。"
+                },
+                "scene_id": {
+                  "type": "string",
+                  "description": "原文片段归属场景（log 项）。"
+                },
+                "hit_channels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "记忆项命中的召回通道。"
+                },
+                "modes_used": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "记忆项本次实际使用的检索模式。"
+                },
+                "score_components": {
+                  "type": "object",
+                  "description": "原文项打分子项（如 keyword/semantic/time）。"
                 }
               }
             }
@@ -5053,7 +5538,78 @@
           },
           "retrieval": {
             "type": "object",
-            "description": "记忆检索元数据（modes_used/degraded_level/seed_routing/scene_routing/query_opt 等）与日志层元数据（log_layer/read_only/query_id_issued）"
+            "description": "记忆检索元数据（modes_used/degraded_level/seed_routing/scene_routing/query_opt 等）与日志层元数据（source_layer_requested/read_only/query_id_issued/log_layer）。log_layer 为 v5.1.2 additive：插件默认开启原文层；无 host reader 时 reason=host_reader_unavailable、disabled_cause=capture_state_missing（fail-closed），采集关闭时 reason=log_layer_disabled 且 disabled_cause 为对应关闭原因；不泄露 query 文本/原文。",
+            "properties": {
+              "source_layer_requested": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "memory",
+                  "log"
+                ]
+              },
+              "read_only": {
+                "type": "boolean"
+              },
+              "query_id_issued": {
+                "type": "boolean",
+                "description": "log_search 恒为 false（只读，不签发 query_id）。"
+              },
+              "log_layer": {
+                "type": "object",
+                "description": "原文层状态（v5.1.2 additive）；reason/disabled_cause 可辨：host_reader_unavailable + capture_state_missing 表示默认无插件 host reader，log_layer_disabled + cause 表示采集被关闭/迁移闭闸，另有 readback_failed/log_index_unavailable 等降级原因。",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "host": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "原文层降级/关闭原因；正常可用时为 null。"
+                  },
+                  "disabled_cause": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "关闭/不可用的具体原因（如 capture_state_missing、user、legacy_migrated、legacy_params_unconfirmed）；正常可用时为 null。"
+                  },
+                  "source_layer_label": {
+                    "type": "string",
+                    "enum": [
+                      "原文层"
+                    ]
+                  },
+                  "modes_used": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "deduped_log_hits": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "reason",
+                  "disabled_cause",
+                  "source_layer_label"
+                ]
+              }
+            }
           }
         },
         "required": [
@@ -5066,6 +5622,249 @@
         "additionalProperties": false
       },
       "tier": "read-only",
+      "registration": "always",
+      "condition": null,
+      "alias_of": null,
+      "deprecated": false
+    },
+    {
+      "name": "promote_concept",
+      "description": "概念升格（唯一显式受控写入口）：同一场景内至少 concept.promote_min_refs 张不同、有效、非空壳卡引用同一概念时，创建/复用一个普通上位节点（标题=概念名、正文空、普通节点属性），默认以普通 related 边连接记录源卡并经受控 P 入口写入规则型 P；保存记忆、写后钩子、后台任务或定期反思均不会自动升格。\n何时该用：需要用户/调用方显式将当前场景已有多张合格引用卡共同引用的概念升格为普通上位节点与 related 连接边时；只可传 name（必填、非空字符串）与可选 referenced_node_ids（显式引用卡节点 id 的非空字符串数组；省略则自动发现在当前场景的合格引用卡）。scene 由 MCP/引擎从可信上下文解析后注入，模型不可传 scene_id、caller、host 或其它字段。concept.promote_min_refs 默认 2（范围 2..20）、concept.promote_edge_type 默认 related（none 仅关闭连接边但照常记录升格）均为热参数。\n何时不该用：不要在保存记忆、写后钩子、后台任务或定期反思中自动调用；不要用本工具追新引用（升格为快照式，后续新增引用卡不自动补边，仅按操作记录固定源卡集补齐）；不要试图创建 structural/supersede/term/hub 等其它节点/边类型、写 promote_bias 或伪造 U/A；不得传 scene_id、caller、host 等身份/场景字段；非法 edge_type（如 structural/bogus）会被拒绝。\n确认边界：受控写（controlled-write），无 preview/确认 token；显式调用即生效。只会创建/复用普通概念节点、写操作记录、为记录源卡与概念节点写唯一普通 related 边并通过受控 P 入口累计 P；每对每操作至多一次 P 且单边 P 恒 ≤0.3，U/A 不被改写。旧 none 记录仅在显式再次调用且当前参数为 related 时按记录源卡补齐一次，切回 none 后不再补边。",
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "概念名（必填、非空；去除空白后须非空）。同场景内标题/正文归一化包含该名称的合格卡可用于自动发现。"
+          },
+          "referenced_node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选显式引用卡节点 id 列表（元素为非空字符串）；省略时自动发现。显式引用中不符合资格的同场景节点（如空壳词节点、空正文、锚点、已替代卡、概念节点自身）进入 ignored_reference_ids；不存在/非 active/异场景等硬错误按既有错误规则拒绝。"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "promoted": {
+            "type": "boolean",
+            "description": "是否已升格（幂等命中时为 true；禁用/低于阈值/节点门禁拦截时为 false）。"
+          },
+          "idempotent": {
+            "type": "boolean",
+            "description": "是否命中既有升格操作记录。"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "promoted",
+              "already_promoted",
+              "below_threshold",
+              "concept_promote_disabled",
+              "node_gate_blocked",
+              "concept_node_inactive"
+            ],
+            "description": "结果原因：promoted=新升格；already_promoted=幂等命中；below_threshold=合格源卡不足；concept_promote_disabled=开关关闭；node_gate_blocked=概念节点写入被门禁拦截；concept_node_inactive=既有目标节点非 active。"
+          },
+          "op_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "升格操作记录固定 id（cpo_<32hex>）；未建记录时为 null。"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "promote"
+            ]
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "创建/复用的普通概念节点 id；未达阈值或禁用时为 null。"
+          },
+          "target_node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "目标概念节点 id 列表（成功时仅 1 个）。"
+          },
+          "source_node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "操作记录固定的源卡节点 id 列表（自动发现/显式引用筛选后排序去重；快照式，不追新）。"
+          },
+          "edge_type": {
+            "type": "string",
+            "enum": [
+              "related",
+              "none"
+            ],
+            "description": "本次生效的 concept.promote_edge_type（默认 related；none 仅记录不连边）。"
+          },
+          "edges_written": {
+            "type": "integer",
+            "description": "本次新增或补齐写入的普通 related 边/P 对数（0 表示无新连接写入）。"
+          },
+          "edge_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "additive：本次写入/补齐的普通 related 边 id 列表（去重；无写入为空数组）。"
+          },
+          "p_links": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "additive：受控 P 入口 apply_retrieval_p_links 的回执摘要（规则型 P source=concept_promotion）；无连接边/none/禁用/目标节点非 active 时保留零计数与原因。",
+            "properties": {
+              "query_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "links_created": {
+                "type": "integer"
+              },
+              "links_strengthened": {
+                "type": "integer"
+              },
+              "noops": {
+                "type": "integer"
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "source": {
+                "type": "string",
+                "description": "规则型 P 来源标签 concept_promotion。"
+              },
+              "query_round_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "固定为 <op_id>:promote 的持久去重轮次键。"
+              },
+              "deduped": {
+                "type": "integer"
+              },
+              "skipped": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "reason": {
+                "type": "string",
+                "description": "可选原因（如 concept_node_inactive）。"
+              },
+              "node_id": {
+                "type": "string",
+                "description": "可选目标概念节点 id。"
+              }
+            }
+          },
+          "ignored_reference_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "additive：显式 referenced_node_ids 中按资格规则忽略的同场景节点 id（输入顺序去重）；幂等分支不重新解析输入，恒为空数组。"
+          },
+          "links_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "additive：既有记录命中且目标概念节点非 active 时为 concept_node_inactive；其它路径省略或为 null。"
+          },
+          "node_created": {
+            "type": "boolean",
+            "description": "additive：本次是否新建了概念节点。"
+          },
+          "node_reused": {
+            "type": "boolean",
+            "description": "additive：本次是否复用了既有概念节点。"
+          },
+          "ref_count": {
+            "type": "integer",
+            "description": "操作记录固定源卡数量（ref_count = len(source_node_ids)）。"
+          },
+          "min_refs": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 20,
+            "description": "本次生效的 concept.promote_min_refs 阈值（默认 2，范围 2..20）。"
+          },
+          "scene_id": {
+            "type": "string",
+            "description": "可信上下文注入并解析出的场景 id（回显；非模型入参）。"
+          },
+          "name": {
+            "type": "string",
+            "description": "请求概念名回显。"
+          },
+          "normalized_name": {
+            "type": "string",
+            "description": "归一化后的概念名（用于匹配/幂等键）。"
+          },
+          "basis": {
+            "type": "string",
+            "description": "已升格时记录的依据摘要（阈值/边型/概念名/引用数）。"
+          },
+          "reviewer_kind": {
+            "type": "string",
+            "description": "已升格时记录为 rule。"
+          },
+          "gate": {
+            "type": "object",
+            "description": "仅 node_gate_blocked 时返回的受控写门禁摘要（stage_reached/error）。"
+          }
+        },
+        "required": [
+          "promoted",
+          "idempotent",
+          "reason",
+          "op_id",
+          "action",
+          "node_id",
+          "target_node_ids",
+          "source_node_ids",
+          "edge_type",
+          "edges_written",
+          "edge_ids",
+          "p_links",
+          "ignored_reference_ids",
+          "ref_count",
+          "min_refs",
+          "scene_id",
+          "name",
+          "normalized_name",
+          "node_created",
+          "node_reused"
+        ]
+      },
+      "tier": "controlled-write",
       "registration": "always",
       "condition": null,
       "alias_of": null,
@@ -5253,6 +6052,24 @@
       "kind": "v5.1-maintenance-enum+errors",
       "tool": "maintenance_preview, maintenance_apply, maintenance_rollback",
       "change": "v5.1：维护三工具 op 显式 12 值枚举（anchors/duplicates/types/coretrieval/structural/zombie_edges/duplicate_review/evo/retitle/archive/rollback/history_backfill）；preview→一次性 token→apply；rollback(apply_changes=false dry-run)；真实处理器：duplicate_review/duplicates/relational rollback/history_backfill/structural；工具错误映射 confirmation_required/confirm_token_invalid/confirmation_conflict/invalid_argument。"
+    },
+    {
+      "id": "CT1-D-30",
+      "kind": "v5.1.2-new-controlled-write-tool",
+      "tool": "promote_concept",
+      "change": "v5.1.2 新增概念升格唯一显式受控写工具（always、tier=controlled-write、input additionalProperties=false）：入参仅 name 必填非空 + referenced_node_ids 可选非空字符串数组，不暴露 scene_id/caller/host；scene 由 MCP/引擎可信上下文注入；output 登记既有 promoted/idempotent/reason/op_id/action/node_id/target_node_ids/source_node_ids/edge_type/edges_written/ref_count/min_refs/scene_id/name/normalized_name 及 additive edge_ids/p_links/ignored_reference_ids/links_reason/node_created/node_reused。保存/后台不自动触发，快照源集不追新，默认 related、none 关闭，旧 none 记录仅在显式 re-promote 时按记录源集补边一次。"
+    },
+    {
+      "id": "CT1-D-31",
+      "kind": "v5.1.2-additive-observability",
+      "tool": "log_search, settings_get, settings_list, settings_set, settings_confirm, settings_reset, query_memory, memory_feedback",
+      "change": "v5.1.2 additive：log_search 结果项补 source_layer_label/ref_id/readback_status 等，retrieval.log_layer 补 reason/disabled_cause/source_layer_label，无 host reader 时默认 fail-closed 为 host_reader_unavailable(capture_state_missing)；settings_get/item 补 deprecated/deprecated_message/replacement，settings_list 隐藏已退役 capture.log_layer，settings_set/confirm/reset 对退役键返回 SETTINGS_KEY_DEPRECATED（零写入、不签发/消费 token）；read_memory 保持不变；query_memory.retrieval.assoc.residual 仅最终 L0/B 为数值、其余 null；query_memory.feedback_receipt 与 memory_feedback 响应内联新增 channel_deltas[].weight_before/weight_after/weight_cap/weight_saturated/weight_delta 与 not_effective_reasons（仅响应内联，不写 feedback_events/JSONL 账本/镜像/回放，重复幂等回执不伪造）。"
+    },
+    {
+      "id": "CT1-D-32",
+      "kind": "v5.1.2-diagnostics-additive+compat-disclosure",
+      "tool": "save_memory, update_memory",
+      "change": "v5.1.2 写门禁错误 details 增 issues[]（每项 code/path，必要处 index/allowed/expected/message）/sub_reason（首因 code）/field，保留 E_CARD_GATE_BLOCKED、reason_code、findings/field；message 指首因具体文案；显式非数组 evidence 由 evidence_missing 改归 evidence_invalid(not_an_array)（兼容披露），仅 evidence 键完全缺省时由 source_ref/source_refs 生成 citation；显式非法 evidence/duplicate_decision 原样进入 gate，非法 duplicate_decision 子因含 decision_not_object/unknown_fields/action_missing_or_invalid/candidate_missing_or_not_in_receipt/evidence_not_array/evidence_item_invalid/reason_not_string/keep_title_invalid/confirm_flag_not_boolean/confirm_token_invalid/confirmed_by_not_string；真实 /mcp 传输层保持严格 input schema，类型/未知字段在 handler 前以 invalid_argument（details 仅 path）拒绝，不产出 gate 级 issues。"
     }
   ],
   "changelog": {
@@ -5494,6 +6311,11 @@
         "name": "log_search",
         "disposition": "added-in-v5.1(new-read-only-tool)",
         "note": "v5.1 新增只读工具（registration=always）：双层统一查询 source_layer=all|memory|log、query/top_k/include_content；不签发 query_id、不写曝光、不触发 P 连边/抽词回写；capture.log_layer=false 时显式 degraded/degraded_reasons=['log_layer_disabled'] 而非隐藏或报错。"
+      },
+      {
+        "name": "promote_concept",
+        "disposition": "added-in-v5.1.2(new-controlled-write-tool)",
+        "note": "v5.1.2 新增唯一显式概念升格工具（registration=always、tier=controlled-write、additionalProperties=false）：模型入参仅 name（必填非空）与可选 referenced_node_ids（非空字符串数组）；scene 由可信调用上下文注入，不暴露/不接受 scene_id、caller、host。output 含既有 promoted/idempotent/reason/op_id/node_id/source_node_ids/edge_type/edges_written 等，并新增 additive edge_ids/p_links/ignored_reference_ids/links_reason/node_created/node_reused。保存、写后钩子、后台任务或定期反思不会自动触发；快照式记录固定源卡集不追新引用；默认 related、none 关闭连接边。"
       }
     ]
   }

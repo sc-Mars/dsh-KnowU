@@ -2,8 +2,8 @@
 
 > 由 `scripts/generate_parameter_reference.py` 从 `m2_memory_policy/parameters/registry.json` 生成；修改参数请改唯一注册表后重跑生成器（`python -m scripts.generate_parameter_reference`）。
 
-- 注册表：`KU-M2-PARAM-REGISTRY` v1.1.0（owner: `m2_memory_policy`）
-- 键总数：237；V1 生效：237；V1 不启用：0（无）
+- 注册表：`KU-M2-PARAM-REGISTRY` v1.2.0（owner: `m2_memory_policy`）
+- 键总数：238；V1 生效：238；V1 不启用：0（无）
 - 来源去重：5 份冻结契约附录原始行 167，按 key 折叠镜像行 18，唯一键 149。
 - 重载语义：`hot` 可经 `ParameterStore.reload()` 生效；`restart` 在下次启动生效（reload 时保留启动值并告警 `PARAM_RESTART_REQUIRED`）。
 
@@ -184,7 +184,7 @@
 | `search.structural.max_display_paths` | search | integer | 3 | 1..10 | hot | 是 | initial | 否 | v5.1-spec | 结构路径最多展示条数 |
 | `search.related.enabled` | search | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 相关检索开关 |
 | `search.related.restart_alpha` | search | number | 0.15 | 0.05..0.35 | hot | 是 | initial | 是 | v5.1-spec | 阻尼 alpha 初值 |
-| `search.related.max_iters` | search | integer | 20 | 1..200 | hot | 是 | initial | 否 | v5.1-spec | 阻尼迭代上限 |
+| `search.related.max_iters` | search | integer | 64 | 1..200 | hot | 是 | initial | 否 | v5.1-spec | 带重启阻尼扩散迭代上限：出厂默认固定为 64，不按运行参数派生；允许范围 1..200，hot 可调、显式覆盖优先。 |
 | `search.related.epsilon` | search | number | 0.0001 | 0 < x <= 0.1 | hot | 是 | initial | 否 | v5.1-spec | 阻尼收敛阈值 |
 | `search.related.fanout` | search | integer | 50 | 10..100 | hot | 是 | initial | 是 | v5.1-spec | 阻尼扇出上限 |
 | `search.related.lambda` | search | number | 0.35 | 0..1 | hot | 是 | initial | 否 | v5.1-spec | assoc_lambda 映射 |
@@ -214,14 +214,14 @@
 | `scene.route.max_fused_scenes` | scene | integer | 5 | 1..50 | hot | 是 | initial | 否 | v5.1-spec | 融合场景数上限 |
 | `scene.route.current_session_weight` | scene | number | 1.5 | 0..10 | hot | 是 | initial | 否 | v5.1-spec | 当前 session 场景权重 |
 | `scene.route.cross_scene_enabled` | scene | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 跨场景 fan-out 开关 |
-| `retrieval.writeback_terms_enabled` | retrieval | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | T10 抽词回写独立开关，默认开无影子 |
-| `retrieval.writeback_terms_first_round_enabled` | retrieval | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | M-160 暂定：T10 首轮也运行 |
+| `retrieval.writeback_terms_enabled` | retrieval | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | T10 抽词回写总开关（长期口径）：默认开；开启后命中即建/复用词节点并经受控 P 入口写普通 related 边；关闭后首轮与完整档都不写，查询结果照常返回；hot、可覆盖。 |
+| `retrieval.writeback_terms_first_round_enabled` | retrieval | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | T10 首轮回写开关（长期口径）：默认开、首轮也运行；关闭仅停首轮回写，完整档仍运行；hot、可覆盖。 |
 | `term_extract.max_terms_per_query` | term_extract | integer | 8 | 1..50 | hot | 是 | initial | 否 | v5.1-spec | 单查询最大抽词数 |
 | `term_extract.normalize.traditional_simplified` | term_extract | boolean | false | true\|false | hot | 是 | initial | 否 | v5.1-spec | 繁简转换，默认 false；内置固定小表 |
 | `concept.promote_enabled` | concept | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 概念升格动作开关 |
 | `concept.promote_min_refs` | concept | integer | 2 | 2..20 | hot | 是 | initial | 否 | v5.1-spec | 同一名词引用节点数阈值，不要求跨会话 |
-| `concept.promote_edge_type` | concept | enum | "none" | enum(none) | hot | 是 | initial | 否 | v5.1-spec | M-158 钩子；v5.1 仅允许 none，不自动写边 |
-| `capture.log_layer` | capture | boolean | false | true\|false | hot | 是 | initial | 否 | v5.1-spec | 原始日志层捕获，默认 false；开启需用户书面确认 |
+| `concept.promote_edge_type` | concept | enum | "related" | enum(related,none) | hot | 是 | initial | 否 | v5.1-spec | 概念升格连边形态：related=用普通 related 边连接普通上位节点（出包默认）；none=关闭写边（照常升格节点/阈值/证据/操作记录，不写连接边）；非法值拒绝；hot、可覆盖。 |
+| `capture.log_layer` | capture | boolean | false | true\|false | hot | 是 | initial | 否 | v5.1-spec | 已退役（deprecated）：仅作 v5.1.1 显式关闭的迁移输入，不再参与 DSH 原文日志层运行时判定；新开关在 DSH 插件设置页。默认值保持 false，仅保留参数文件加载兼容。 |
 | `candidate.queue_max` | candidate | integer | 500 | 1..100000 | hot | 是 | initial | 否 | v5.1-spec | 候选队列上限 |
 | `candidate.expire_warn_days` | candidate | integer | 30 | 1..3650 | hot | 是 | initial | 否 | v5.1-spec | 超期提示天数，仅提示不自动删 |
 | `candidate.batch_confirm_max` | candidate | integer | 10 | 1..100 | hot | 是 | initial | 否 | v5.1-spec | 批量确认上限 |
@@ -233,11 +233,12 @@
 | `consolidate.max_concurrency` | consolidate | integer | 1 | 1..8 | restart | 是 | initial | 否 | v5.1-spec | 并发 worker 数 |
 | `consolidate.timeout_ms` | consolidate | integer | 30000 | 100..600000 | hot | 是 | initial | 否 | v5.1-spec | 单批超时 |
 | `consolidate.dedupe_window_seconds` | consolidate | integer | 3600 | 60..604800 | hot | 是 | initial | 否 | v5.1-spec | 重跑幂等去重窗口 |
-| `anchor.max_per_session` | anchor | integer | 16 | 1..1000 | hot | 是 | initial | 是 | v5.1-spec | 会话层上限暂定初值（待用户确认） |
-| `anchor.max_per_ide` | anchor | integer | 64 | 1..10000 | hot | 是 | initial | 是 | v5.1-spec | IDE 层上限暂定初值（待用户确认） |
-| `anchor.max_per_global` | anchor | integer | 256 | 1..100000 | hot | 是 | initial | 是 | v5.1-spec | 全局层上限暂定初值（待用户确认） |
-| `anchor.create_rate_per_day` | anchor | integer | 50 | 1..10000 | hot | 是 | initial | 否 | v5.1-spec | 每场景每日创建上限 |
-| `anchor.overflow_policy` | anchor | enum | "archive_lru" | enum(archive_lru,reject_new) | hot | 是 | initial | 是 | v5.1-spec | 超限策略暂定 archive_lru（零删除可恢复），待用户确认 |
+| `anchor.max_per_session` | anchor | integer | 256 | 1..1000 | hot | 是 | initial | 是 | v5.1-spec | 会话层锚点容量上限（默认 256）。hot、可覆盖；修改默认或降低容量只治理其后新建，不在启动、升级或迁移时清理/归档既有锚点。 |
+| `anchor.max_per_ide` | anchor | integer | 16 | 1..10000 | hot | 是 | initial | 是 | v5.1-spec | IDE 层（DSH profile 域）锚点容量上限（默认 16）。hot、可覆盖；修改默认或降低容量只治理其后新建，不在启动、升级或迁移时清理/归档既有锚点。 |
+| `anchor.max_per_global` | anchor | integer | 8 | 1..100000 | hot | 是 | initial | 是 | v5.1-spec | 全局层锚点容量上限（默认 8）。hot、可覆盖；修改默认或降低容量只治理其后新建，不在启动、升级或迁移时清理/归档既有锚点。 |
+| `anchor.create_rate_per_day` | anchor | integer | 50 | 1..10000 | hot | 是 | initial | 否 | v5.1-spec | 全库每日新建锚点告警阈值（场景/会话/IDE/全局合计）：按 UTC 自然日统计全库四类锚点实际新建成功数，超过只追加告警不拒绝；默认 50。 |
+| `anchor.overflow_policy` | anchor | enum | "archive_lru" | enum(archive_lru) | hot | 是 | initial | 否 | v5.1-spec | 超限唯一策略 archive_lru：只归档同层最久未激活的 active 锚点（置 archived，零删除、可恢复）；reject_new 已停用，不再作为可选值（旧显式配置仅作迁移输入由设置迁移处理，新写拒绝）。 |
+| `anchor.host_auto_create_enabled` | anchor | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1.2-spec | IDE/全局锚点自动创建开关（kill switch）：默认 true；false 只停 IDE/全局新建、不删除已有锚点，session/scene 锚点不受影响；hot、可覆盖。 |
 | `dup_check.patrol_enabled` | dup_check | boolean | true | true\|false | hot | 是 | initial | 否 | v5.1-spec | 只读巡检开关 |
 | `dup_check.patrol_interval_days` | dup_check | integer | 7 | 1..365 | hot | 是 | initial | 否 | v5.1-spec | 巡检周期天数 |
 | `dup_check.report_dir` | dup_check | string | "{data_root}/patrol" |  | hot | 是 | initial | 否 | v5.1-spec | 巡检报告目录（路径模板） |

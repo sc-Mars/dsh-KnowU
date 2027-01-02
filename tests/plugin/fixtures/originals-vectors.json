@@ -1,0 +1,2153 @@
+{
+  "schema_version": 1,
+  "description": "Shared synthetic vectors for DSH originals: JS source predicate/extraction/fragments/pointers (host-originals.mjs) and Python cross-language checks (sha256_hex + build_original_index_ref). No real user data. Generated deterministically; regenerate with the L-C generator and verify with Python tests.",
+  "canonical_ref_rule": "ref_id = 'orig:v1:' + sha256(canonical_json({host,session,turn,offset:{start,end},sha256}))[:32]; canonical_json = sorted keys, UTF-8, ensure_ascii=false, separators(',',':')",
+  "host": "dsh",
+  "session": "sess-lc-vectors",
+  "turn": "1",
+  "MAX_SLICE_CODEPOINTS": 8192,
+  "event_cases": [
+    {
+      "name": "genuine_append",
+      "event": {
+        "type": "user/message",
+        "seq": 1,
+        "time": 1798684801000,
+        "data": {
+          "id": "msg-1",
+          "role": "user",
+          "source": {
+            "kind": "user"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C genuine append"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": true
+    },
+    {
+      "name": "genuine_legacy_no_surface_op",
+      "event": {
+        "type": "user/message",
+        "seq": 2,
+        "time": 1798684802000,
+        "data": {
+          "id": "msg-2",
+          "role": "user",
+          "source": {
+            "kind": "user"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C legacy no surfaceOp"
+            }
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "name": "replace_object_role_user_source_user",
+      "event": {
+        "type": "user/message",
+        "seq": 3,
+        "time": 1798684803000,
+        "data": {
+          "id": "msg-3",
+          "role": "user",
+          "source": {
+            "kind": "user"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C replace copy"
+            }
+          ]
+        },
+        "surfaceOp": {
+          "op": "replace",
+          "startSeq": 1,
+          "endSeq": 2
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "replace_string_unknown",
+      "event": {
+        "type": "user/message",
+        "seq": 4,
+        "time": 1798684804000,
+        "data": {
+          "id": "msg-4",
+          "role": "user",
+          "source": {
+            "kind": "user"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C replace string"
+            }
+          ]
+        },
+        "surfaceOp": "replace"
+      },
+      "expected": false
+    },
+    {
+      "name": "unknown_surface_op_merge",
+      "event": {
+        "type": "user/message",
+        "seq": 5,
+        "time": 1798684805000,
+        "data": {
+          "id": "msg-5",
+          "role": "user",
+          "source": {
+            "kind": "user"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C merge"
+            }
+          ]
+        },
+        "surfaceOp": "merge"
+      },
+      "expected": false
+    },
+    {
+      "name": "null_surface_op",
+      "event": {
+        "type": "user/message",
+        "seq": 6,
+        "time": 1798684806000,
+        "data": {
+          "id": "msg-6",
+          "role": "user",
+          "source": {
+            "kind": "user"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C null"
+            }
+          ]
+        },
+        "surfaceOp": null
+      },
+      "expected": false
+    },
+    {
+      "name": "injected_plugin_source",
+      "event": {
+        "type": "user/message",
+        "seq": 7,
+        "time": 1798684807000,
+        "data": {
+          "id": "msg-7",
+          "role": "user",
+          "source": {
+            "kind": "plugin:dsh-knowu"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C plugin injection"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": false
+    },
+    {
+      "name": "injected_runtime_context_source",
+      "event": {
+        "type": "user/message",
+        "seq": 8,
+        "time": 1798684808000,
+        "data": {
+          "id": "msg-8",
+          "role": "user",
+          "source": {
+            "kind": "runtime-context"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C runtime injection"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": false
+    },
+    {
+      "name": "injected_agent_instructions_source",
+      "event": {
+        "type": "user/message",
+        "seq": 9,
+        "time": 1798684809000,
+        "data": {
+          "id": "msg-9",
+          "role": "user",
+          "source": {
+            "kind": "agent-instructions"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C instructions injection"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": false
+    },
+    {
+      "name": "system_role_event",
+      "event": {
+        "type": "system/message",
+        "seq": 10,
+        "time": 1798684810000,
+        "data": {
+          "id": "msg-10",
+          "role": "system",
+          "source": {
+            "kind": "system-prompt"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C system"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": false
+    },
+    {
+      "name": "developer_message_event",
+      "event": {
+        "type": "developer/message",
+        "seq": 11,
+        "time": 1798684811000,
+        "data": {
+          "id": "msg-11",
+          "role": "developer",
+          "source": {
+            "kind": "system-prompt"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C developer"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": false
+    },
+    {
+      "name": "assistant_message_event",
+      "event": {
+        "type": "assistant/message",
+        "seq": 12,
+        "time": 1798684812000,
+        "data": {
+          "id": "msg-12",
+          "role": "assistant",
+          "source": {
+            "kind": "model"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C assistant"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": false
+    },
+    {
+      "name": "tool_message_event",
+      "event": {
+        "type": "tool/result",
+        "seq": 13,
+        "time": 1798684813000,
+        "data": {
+          "id": "msg-13",
+          "role": "tool",
+          "source": {
+            "kind": "tool"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C tool"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": false
+    },
+    {
+      "name": "missing_source",
+      "event": {
+        "type": "user/message",
+        "seq": 14,
+        "time": 1798684800000,
+        "surfaceOp": "append",
+        "data": {
+          "id": "msg-14",
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C no source"
+            }
+          ]
+        }
+      },
+      "expected": false
+    },
+    {
+      "name": "user_role_source_model",
+      "event": {
+        "type": "user/message",
+        "seq": 15,
+        "time": 1798684815000,
+        "data": {
+          "id": "msg-15",
+          "role": "user",
+          "source": {
+            "kind": "model"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "L-C wrong source"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": false
+    },
+    {
+      "name": "genuine_with_reasoning_and_image_blocks_still_event_true",
+      "event": {
+        "type": "user/message",
+        "seq": 16,
+        "time": 1798684816000,
+        "data": {
+          "id": "msg-16",
+          "role": "user",
+          "source": {
+            "kind": "user"
+          },
+          "content": [
+            {
+              "type": "reasoning",
+              "text": "L-C reasoning"
+            },
+            {
+              "type": "image",
+              "data": "x"
+            }
+          ]
+        },
+        "surfaceOp": "append"
+      },
+      "expected": true
+    }
+  ],
+  "turn_cases": [
+    {
+      "name": "multi_block_multi_message_seq_order",
+      "events": [
+        {
+          "type": "turn/start",
+          "seq": 0,
+          "time": 1798684800000,
+          "data": {
+            "turn": 0
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 5,
+          "time": 1798684805000,
+          "data": {
+            "id": "msg-b",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "最后一条"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "user/message",
+          "seq": 3,
+          "time": 1798684803000,
+          "data": {
+            "id": "msg-a",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "第一行"
+              },
+              {
+                "type": "text",
+                "text": "第二块🙂"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "user/message",
+          "seq": 4,
+          "time": 1798684804000,
+          "data": {
+            "id": "inj-4",
+            "role": "user",
+            "source": {
+              "kind": "runtime-context"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "注入不得进入"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "assistant/message",
+          "seq": 6,
+          "time": 1798684806000,
+          "surfaceOp": "append",
+          "data": {
+            "id": "asst-6",
+            "role": "assistant",
+            "source": {
+              "kind": "model",
+              "provider": "p",
+              "model": "m"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "助手不得进入"
+              }
+            ]
+          }
+        },
+        {
+          "type": "turn/end",
+          "seq": 7,
+          "time": 1798684807000,
+          "data": {
+            "turn": 0,
+            "reason": "completed"
+          }
+        }
+      ],
+      "expected_turns": [
+        {
+          "turn": "0",
+          "ts": 1798684803,
+          "text": "第一行\n第二块🙂\n最后一条",
+          "messages": [
+            {
+              "seq": 3,
+              "message_id": "msg-a",
+              "start": 0,
+              "end": 8,
+              "text": "第一行\n第二块🙂"
+            },
+            {
+              "seq": 5,
+              "message_id": "msg-b",
+              "start": 9,
+              "end": 13,
+              "text": "最后一条"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "blocks_join_lf_preserve_crlf_and_combining",
+      "events": [
+        {
+          "type": "turn/start",
+          "seq": 0,
+          "time": 1798684800000,
+          "data": {
+            "turn": 1
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 1,
+          "time": 1798684801000,
+          "data": {
+            "id": "msg-crlf",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "CRLF\r\n保留"
+              },
+              {
+                "type": "image",
+                "data": "x"
+              },
+              {
+                "type": "text",
+                "text": "é组合"
+              },
+              {
+                "type": "reasoning",
+                "text": "推理不进入"
+              },
+              {
+                "type": "file",
+                "name": "f"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "turn/end",
+          "seq": 2,
+          "time": 1798684802000,
+          "data": {
+            "turn": 1,
+            "reason": "completed"
+          }
+        }
+      ],
+      "expected_turns": [
+        {
+          "turn": "1",
+          "ts": 1798684801,
+          "text": "CRLF\r\n保留\né组合",
+          "messages": [
+            {
+              "seq": 1,
+              "message_id": "msg-crlf",
+              "start": 0,
+              "end": 13,
+              "text": "CRLF\r\n保留\né组合"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty_text_and_non_text_blocks_no_pointer",
+      "events": [
+        {
+          "type": "turn/start",
+          "seq": 0,
+          "time": 1798684800000,
+          "data": {
+            "turn": 2
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 1,
+          "time": 1798684801000,
+          "data": {
+            "id": "msg-1",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": ""
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "user/message",
+          "seq": 2,
+          "time": 1798684802000,
+          "data": {
+            "id": "msg-2",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": ""
+              },
+              {
+                "type": "text",
+                "text": ""
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "user/message",
+          "seq": 3,
+          "time": 1798684803000,
+          "data": {
+            "id": "msg-3",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "reasoning",
+                "text": "only reasoning"
+              },
+              {
+                "type": "image",
+                "data": "only image"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "user/message",
+          "seq": 4,
+          "time": 1798684804000,
+          "data": {
+            "id": "msg-4",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": []
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "turn/end",
+          "seq": 5,
+          "time": 1798684805000,
+          "data": {
+            "turn": 2,
+            "reason": "completed"
+          }
+        },
+        {
+          "type": "turn/start",
+          "seq": 6,
+          "time": 1798684800000,
+          "data": {
+            "turn": 3
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 7,
+          "time": 1798684807000,
+          "data": {
+            "id": "inj-7",
+            "role": "user",
+            "source": {
+              "kind": "runtime-context"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "only injection"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "assistant/message",
+          "seq": 8,
+          "time": 1798684808000,
+          "surfaceOp": "append",
+          "data": {
+            "id": "asst-8",
+            "role": "assistant",
+            "source": {
+              "kind": "model",
+              "provider": "p",
+              "model": "m"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "only assistant"
+              }
+            ]
+          }
+        },
+        {
+          "type": "tool/result",
+          "seq": 9,
+          "time": 1798684809000,
+          "surfaceOp": "append",
+          "data": {
+            "id": "tool-1",
+            "role": "tool",
+            "source": {
+              "kind": "tool",
+              "callId": "c"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "tool out"
+              }
+            ]
+          }
+        },
+        {
+          "type": "turn/end",
+          "seq": 10,
+          "time": 1798684810000,
+          "data": {
+            "turn": 3,
+            "reason": "completed"
+          }
+        }
+      ],
+      "expected_turns": []
+    },
+    {
+      "name": "legacy_no_surface_op_and_legacy_envelope_included",
+      "events": [
+        {
+          "type": "turn/start",
+          "seq": 0,
+          "time": 1798684800200,
+          "data": {
+            "turn": 4
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 1,
+          "time": 1798684801000,
+          "data": {
+            "id": "legacy-direct",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "旧事件直接形状"
+              }
+            ]
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 2,
+          "time": 1798684802000,
+          "data": {
+            "message": {
+              "id": "legacy-wrapped",
+              "role": "user",
+              "source": {
+                "kind": "user"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "旧事件包装形状"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "turn/end",
+          "seq": 3,
+          "time": 1798684803000,
+          "data": {
+            "turn": 4,
+            "reason": "completed"
+          }
+        },
+        {
+          "type": "turn/start",
+          "seq": 4,
+          "time": 1798684804000,
+          "data": {
+            "turn": 5
+          }
+        },
+        null,
+        null,
+        {
+          "type": "user/message",
+          "seq": 5,
+          "data": {
+            "id": "no-time",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "无事件时间回退 turn/start"
+              }
+            ]
+          }
+        }
+      ],
+      "expected_turns": [
+        {
+          "turn": "4",
+          "ts": 1798684801,
+          "text": "旧事件直接形状\n旧事件包装形状",
+          "messages": [
+            {
+              "seq": 1,
+              "message_id": "legacy-direct",
+              "start": 0,
+              "end": 7,
+              "text": "旧事件直接形状"
+            },
+            {
+              "seq": 2,
+              "message_id": "legacy-wrapped",
+              "start": 8,
+              "end": 15,
+              "text": "旧事件包装形状"
+            }
+          ]
+        },
+        {
+          "turn": "5",
+          "ts": 1798684804,
+          "text": "无事件时间回退 turn/start",
+          "messages": [
+            {
+              "seq": 5,
+              "message_id": "no-time",
+              "start": 0,
+              "end": 18,
+              "text": "无事件时间回退 turn/start"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "replace_object_and_unknown_surface_excluded",
+      "events": [
+        {
+          "type": "turn/start",
+          "seq": 0,
+          "time": 1798684800000,
+          "data": {
+            "turn": 6
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 1,
+          "time": 1798684801000,
+          "data": {
+            "id": "genuine",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "真实保留"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "user/message",
+          "seq": 2,
+          "time": 1798684802000,
+          "data": {
+            "id": "replace-copy",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "替换副本不得进入"
+              }
+            ]
+          },
+          "surfaceOp": {
+            "op": "replace",
+            "startSeq": 1,
+            "endSeq": 1
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 3,
+          "time": 1798684803000,
+          "data": {
+            "id": "unknown-op",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "未知来源不得进入"
+              }
+            ]
+          },
+          "surfaceOp": "rewrite"
+        },
+        {
+          "type": "user/message",
+          "seq": 4,
+          "time": 1798684804000,
+          "data": {
+            "id": "replace-string",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "字符串 replace 不得进入"
+              }
+            ]
+          },
+          "surfaceOp": "replace"
+        },
+        {
+          "type": "assistant/message",
+          "seq": 5,
+          "time": 1798684805000,
+          "surfaceOp": "append",
+          "data": {
+            "id": "asst-5",
+            "role": "assistant",
+            "source": {
+              "kind": "model",
+              "provider": "p",
+              "model": "m"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "回答不得进入"
+              }
+            ]
+          }
+        },
+        {
+          "type": "turn/end",
+          "seq": 6,
+          "time": 1798684806000,
+          "data": {
+            "turn": 6,
+            "reason": "completed"
+          }
+        }
+      ],
+      "expected_turns": [
+        {
+          "turn": "6",
+          "ts": 1798684801,
+          "text": "真实保留",
+          "messages": [
+            {
+              "seq": 1,
+              "message_id": "genuine",
+              "start": 0,
+              "end": 4,
+              "text": "真实保留"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two_turns_in_order",
+      "events": [
+        {
+          "type": "turn/start",
+          "seq": 0,
+          "time": 1798684800000,
+          "data": {
+            "turn": 8
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 1,
+          "time": 1798684801000,
+          "data": {
+            "id": "t8",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "第8轮"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "turn/end",
+          "seq": 2,
+          "time": 1798684802000,
+          "data": {
+            "turn": 8,
+            "reason": "completed"
+          }
+        },
+        {
+          "type": "turn/start",
+          "seq": 3,
+          "time": 1798684800000,
+          "data": {
+            "turn": 9
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 4,
+          "time": 1798684804000,
+          "data": {
+            "id": "t9a",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "第9轮-甲"
+              },
+              {
+                "type": "text",
+                "text": "第9轮-乙"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "user/message",
+          "seq": 5,
+          "time": 1798684805000,
+          "data": {
+            "id": "t9b",
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "第9轮-丙"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "turn/end",
+          "seq": 6,
+          "time": 1798684806000,
+          "data": {
+            "turn": 9,
+            "reason": "completed"
+          }
+        },
+        {
+          "type": "turn/start",
+          "seq": 7,
+          "time": 1798684800000,
+          "data": {
+            "turn": 11
+          }
+        },
+        {
+          "type": "user/message",
+          "seq": 8,
+          "time": 1798684808000,
+          "data": {
+            "id": "inj-8",
+            "role": "user",
+            "source": {
+              "kind": "runtime-context"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "仅注入的 turn 不出现"
+              }
+            ]
+          },
+          "surfaceOp": "append"
+        },
+        {
+          "type": "turn/end",
+          "seq": 9,
+          "time": 1798684809000,
+          "data": {
+            "turn": 11,
+            "reason": "completed"
+          }
+        }
+      ],
+      "expected_turns": [
+        {
+          "turn": "8",
+          "ts": 1798684801,
+          "text": "第8轮",
+          "messages": [
+            {
+              "seq": 1,
+              "message_id": "t8",
+              "start": 0,
+              "end": 3,
+              "text": "第8轮"
+            }
+          ]
+        },
+        {
+          "turn": "9",
+          "ts": 1798684804,
+          "text": "第9轮-甲\n第9轮-乙\n第9轮-丙",
+          "messages": [
+            {
+              "seq": 4,
+              "message_id": "t9a",
+              "start": 0,
+              "end": 11,
+              "text": "第9轮-甲\n第9轮-乙"
+            },
+            {
+              "seq": 5,
+              "message_id": "t9b",
+              "start": 12,
+              "end": 17,
+              "text": "第9轮-丙"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "fragment_cases": [
+    {
+      "name": "zh_emoji_combining_crlf_single_block",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "中文🙂é\r\n第二行😀",
+      "options": {
+        "maxChars": 2000,
+        "preferNaturalBoundary": true
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 11
+          },
+          "sha256": "10adf8b1ea8ae2e927dc4fa77d95d1c2b74810ecc6c3891dcf0b40df41794400",
+          "message_id": null,
+          "seq": null,
+          "part": 0,
+          "text": "中文🙂é\r\n第二行😀",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 11
+            },
+            "sha256": "10adf8b1ea8ae2e927dc4fa77d95d1c2b74810ecc6c3891dcf0b40df41794400",
+            "part": 0
+          },
+          "ref_id": "orig:v1:83d0c230a74ce2daede16ac8dd1de9f8"
+        }
+      ]
+    },
+    {
+      "name": "multi_messages_no_cross_boundary",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "甲\n乙😀丙\n第二条",
+      "options": {
+        "maxChars": 2000,
+        "preferNaturalBoundary": true,
+        "messages": [
+          {
+            "start": 0,
+            "end": 5,
+            "message_id": "m1",
+            "seq": 5
+          },
+          {
+            "start": 6,
+            "end": 9,
+            "message_id": "m2",
+            "seq": 6
+          }
+        ]
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 5
+          },
+          "sha256": "93ff66c2914978b9e19ee90aa0750f19eb5fe672234435a2cc405dbc5594c0ea",
+          "message_id": "m1",
+          "seq": 5,
+          "part": 0,
+          "text": "甲\n乙😀丙",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 5
+            },
+            "sha256": "93ff66c2914978b9e19ee90aa0750f19eb5fe672234435a2cc405dbc5594c0ea",
+            "message_id": "m1",
+            "seq": 5,
+            "part": 0
+          },
+          "ref_id": "orig:v1:d4cf28d3a0b567f98816f75bee343134"
+        },
+        {
+          "offset": {
+            "start": 6,
+            "end": 9
+          },
+          "sha256": "09aa890b58c67d4b693dab9f135881895129a703c21f77fcf2ff3c8e34a2e7ed",
+          "message_id": "m2",
+          "seq": 6,
+          "part": 0,
+          "text": "第二条",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 6,
+              "end": 9
+            },
+            "sha256": "09aa890b58c67d4b693dab9f135881895129a703c21f77fcf2ff3c8e34a2e7ed",
+            "message_id": "m2",
+            "seq": 6,
+            "part": 0
+          },
+          "ref_id": "orig:v1:cac81ccedc536abe2942229de965f547"
+        }
+      ]
+    },
+    {
+      "name": "natural_boundary_within_message",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "AAAA\nBBBB\nCCCC",
+      "options": {
+        "maxChars": 8,
+        "preferNaturalBoundary": true,
+        "messages": [
+          {
+            "start": 0,
+            "end": 14,
+            "message_id": "m-nl",
+            "seq": 7
+          }
+        ]
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 5
+          },
+          "sha256": "4677942dfa3e74b5dea7484661a2485bb73ba422eb72d311fdb39372c019c615",
+          "message_id": "m-nl",
+          "seq": 7,
+          "part": 0,
+          "text": "AAAA\n",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 5
+            },
+            "sha256": "4677942dfa3e74b5dea7484661a2485bb73ba422eb72d311fdb39372c019c615",
+            "message_id": "m-nl",
+            "seq": 7,
+            "part": 0
+          },
+          "ref_id": "orig:v1:e6c773da643bd0a75311c2eefd209f55"
+        },
+        {
+          "offset": {
+            "start": 5,
+            "end": 10
+          },
+          "sha256": "0bc4ed515ae40a64321fceadbbecceee6ea5baf3b6cf3f566f058cfce518aecc",
+          "message_id": "m-nl",
+          "seq": 7,
+          "part": 1,
+          "text": "BBBB\n",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 5,
+              "end": 10
+            },
+            "sha256": "0bc4ed515ae40a64321fceadbbecceee6ea5baf3b6cf3f566f058cfce518aecc",
+            "message_id": "m-nl",
+            "seq": 7,
+            "part": 1
+          },
+          "ref_id": "orig:v1:66eb619cc69589b0bc5d4bd144e9092e"
+        },
+        {
+          "offset": {
+            "start": 10,
+            "end": 14
+          },
+          "sha256": "90b4853e06e722c63b4270463cf558684d7a1e77605d3ad36489d6146e42ab87",
+          "message_id": "m-nl",
+          "seq": 7,
+          "part": 2,
+          "text": "CCCC",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 10,
+              "end": 14
+            },
+            "sha256": "90b4853e06e722c63b4270463cf558684d7a1e77605d3ad36489d6146e42ab87",
+            "message_id": "m-nl",
+            "seq": 7,
+            "part": 2
+          },
+          "ref_id": "orig:v1:85b78ada89bdeb2e851b340734ed91c8"
+        }
+      ]
+    },
+    {
+      "name": "natural_boundary_at_index_zero_not_used",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "\nABCDEFGHIJ",
+      "options": {
+        "maxChars": 5,
+        "preferNaturalBoundary": true
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 5
+          },
+          "sha256": "72fdfc55d2eecb80f556e4f8146c4b5e6029121d01d49c2f5ef7e164b3de3692",
+          "message_id": null,
+          "seq": null,
+          "part": 0,
+          "text": "\nABCD",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 5
+            },
+            "sha256": "72fdfc55d2eecb80f556e4f8146c4b5e6029121d01d49c2f5ef7e164b3de3692",
+            "part": 0
+          },
+          "ref_id": "orig:v1:08fad7f6816d4e9cdc593e9a69379752"
+        },
+        {
+          "offset": {
+            "start": 5,
+            "end": 10
+          },
+          "sha256": "b95e090569ada3d3211eb51cb3d37db309917c57a3ce26236cd494629233c9bc",
+          "message_id": null,
+          "seq": null,
+          "part": 1,
+          "text": "EFGHI",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 5,
+              "end": 10
+            },
+            "sha256": "b95e090569ada3d3211eb51cb3d37db309917c57a3ce26236cd494629233c9bc",
+            "part": 1
+          },
+          "ref_id": "orig:v1:ed10420ff0df9a2189ee4e8202d631b5"
+        },
+        {
+          "offset": {
+            "start": 10,
+            "end": 11
+          },
+          "sha256": "6da43b944e494e885e69af021f93c6d9331c78aa228084711429160a5bbd15b5",
+          "message_id": null,
+          "seq": null,
+          "part": 2,
+          "text": "J",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 10,
+              "end": 11
+            },
+            "sha256": "6da43b944e494e885e69af021f93c6d9331c78aa228084711429160a5bbd15b5",
+            "part": 2
+          },
+          "ref_id": "orig:v1:76f87cc8cc59b8a28db9a7a8b4fff230"
+        }
+      ]
+    },
+    {
+      "name": "natural_boundary_true_vs_false",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "AA\nBBBBBB",
+      "options": {
+        "maxChars": 5,
+        "preferNaturalBoundary": true
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 3
+          },
+          "sha256": "da681d6977c927d5a0989d0c9a381e90afc9b2a39ce07e771ea01839e7e99969",
+          "message_id": null,
+          "seq": null,
+          "part": 0,
+          "text": "AA\n",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 3
+            },
+            "sha256": "da681d6977c927d5a0989d0c9a381e90afc9b2a39ce07e771ea01839e7e99969",
+            "part": 0
+          },
+          "ref_id": "orig:v1:413b68d578d6c12a384ea5cd7d250fe6"
+        },
+        {
+          "offset": {
+            "start": 3,
+            "end": 8
+          },
+          "sha256": "0fad32b1e81a318bb7ec37b8b6cd180d1b86cb279240142348a3ecd435cd0742",
+          "message_id": null,
+          "seq": null,
+          "part": 1,
+          "text": "BBBBB",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 3,
+              "end": 8
+            },
+            "sha256": "0fad32b1e81a318bb7ec37b8b6cd180d1b86cb279240142348a3ecd435cd0742",
+            "part": 1
+          },
+          "ref_id": "orig:v1:d687b1adf4fbc2a1678f9835107f0c9c"
+        },
+        {
+          "offset": {
+            "start": 8,
+            "end": 9
+          },
+          "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+          "message_id": null,
+          "seq": null,
+          "part": 2,
+          "text": "B",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 8,
+              "end": 9
+            },
+            "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+            "part": 2
+          },
+          "ref_id": "orig:v1:a817ca0b7398f3d53128281f2f2ff905"
+        }
+      ]
+    },
+    {
+      "name": "prefer_natural_boundary_false",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "AA\nBBBBBB",
+      "options": {
+        "maxChars": 5,
+        "preferNaturalBoundary": false
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 5
+          },
+          "sha256": "958ca1ca00629f9bf932e12eff4f6036a33494ad6391cfe6aca12d865cfb815f",
+          "message_id": null,
+          "seq": null,
+          "part": 0,
+          "text": "AA\nBB",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 5
+            },
+            "sha256": "958ca1ca00629f9bf932e12eff4f6036a33494ad6391cfe6aca12d865cfb815f",
+            "part": 0
+          },
+          "ref_id": "orig:v1:93c85d0c0c2cfee4bf27fc7edc257f9d"
+        },
+        {
+          "offset": {
+            "start": 5,
+            "end": 9
+          },
+          "sha256": "4a8d8134f29b0b7b60c126f5532bc9f5d9bb73037373cf6fb872d81f1dcefdfd",
+          "message_id": null,
+          "seq": null,
+          "part": 1,
+          "text": "BBBB",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 5,
+              "end": 9
+            },
+            "sha256": "4a8d8134f29b0b7b60c126f5532bc9f5d9bb73037373cf6fb872d81f1dcefdfd",
+            "part": 1
+          },
+          "ref_id": "orig:v1:c957dd21040c3075d4e451bc3f54cab3"
+        }
+      ]
+    },
+    {
+      "name": "max_chars_1_with_emoji",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "😀a",
+      "options": {
+        "maxChars": 1,
+        "preferNaturalBoundary": true
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 1
+          },
+          "sha256": "f0443a342c5ef54783a111b51ba56c938e474c32324d90c3a60c9c8e3a37e2d9",
+          "message_id": null,
+          "seq": null,
+          "part": 0,
+          "text": "😀",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 1
+            },
+            "sha256": "f0443a342c5ef54783a111b51ba56c938e474c32324d90c3a60c9c8e3a37e2d9",
+            "part": 0
+          },
+          "ref_id": "orig:v1:4bbae3babf0a775e882ea655bfd255c7"
+        },
+        {
+          "offset": {
+            "start": 1,
+            "end": 2
+          },
+          "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+          "message_id": null,
+          "seq": null,
+          "part": 1,
+          "text": "a",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 1,
+              "end": 2
+            },
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "part": 1
+          },
+          "ref_id": "orig:v1:e4cc96e0803abe8c0f20dee1bec74441"
+        }
+      ]
+    },
+    {
+      "name": "empty_text_returns_no_fragments",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "",
+      "options": {
+        "maxChars": 2000,
+        "preferNaturalBoundary": true
+      },
+      "expected": []
+    },
+    {
+      "name": "whitespace_crlf_not_normalized",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "  a \t\r\n",
+      "options": {
+        "maxChars": 2000,
+        "preferNaturalBoundary": true
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 7
+          },
+          "sha256": "7ea857d056fb697bf7e129fdafa0f60ce14f6446960fb7ce54c4532c3518f474",
+          "message_id": null,
+          "seq": null,
+          "part": 0,
+          "text": "  a \t\r\n",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 7
+            },
+            "sha256": "7ea857d056fb697bf7e129fdafa0f60ce14f6446960fb7ce54c4532c3518f474",
+            "part": 0
+          },
+          "ref_id": "orig:v1:71d02e87fcf3af6b4c32325128231098"
+        }
+      ]
+    },
+    {
+      "name": "split_long_single_message_no_newline",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "xxxxx",
+      "options": {
+        "maxChars": 2,
+        "preferNaturalBoundary": true
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 2
+          },
+          "sha256": "5dde896887f6754c9b15bfe3a441ae4806df2fde94001311e08bf110622e0bbe",
+          "message_id": null,
+          "seq": null,
+          "part": 0,
+          "text": "xx",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 2
+            },
+            "sha256": "5dde896887f6754c9b15bfe3a441ae4806df2fde94001311e08bf110622e0bbe",
+            "part": 0
+          },
+          "ref_id": "orig:v1:778e4e0596f720403e6d56f7df92707f"
+        },
+        {
+          "offset": {
+            "start": 2,
+            "end": 4
+          },
+          "sha256": "5dde896887f6754c9b15bfe3a441ae4806df2fde94001311e08bf110622e0bbe",
+          "message_id": null,
+          "seq": null,
+          "part": 1,
+          "text": "xx",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 2,
+              "end": 4
+            },
+            "sha256": "5dde896887f6754c9b15bfe3a441ae4806df2fde94001311e08bf110622e0bbe",
+            "part": 1
+          },
+          "ref_id": "orig:v1:42562e34fed490cec7f0580222da49f0"
+        },
+        {
+          "offset": {
+            "start": 4,
+            "end": 5
+          },
+          "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+          "message_id": null,
+          "seq": null,
+          "part": 2,
+          "text": "x",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 4,
+              "end": 5
+            },
+            "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+            "part": 2
+          },
+          "ref_id": "orig:v1:e84357e2b5a32f135f0008687f7ca6c5"
+        }
+      ]
+    },
+    {
+      "name": "multiple_messages_each_split",
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "turnText": "abcde\nfgh",
+      "options": {
+        "maxChars": 2,
+        "preferNaturalBoundary": true,
+        "messages": [
+          {
+            "start": 0,
+            "end": 5,
+            "message_id": "m-abcde",
+            "seq": 1
+          },
+          {
+            "start": 6,
+            "end": 9,
+            "message_id": "m-fgh",
+            "seq": 2
+          }
+        ]
+      },
+      "expected": [
+        {
+          "offset": {
+            "start": 0,
+            "end": 2
+          },
+          "sha256": "fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603",
+          "message_id": "m-abcde",
+          "seq": 1,
+          "part": 0,
+          "text": "ab",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 0,
+              "end": 2
+            },
+            "sha256": "fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603",
+            "message_id": "m-abcde",
+            "seq": 1,
+            "part": 0
+          },
+          "ref_id": "orig:v1:6863cad17c2706ab6448cd71c7187725"
+        },
+        {
+          "offset": {
+            "start": 2,
+            "end": 4
+          },
+          "sha256": "21e721c35a5823fdb452fa2f9f0a612c74fb952e06927489c6b27a43b817bed4",
+          "message_id": "m-abcde",
+          "seq": 1,
+          "part": 1,
+          "text": "cd",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 2,
+              "end": 4
+            },
+            "sha256": "21e721c35a5823fdb452fa2f9f0a612c74fb952e06927489c6b27a43b817bed4",
+            "message_id": "m-abcde",
+            "seq": 1,
+            "part": 1
+          },
+          "ref_id": "orig:v1:5b8acad60e81bb92b08ea80ea5b74f23"
+        },
+        {
+          "offset": {
+            "start": 4,
+            "end": 5
+          },
+          "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea",
+          "message_id": "m-abcde",
+          "seq": 1,
+          "part": 2,
+          "text": "e",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 4,
+              "end": 5
+            },
+            "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea",
+            "message_id": "m-abcde",
+            "seq": 1,
+            "part": 2
+          },
+          "ref_id": "orig:v1:1a0f508fe69fa7147e743c045d82e6ec"
+        },
+        {
+          "offset": {
+            "start": 6,
+            "end": 8
+          },
+          "sha256": "c380779f6175766fdbe90940851fff3995d343c63bbb82f816843c1d5100865e",
+          "message_id": "m-fgh",
+          "seq": 2,
+          "part": 0,
+          "text": "fg",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 6,
+              "end": 8
+            },
+            "sha256": "c380779f6175766fdbe90940851fff3995d343c63bbb82f816843c1d5100865e",
+            "message_id": "m-fgh",
+            "seq": 2,
+            "part": 0
+          },
+          "ref_id": "orig:v1:8b25a262103e6ad7a64a213278716260"
+        },
+        {
+          "offset": {
+            "start": 8,
+            "end": 9
+          },
+          "sha256": "aaa9402664f1a41f40ebbc52c9993eb66aeb366602958fdfaa283b71e64db123",
+          "message_id": "m-fgh",
+          "seq": 2,
+          "part": 1,
+          "text": "h",
+          "pointer": {
+            "host": "dsh",
+            "session": "sess-lc-vectors",
+            "turn": "1",
+            "offset": {
+              "start": 8,
+              "end": 9
+            },
+            "sha256": "aaa9402664f1a41f40ebbc52c9993eb66aeb366602958fdfaa283b71e64db123",
+            "message_id": "m-fgh",
+            "seq": 2,
+            "part": 1
+          },
+          "ref_id": "orig:v1:88e63dc36d3e4ea7633cb5597e41c37f"
+        }
+      ]
+    }
+  ],
+  "ref_id": {
+    "base_pointer": {
+      "host": "dsh",
+      "session": "sess-lc-vectors",
+      "turn": "1",
+      "offset": {
+        "start": 2,
+        "end": 7
+      },
+      "sha256": "153ecc96b9c9f31a709c6b9fea934cf6b4e286fa00cb04517a580ac17ec2d556"
+    },
+    "base_ref_id": "orig:v1:3aaa50c745e3888e87256f649b12becb",
+    "independence_variants": [
+      {
+        "pointer": {
+          "host": "dsh",
+          "session": "sess-lc-vectors",
+          "turn": "1",
+          "offset": {
+            "start": 2,
+            "end": 7
+          },
+          "sha256": "153ecc96b9c9f31a709c6b9fea934cf6b4e286fa00cb04517a580ac17ec2d556",
+          "message_id": "m-1",
+          "seq": 5,
+          "part": 0,
+          "ts": 1798684800.25,
+          "scene_id": "scene-a"
+        },
+        "expected_ref_id": "orig:v1:3aaa50c745e3888e87256f649b12becb"
+      },
+      {
+        "pointer": {
+          "host": "dsh",
+          "session": "sess-lc-vectors",
+          "turn": "1",
+          "offset": {
+            "start": 2,
+            "end": 7
+          },
+          "sha256": "153ecc96b9c9f31a709c6b9fea934cf6b4e286fa00cb04517a580ac17ec2d556",
+          "message_id": "m-2",
+          "seq": 99,
+          "part": 3,
+          "ts": 1798684999.5,
+          "scene_id": "scene-b"
+        },
+        "expected_ref_id": "orig:v1:3aaa50c745e3888e87256f649b12becb"
+      },
+      {
+        "pointer": {
+          "host": "dsh",
+          "session": "sess-lc-vectors",
+          "turn": "1",
+          "offset": {
+            "start": 2,
+            "end": 7
+          },
+          "sha256": "153ecc96b9c9f31a709c6b9fea934cf6b4e286fa00cb04517a580ac17ec2d556",
+          "message_id": "m-3",
+          "seq": 100,
+          "part": 1
+        },
+        "expected_ref_id": "orig:v1:3aaa50c745e3888e87256f649b12becb"
+      }
+    ],
+    "sensitive_variants": [
+      {
+        "reason": "different_session",
+        "pointer": {
+          "host": "dsh",
+          "session": "sess-lc-other",
+          "turn": "1",
+          "offset": {
+            "start": 2,
+            "end": 7
+          },
+          "sha256": "153ecc96b9c9f31a709c6b9fea934cf6b4e286fa00cb04517a580ac17ec2d556"
+        },
+        "expected_ref_id": "orig:v1:a32885150d11b5b40ab75bcc56d906e7"
+      },
+      {
+        "reason": "different_turn",
+        "pointer": {
+          "host": "dsh",
+          "session": "sess-lc-vectors",
+          "turn": "2",
+          "offset": {
+            "start": 2,
+            "end": 7
+          },
+          "sha256": "153ecc96b9c9f31a709c6b9fea934cf6b4e286fa00cb04517a580ac17ec2d556"
+        },
+        "expected_ref_id": "orig:v1:336d134d590cd7dbfdab61c6801a6a94"
+      },
+      {
+        "reason": "different_offset",
+        "pointer": {
+          "host": "dsh",
+          "session": "sess-lc-vectors",
+          "turn": "1",
+          "offset": {
+            "start": 1,
+            "end": 7
+          },
+          "sha256": "153ecc96b9c9f31a709c6b9fea934cf6b4e286fa00cb04517a580ac17ec2d556"
+        },
+        "expected_ref_id": "orig:v1:c0d241db91498719e04a7667d0961ffe"
+      },
+      {
+        "reason": "different_sha256",
+        "pointer": {
+          "host": "dsh",
+          "session": "sess-lc-vectors",
+          "turn": "1",
+          "offset": {
+            "start": 2,
+            "end": 7
+          },
+          "sha256": "a53ecc96b9c9f31a709c6b9fea934cf6b4e286fa00cb04517a580ac17ec2d556"
+        },
+        "expected_ref_id": "orig:v1:209b3bde811bf51f64c612400a62e90b"
+      },
+      {
+        "reason": "different_host",
+        "pointer": {
+          "host": "dsh2",
+          "session": "sess-lc-vectors",
+          "turn": "1",
+          "offset": {
+            "start": 2,
+            "end": 7
+          },
+          "sha256": "153ecc96b9c9f31a709c6b9fea934cf6b4e286fa00cb04517a580ac17ec2d556"
+        },
+        "expected_ref_id": "orig:v1:3c7106f8fc0cc03d070d32fb319582dd"
+      }
+    ]
+  },
+  "slice_cases": [
+    {
+      "name": "emoji_combining_crlf_slice",
+      "text": "中文🙂é\r\n第二行😀",
+      "start": 2,
+      "end": 7,
+      "expected": "🙂é\r\n"
+    }
+  ],
+  "slice_error_cases": [
+    {
+      "name": "empty_range",
+      "text": "ab",
+      "start": 1,
+      "end": 1,
+      "expected_error": "reference_pointer_out_of_range"
+    },
+    {
+      "name": "negative_start",
+      "text": "ab",
+      "start": -1,
+      "end": 1,
+      "expected_error": "reference_pointer_out_of_range"
+    },
+    {
+      "name": "beyond_end",
+      "text": "ab",
+      "start": 0,
+      "end": 3,
+      "expected_error": "reference_pointer_out_of_range"
+    },
+    {
+      "name": "string_offset_not_integer",
+      "text": "ab",
+      "start": "0",
+      "end": 2,
+      "expected_error": "reference_pointer_out_of_range"
+    }
+  ]
+}

@@ -30,6 +30,10 @@ class ParameterStore:
       PARAM_CROSS_CONSTRAINT (fail).
     ``reload()`` refreshes hot keys only and keeps restart-only keys at their
     start-time value while emitting PARAM_RESTART_REQUIRED warnings.
+    Legacy ``anchor.overflow_policy="reject_new"`` normalizes to ``archive_lru``
+    in memory with a PARAM_LEGACY_MIGRATED diagnostic; the parameter file is
+    never rewritten here (persistent migration belongs to SettingsService and
+    requires the P0 plugin-parameter gate).
     """
 
     def __init__(self, overrides_path: str | Path | None = None) -> None:
@@ -245,7 +249,29 @@ class ParameterStore:
                 expected="object mapping parameter keys to values",
                 actual=type(overrides).__name__,
             )
-        return overrides, []
+        alerts: list[Diagnostic] = []
+        normalized = dict(overrides)
+        if normalized.get("anchor.overflow_policy") == "reject_new":
+            # v5.1.2: reject_new is retired.  An old explicit configuration
+            # loads cleanly by mapping it to archive_lru in memory only; the
+            # on-disk file is left untouched for SettingsService to migrate
+            # (backup/atomic write/audit/reload) after the P0 gate.
+            normalized["anchor.overflow_policy"] = "archive_lru"
+            alerts.append(
+                Diagnostic(
+                    code="PARAM_LEGACY_MIGRATED",
+                    message="旧锚点超限策略 reject_new 已停用，内存中归一为 archive_lru（不修改参数文件）",
+                    severity="warning",
+                    details={
+                        "file": label,
+                        "key": "anchor.overflow_policy",
+                        "old_value": "reject_new",
+                        "new_value": "archive_lru",
+                        "action": "in-memory normalization; persistent migration owned by SettingsService",
+                    },
+                )
+            )
+        return normalized, alerts
 
     def _candidate_values(self, overrides: dict[str, Any]) -> dict[str, Any]:
         candidate = {

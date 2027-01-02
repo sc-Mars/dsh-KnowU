@@ -1448,6 +1448,7 @@ def _assemble_result(
     stop_reason: str,
     clock: Callable[[], float],
     total_deadline: float,
+    residual: float | None = None,
     seed_only: bool = False,
     disabled: bool = False,
     parents: Mapping[str, tuple[str, Arc]] | None = None,
@@ -1541,6 +1542,11 @@ def _assemble_result(
         "converged": bool(converged),
         "timed_out": bool(timed_out),
         "stop_reason": stop_reason,
+        # Additive observability only: a numeric residual is reported solely
+        # when B produced the final result (final L0/B).  A/seed/disabled and
+        # every degraded or B-then-A path report null so a mid-flight B value
+        # can never masquerade as the final residual.
+        "residual": None if residual is None else float(residual),
         "seed_count": len(seeds_norm),
         "seed_share": float(seed_share),
         "seeds": {node: float(score) for node, score in seeds_norm.items()},
@@ -1699,6 +1705,11 @@ def run_assoc_cascade(
         shrink: bool = False,
         stop_reason: str | None = None,
     ) -> dict[str, Any]:
+        # Only the final B result at L0 carries B's last max_delta; B values
+        # from a run that degraded to A (L1/L2/L3) are discarded.
+        residual = (
+            result.get("max_delta") if level == "L0" and method == "B" else None
+        )
         return _assemble_result(
             level=level,
             method=method,
@@ -1716,6 +1727,7 @@ def run_assoc_cascade(
             stop_reason=stop_reason or str(result.get("stop_reason", "")),
             clock=tick,
             total_deadline=total_deadline,
+            residual=residual,
             parents=result.get("parents"),
             shrink=shrink,
             hop_limit=int(result.get("effective_hop_limit", 0)),
@@ -2002,6 +2014,7 @@ class RelatedExpansionAdapter:
                     "level": "L3",
                     "method": "seed-only",
                     "reason": "config_unavailable",
+                    "residual": None,
                     "enabled": False,
                     "degraded": True,
                     "inference_only": True,
@@ -2076,6 +2089,7 @@ class RelatedExpansionAdapter:
                         "level": "L3",
                         "method": "seed-only",
                         "reason": "unexpected_error",
+                        "residual": None,
                         "degraded": True,
                         "inference_only": True,
                         "fact": False,

@@ -14,7 +14,35 @@ from .duplicates import (
 )
 from .params import PolicyParams
 from .text import is_anchor_id, normalize_title, view_get
-from .validation import has_event_source, is_non_empty_str, is_valid_evidence_item, is_valid_source_ref
+from .validation import has_event_source, is_non_empty_str, validate_evidence_list, validate_source_ref
+
+_MISSING = object()
+
+# Fallback field paths for rules that do not attach explicit field-level issues.
+_RULE_FIELD = {
+    "title_missing": "title",
+    "title_too_long": "title",
+    "title_too_short": "title",
+    "title_generic": "title",
+    "body_too_long": "body",
+    "reference_text_equals_body": "body",
+    "granularity_multiple_units": "body",
+    "empty_shell_without_source": "body",
+    "body_equals_title": "body",
+    "body_too_short": "body",
+    "body_placeholder": "body",
+    "source_missing": "source_refs",
+    "source_invalid": "source_refs",
+    "evidence_missing": "evidence",
+    "evidence_invalid": "evidence",
+    "retrieval_source_missing": "source_refs",
+    "exact_duplicate": "title",
+    "same_title_decision_required": "duplicate_decision",
+    "same_title_decision_invalid": "duplicate_decision",
+    "duplicate_decision_invalid": "duplicate_decision",
+    "near_title_similar": "title",
+    "cross_scene_same_title": "title",
+}
 
 # Rule metadata mirrors the frozen contract appendix (stage/order/reasons/suggestion action).
 # Levels for configurable rules are never stored here; they are read from PolicyParams.
@@ -230,11 +258,41 @@ def _unique_rule_ids(findings: Sequence[Mapping[str, Any]]) -> list[str]:
     return seen
 
 
+def _finding_issues(finding: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Concrete issues of one finding (explicit details.issues or a reason fallback)."""
+
+    explicit = None
+    details = finding.get("details")
+    if isinstance(details, Mapping):
+        raw = details.get("issues")
+        if isinstance(raw, list) and raw:
+            explicit = [dict(item) for item in raw if isinstance(item, Mapping)]
+    if explicit:
+        return explicit
+    reason = str(finding.get("reason_code") or "gate_blocked")
+    field = None
+    if isinstance(details, Mapping) and isinstance(details.get("field"), str):
+        field = details["field"]
+    if not field:
+        field = _RULE_FIELD.get(reason, "body")
+    return [{"code": reason, "path": field, "message": str(finding.get("message") or "")}]
+
+
+def _all_blocking_issues(findings: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    issues: list[dict[str, Any]] = []
+    for finding in findings:
+        if finding.get("severity") != "block":
+            continue
+        issues.extend(_finding_issues(finding))
+    return issues
+
+
 def _blocked_receipt(state: dict[str, Any], stage: str, blocking: Mapping[str, Any]) -> dict[str, Any]:
     findings = list(state["findings"])
     candidates = list(state["duplicate_candidates"])
     existing_node_id = state["existing_node_id"]
     summary = state.get("duplicate_summary")
+    block_issues = _all_blocking_issues(findings)
     details: dict[str, Any] = {
         "stage": stage,
         "reason_code": blocking.get("reason_code"),
@@ -250,6 +308,23 @@ def _blocked_receipt(state: dict[str, Any], stage: str, blocking: Mapping[str, A
     if isinstance(blocking.get("details"), Mapping):
         for key, value in blocking["details"].items():
             details.setdefault(key, value)
+    # v5.1.2 KU-PRD-C-6031: aggregate every blocking issue (cross-rule) with its
+    # precise JSON path while keeping the legacy reason_code/findings/field shape.
+    details["issues"] = block_issues
+    if block_issues:
+        details["sub_reason"] = block_issues[0].get("code")
+    else:
+        details.setdefault("sub_reason", blocking.get("reason_code"))
+    if not isinstance(details.get("field"), str) or not details.get("field"):
+        if block_issues:
+            first_issue = block_issues[0]
+            path = first_issue.get("path") if isinstance(first_issue, Mapping) else None
+            details["field"] = path if isinstance(path, str) and path else "body"
+        else:
+            details["field"] = _RULE_FIELD.get(str(blocking.get("reason_code") or ""), "body")
+    message = str(blocking.get("message", "写入被门禁拦截"))
+    if len(block_issues) > 1:
+        message = f"{message}；另有 {len(block_issues) - 1} 项问题"
     return {
         "decision": "blocked",
         "ok": False,
@@ -267,7 +342,7 @@ def _blocked_receipt(state: dict[str, Any], stage: str, blocking: Mapping[str, A
         "node_id": None,
         "error": {
             "code": "E_CARD_GATE_BLOCKED",
-            "message": blocking.get("message", "写入被门禁拦截"),
+            "message": message,
             "details": details,
         },
         "audit": {
@@ -520,53 +595,108 @@ def evaluate_write(
         and source_missing
     )
     if source_missing and not allow_no_source:
+        source_issue = {
+            "code": "missing_or_empty",
+            "path": "source_refs",
+            "message": "缺少来源 source_refs：source_refs 缺失或为空数组",
+        }
         add(
             _rule_finding(
                 "source.required",
                 "source_missing",
-                "缺少来源 source_refs",
+                source_issue["message"],
                 params,
                 suggestion=_suggestion("add_source", "补充可解析 source_refs"),
+                details={
+                    "field": "source_refs",
+                    "sub_reason": source_issue["code"],
+                    "issues": [source_issue],
+                },
             )
         )
-    elif not all(is_valid_source_ref(item) for item in source_refs):
-        add(
-            _rule_finding(
-                "source.required",
-                "source_invalid",
-                "来源不可解析",
-                params,
-                suggestion=_suggestion("add_source", "按 SourceRef 结构修正来源"),
+    elif isinstance(source_refs, (list, tuple)):
+        ref_issues: list[dict[str, Any]] = []
+        for ref_index, item in enumerate(source_refs):
+            ref_issues.extend(validate_source_ref(item, f"source_refs[{ref_index}]"))
+        if ref_issues:
+            first_ref = ref_issues[0]
+            add(
+                _rule_finding(
+                    "source.required",
+                    "source_invalid",
+                    f"来源不可解析：{first_ref.get('message') or 'SourceRef 非法'}",
+                    params,
+                    suggestion=_suggestion("add_source", "按 SourceRef 结构修正来源"),
+                    details={
+                        "field": "source_refs",
+                        "sub_reason": first_ref.get("code"),
+                        "issues": ref_issues,
+                    },
+                )
             )
-        )
-    if (not isinstance(evidence, (list, tuple)) or len(evidence) < 1) and not allow_no_source:
-        add(
-            _rule_finding(
-                "source.evidence_required",
-                "evidence_missing",
-                "缺少证据 evidence",
-                params,
-                suggestion=_suggestion("add_source", "补充合法 EvidenceItem"),
+    evidence_provided = False
+    if isinstance(request, Mapping):
+        evidence_provided = "evidence" in request
+        raw_evidence = request.get("evidence", _MISSING)
+    else:
+        raw_evidence = getattr(request, "evidence", _MISSING)
+        evidence_provided = raw_evidence is not _MISSING
+    ev = validate_evidence_list(
+        None if raw_evidence is _MISSING else raw_evidence,
+        reference_text,
+        provided=evidence_provided,
+    )
+    if ev["state"] == "missing":
+        if not allow_no_source:
+            first_ev = ev["issues"][0]
+            add(
+                _rule_finding(
+                    "source.evidence_required",
+                    "evidence_missing",
+                    "缺少证据 evidence：evidence 缺失或为空数组",
+                    params,
+                    suggestion=_suggestion("add_source", "补充合法 EvidenceItem"),
+                    details={
+                        "field": "evidence",
+                        "sub_reason": first_ev.get("code"),
+                        "issues": ev["issues"],
+                    },
+                )
             )
-        )
-    elif not all(is_valid_evidence_item(item, reference_text) for item in evidence):
+    elif ev["state"] == "invalid":
+        first_ev = ev["issues"][0]
         add(
             _rule_finding(
                 "source.evidence_required",
                 "evidence_invalid",
-                "证据不可解析",
+                f"证据不可解析：{first_ev.get('message') or 'EvidenceItem 非法'}",
                 params,
                 suggestion=_suggestion("add_source", "按 EvidenceItem 结构修正证据"),
+                details={
+                    "field": "evidence",
+                    "sub_reason": first_ev.get("code"),
+                    "issues": ev["issues"],
+                },
             )
         )
     if source_kind_norm == "retrieval_event" and not has_event_source(source_refs):
+        event_issue = {
+            "code": "retrieval_source_missing",
+            "path": "source_refs",
+            "message": "抽词词节点缺少检索事件来源（需 {kind:'event', event_id}）",
+        }
         add(
             _rule_finding(
                 "source.retrieval_event_required",
                 "retrieval_source_missing",
-                "抽词词节点缺少检索事件来源",
+                event_issue["message"],
                 params,
                 suggestion=_suggestion("add_source", "补充 {kind:'event', event_id} 抽词/检索来源"),
+                details={
+                    "field": "source_refs",
+                    "sub_reason": event_issue["code"],
+                    "issues": [event_issue],
+                },
             )
         )
     blocking = _first_block(state["findings"], "source_required")
@@ -590,12 +720,15 @@ def evaluate_write(
         # enter it and never accept a duplicate_decision.
         if not is_save and request.get("duplicate_decision") is not None:
             decision = request.get("duplicate_decision")
+            block_message = (
+                "duplicate_decision（同标题三选一）仅用于 save_memory 存卡；"
+                "update_memory 仅原地修订，不接受该字段"
+            )
             add(
                 _forced_block(
                     "pre_write.same_title",
                     "duplicate_decision_invalid",
-                    "duplicate_decision（同标题三选一）仅用于 save_memory 存卡；"
-                    "update_memory 仅原地修订，不接受该字段",
+                    block_message,
                     suggestion=_suggestion(
                         "use_save_memory",
                         "update_memory 请移除 duplicate_decision；如需 merge/supersede/keep 请用 save_memory 新建节点提交",
@@ -606,6 +739,14 @@ def evaluate_write(
                         "action": decision.get("action") if isinstance(decision, Mapping) else None,
                         "suggested_tool": "save_memory",
                         "reason": "duplicate_decision_only_for_save",
+                        "sub_reason": "duplicate_decision_only_for_save",
+                        "issues": [
+                            {
+                                "code": "duplicate_decision_only_for_save",
+                                "path": "duplicate_decision",
+                                "message": block_message,
+                            }
+                        ],
                     },
                 )
             )
@@ -638,13 +779,22 @@ def evaluate_write(
             if decision is not None:
                 outcome = apply_duplicate_decision(decision, state["duplicate_candidates"], params)
                 if not outcome["ok"]:
+                    outcome_details = dict(outcome.get("details") or {})
+                    outcome_issues = list(
+                        outcome.get("issues") or outcome_details.get("issues") or []
+                    )
+                    if outcome_issues:
+                        outcome_details["issues"] = outcome_issues
+                        outcome_details.setdefault(
+                            "sub_reason", outcome_issues[0].get("code")
+                        )
                     add(
                         _forced_block(
                             "pre_write.same_title",
                             outcome.get("reason_code") or "duplicate_decision_invalid",
-                            "duplicate_decision 非法、候选不属于本次回执或包含已移除的旧字段",
+                            str(outcome.get("message") or "duplicate_decision 非法"),
                             suggestion=outcome["suggestion"],
-                            details=dict(outcome.get("details") or {}),
+                            details=outcome_details,
                         )
                     )
                 else:
@@ -659,11 +809,12 @@ def evaluate_write(
                             scene_id=request.get("scene_id"),
                         )
                         if not resolved["ok"]:
+                            keep_message = str(resolved.get("message") or "keep_title 非法")
                             add(
                                 _forced_block(
                                     "pre_write.same_title",
                                     "duplicate_decision_invalid",
-                                    str(resolved.get("message") or "keep_title 非法"),
+                                    keep_message,
                                     suggestion=_suggestion(
                                         "choose_duplicate_action",
                                         "传入合法且可区分的 keep_title，或省略 keep_title 由系统自动生成“（区分N）”",
@@ -672,6 +823,15 @@ def evaluate_write(
                                         "field": "keep_title",
                                         "keep_title_reason": resolved.get("reason"),
                                         "max_chars": params.title_max_chars,
+                                        "sub_reason": "keep_title_invalid",
+                                        "issues": [
+                                            {
+                                                "code": "keep_title_invalid",
+                                                "path": "duplicate_decision.keep_title",
+                                                "max_chars": params.title_max_chars,
+                                                "message": keep_message,
+                                            }
+                                        ],
                                     },
                                 )
                             )
