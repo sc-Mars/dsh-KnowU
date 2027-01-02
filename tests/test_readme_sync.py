@@ -205,6 +205,23 @@ class RepositoryReadmeTests(unittest.TestCase):
         self.assertNotIn("**上一个已正式发布版本**", readme)
         self.assertNotIn("**上一正式发布版本**", readme)
         self.assertNotIn("以 npm registry 实际可用版本为准", readme)
+        for needle in (
+            "任意真实用户会话的下一步（step 1）",
+            "每 `data_root` × 缺失周期 × `notice_id` 只提示一次",
+            "缺块或结构异常时不会静默创建/修复",
+            "已有合法托管块（包括合法但 stale 的块）仍按既有行为自动刷新跟随当前参数",
+            "Linux quality-gates：Python 1235 项 OK、skip 1，Node 214 pass / 0 skip / 0 fail",
+            "Windows Python 3.11：Python 1235 项 OK、skip 1，Node 214 pass / 0 skip / 0 fail",
+            "本机 Windows Node 214 项为 213 pass / 1 skip / 0 fail",
+        ):
+            self.assertIn(needle, readme, needle)
+        for stale in (
+            "首次会话一次性提示词接入通知",
+            "首次会话提示与 selfcheck 边界",
+            "不静默写 `AGENTS.md`",
+            "Node 214/214",
+        ):
+            self.assertNotIn(stale, readme, stale)
         for stale in (
             "尚未正式发布",
             "本候选文档",
@@ -282,8 +299,23 @@ class RepositoryReadmeTests(unittest.TestCase):
             "absent",
             "不是 `degraded`",
             "包括 `absent`",
+            "提示词接入的一次性通知（#5）",
+            "任意真实用户会话的下一步（`agent/pre-step` step 1）",
+            "每 `data_root` × 缺失周期 × `notice_id` 只提示一次",
+            "缺块或结构异常时不会静默创建/修复",
+            "已有合法托管块（包括合法但 stale 的块）仍按既有行为自动刷新跟随当前参数",
+            "Linux quality-gates：Python 1235 项 OK、skip 1，Node 214 pass / 0 skip / 0 fail",
+            "Windows Python 3.11：Python 1235 项 OK、skip 1，Node 214 pass / 0 skip / 0 fail",
+            "213 pass / 1 skip / 0 fail",
         ):
             self.assertIn(needle, current_changelog, needle)
+        for stale in (
+            "首次会话",
+            "Node 214/214",
+            "不静默写 `AGENTS.md`",
+            "不自动修改 AGENTS.md",
+        ):
+            self.assertNotIn(stale, current_changelog, stale)
         self.assertIn("## 5.1.2 – 2027-01-02", history_changelog)
         self.assertIn("https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2", history_changelog)
         self.assertIn("npm latest 为 `dsh-knowu@5.1.2`", history_changelog)

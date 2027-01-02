@@ -233,13 +233,20 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "5.0.0 对照",
             "npm 包名 `dsh-knowu` 可直接填",
             "v5.1.3 已知限制与验证边界",
-            # v5.1.3 首次会话提示 / selfcheck 的诚实边界
+            # v5.1.3 提示词接入通知 / selfcheck 的诚实边界
             "真实 DSH 头宿主（无界面）",
             "本地脚本模型端点",
             "请求对话存储",
             "不保证真实模型必定转达",
             "不保证人类 GUI 直接可见",
             "设置页/斜杠命令不在本版",
+            "任意真实用户会话的下一步（step 1）",
+            "每 `data_root` × 缺失周期 × `notice_id` 只提示一次",
+            "缺块或结构异常时不会静默创建/修复",
+            "已有合法托管块（包括合法但 stale 的块）仍按既有行为自动刷新跟随当前参数",
+            "Linux quality-gates：Python 1235 项 OK、skip 1，Node 214 pass / 0 skip / 0 fail",
+            "Windows Python 3.11：Python 1235 项 OK、skip 1，Node 214 pass / 0 skip / 0 fail",
+            "本机 Windows Node 214 项为 213 pass / 1 skip / 0 fail",
         ):
             self.assertIn(needle, readme, needle)
         for stale in (
@@ -292,6 +299,10 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "尚未经真实 DSH",
             "后续独立验证",
             "后续独立代理",
+            "首次会话一次性提示词接入通知",
+            "首次会话提示与 selfcheck 边界",
+            "不静默写 `AGENTS.md`",
+            "Node 214/214",
         ):
             self.assertNotIn(stale, readme, stale)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -466,6 +477,10 @@ class V5DocsAlignmentTests(unittest.TestCase):
             "后续独立代理",
             "**上一正式发布版本**",
             "以 npm registry 实际可用版本为准",
+            "首次会话",
+            "Node 214/214",
+            "不静默写 `AGENTS.md`",
+            "不自动修改 AGENTS.md",
         ):
             self.assertNotIn(stale, changelog_current, stale)
         changelog_v512 = changelog[changelog.index("## 5.1.2 – ") : changelog.index("## 5.1.1 – ")]
@@ -1264,6 +1279,34 @@ class V5DocsAlignmentTests(unittest.TestCase):
             self.assertIn(needle, segment, f"CHANGELOG v5.1.3: {needle}")
         for stale in ("未发布", "待发布", "草稿", "目标版本", "目标 v5.1.3", "Release notes 草稿"):
             self.assertNotIn(stale, segment, f"CHANGELOG v5.1.3: {stale}")
+
+    def test_v513_notice_timing_write_boundary_and_test_counts_are_accurate(self) -> None:
+        """v5.1.3 当前摘要/说明按真实行为与日志写清：任意真实会话 step 1、每 data_root×缺失周期×notice_id 一次、缺块/异常不静默创建或修复、合法块（含 stale）仍自动刷新；Node 计数分平台。"""
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        marker = re.search(r"^## 5\.1\.2 – ", changelog, re.M)
+        self.assertIsNotNone(marker, "CHANGELOG 历史段 5.1.2 缺失")
+        assert marker is not None
+        current_changelog = changelog[: marker.start()]
+        for name, text in (("README.md", readme), ("CHANGELOG.md#5.1.3", current_changelog)):
+            for needle in (
+                "任意真实用户会话的下一步",
+                "每 `data_root` × 缺失周期 × `notice_id` 只提示一次",
+                "缺块或结构异常时不会静默创建/修复",
+                "已有合法托管块（包括合法但 stale 的块）仍按既有行为自动刷新跟随当前参数",
+                "Node 214 pass / 0 skip / 0 fail",
+                "213 pass / 1 skip / 0 fail",
+                "Linux quality-gates",
+                "Windows Python 3.11",
+            ):
+                self.assertIn(needle, text, f"{name}: {needle}")
+            for stale in (
+                "首次会话",
+                "Node 214/214",
+                "不静默写 `AGENTS.md`",
+                "不自动修改 AGENTS.md",
+            ):
+                self.assertNotIn(stale, text, f"{name}: {stale}")
 
     def test_dsh_session_access_commands_and_index_source_are_copyable(self) -> None:
         for rel in (
