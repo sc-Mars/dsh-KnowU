@@ -2,6 +2,8 @@
 
 适用于 DSH 插件 `dsh-knowu`（显示名 `dsh-KnowU`）。安装、首次启动与回滚见[安装与回滚](install.md)。
 
+> **版本状态**：当前版本为 **v5.1.3**；2027-01-02 已正式发布（[GitHub Release v5.1.3](https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.3)，id `507536702`，non-draft/non-prerelease，15 个资产；npm latest 为 `dsh-knowu@5.1.3`，发布时间 `2027-01-02T11:31:34Z`，integrity `sha512-jtt2uuie2GvOzxL5kbK/Sc2pbBUcX0vJKap+Y1At2fDOVkhprw8Ovoqhs4/NHYqPsmzEtXdvp3WNkSc/cPQiXg==`、shasum `b6cdb6664aa912b54f6a8ac9799f0d2b300c0849`；附注 tag `v5.1.3` → `bffd3f60…`，代码提交 `321fb328…`）。工具契约、参数与验证边界以本指南与仓库 `CHANGELOG.md` 5.1.3 段为准。
+
 ## 1. 先认识 KnowU
 
 - KnowU 是本机单机运行的长期记忆库，用来保存你的**偏好、规范、决策、踩坑与项目约定**。KnowU 自身只在本地存储与回环通信，不把记忆上传外部服务器、无额外上报；但记忆标题/正文被宿主 Agent 选入上下文时，会随宿主对话进入你正在使用的模型（若为云端模型，模型提供方会收到该对话内容，属宿主通道，KnowU 无法控制）。

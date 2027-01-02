@@ -178,27 +178,37 @@ class RepositoryReadmeTests(unittest.TestCase):
         self.assertIn("相对链接全部有效", output)
 
     def test_repository_public_docs_use_current_release_wording(self) -> None:
-        """当前版本 5.1.3 的包内文档采用中性构建状态，保留上一正式发布 v5.1.2 的真实历史事实，不含候选/未发布草稿或过期当前口径。"""
+        """当前版本 5.1.3 的包内文档反映正式发布真实事实，保留 v5.1.2/v5.1.1 历史事实，不含候选/未发布草稿或过期当前口径。"""
         package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         version = package["version"]
         self.assertRegex(version, r"^\d+\.\d+\.\d+$")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn(f"**当前版本**：`dsh-knowu@{version}`", readme)
         self.assertIn(f"安装请使用 `dsh-knowu@{version}`", readme)
-        self.assertIn("**上一正式发布版本**：**v5.1.2 已于 2027-01-02 正式发布**", readme)
+        self.assertIn("**正式发布**：**v5.1.3 已于 2027-01-02 正式发布**", readme)
+        self.assertIn("https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.3", readme)
+        self.assertIn("2027-01-02T11:27:07Z", readme)
+        self.assertIn("npm latest 为 `dsh-knowu@5.1.3`", readme)
+        self.assertIn("2027-01-02T11:31:34Z", readme)
+        self.assertIn(
+            "integrity `sha512-jtt2uuie2GvOzxL5kbK/Sc2pbBUcX0vJKap+Y1At2fDOVkhprw8Ovoqhs4/NHYqPsmzEtXdvp3WNkSc/cPQiXg==`",
+            readme,
+        )
+        self.assertIn("shasum `b6cdb6664aa912b54f6a8ac9799f0d2b300c0849`", readme)
+        self.assertIn("53278781729", readme)
+        self.assertIn("53280265831", readme)
+        self.assertIn("53290847517", readme)
+        self.assertIn("**先前正式发布版本 v5.1.2**：**v5.1.2 已于 2027-01-02 正式发布**", readme)
         self.assertIn("https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2", readme)
         self.assertIn("v5.1.2 发布时 npm 上该版本为 `dsh-knowu@5.1.2`", readme)
-        self.assertNotIn("npm latest", readme)
         self.assertNotIn("**最近一次正式发布**", readme)
         self.assertNotIn("**上一个已正式发布版本**", readme)
-        self.assertNotIn("releases/tag/v5.1.3", readme)
-        self.assertNotIn("v5.1.3 已正式发布", readme)
-        self.assertNotIn("v5.1.3 已于", readme)
+        self.assertNotIn("**上一正式发布版本**", readme)
+        self.assertNotIn("以 npm registry 实际可用版本为准", readme)
         for stale in (
             "尚未正式发布",
             "本候选文档",
             "候选文档生成时",
-            "npm latest",
             "未发布（目标",
             "## 未发布",
             "Release notes 草稿",
@@ -241,12 +251,10 @@ class RepositoryReadmeTests(unittest.TestCase):
                 "未发布（目标",
                 "本候选文档",
                 "候选文档生成时",
-                "npm latest",
                 "User-Agent: dsh-knowu/5.1.2",
                 "User-Agent: dsh-knowu/5.1.1",
-                f"releases/tag/v{version}",
-                f"v{version} 已正式发布",
-                f"v{version} 已于",
+                "**上一正式发布版本**",
+                "以 npm registry 实际可用版本为准",
             ):
                 self.assertNotIn(stale, text, f"{rel}: {stale}")
             if rel == "CHANGELOG.md":
@@ -256,15 +264,45 @@ class RepositoryReadmeTests(unittest.TestCase):
         marker = "## 5.1.2 – "
         current_changelog = changelog[: changelog.index(marker)]
         history_changelog = changelog[changelog.index(marker) :]
-        self.assertTrue(current_changelog.startswith("# Changelog\n\n## 5.1.3\n"), current_changelog[:40])
+        self.assertTrue(current_changelog.startswith("# Changelog\n\n## 5.1.3 – 2027-01-02\n"), current_changelog[:60])
+        for needle in (
+            "https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.3",
+            "2027-01-02T11:27:07Z",
+            "2027-01-02T11:31:34Z",
+            "npm latest 为 `dsh-knowu@5.1.3`",
+            "integrity `sha512-jtt2uuie2GvOzxL5kbK/Sc2pbBUcX0vJKap+Y1At2fDOVkhprw8Ovoqhs4/NHYqPsmzEtXdvp3WNkSc/cPQiXg==`",
+            "shasum `b6cdb6664aa912b54f6a8ac9799f0d2b300c0849`",
+            "53278781729",
+            "53280265831",
+            "53290847517",
+            "986ae35574c4ce885e2ae43837ddab2a14c86d31",
+            "321fb328f6924d72e7b05f9d589570b043e3c2d1",
+            "15 个资产",
+            "304 个文件",
+            "absent",
+            "不是 `degraded`",
+            "包括 `absent`",
+        ):
+            self.assertIn(needle, current_changelog, needle)
         self.assertIn("## 5.1.2 – 2027-01-02", history_changelog)
         self.assertIn("https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.2", history_changelog)
         self.assertIn("npm latest 为 `dsh-knowu@5.1.2`", history_changelog)
         self.assertIn("## 5.1.1 – 2027-01-01", history_changelog)
         for rel in ("docs/install.md", "docs/agent-install.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("**上一正式发布版本**：**v5.1.2 已于 2027-01-02 正式发布**", text, rel)
+            self.assertIn("**正式发布（2027-01-02）**：v5.1.3 已正式发布", text, rel)
+            self.assertIn("**先前正式发布版本 v5.1.2**：**v5.1.2 已于 2027-01-02 正式发布**", text, rel)
+            self.assertIn("https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.3", text, rel)
+            self.assertIn("npm latest 为 `dsh-knowu@5.1.3`", text, rel)
+            self.assertIn("2027-01-02T11:31:34Z", text, rel)
+            self.assertIn("integrity `sha512-jtt2uuie…`", text, rel)
             self.assertIn(f"当前版本为 **v{version}**，安装请使用 `dsh-knowu@{version}`", text, rel)
+        user_guide = (ROOT / "docs" / "user-guide.md").read_text(encoding="utf-8")
+        self.assertIn("https://github.com/sc-Mars/dsh-KnowU/releases/tag/v5.1.3", user_guide)
+        self.assertIn("npm latest 为 `dsh-knowu@5.1.3`", user_guide)
+        self.assertIn("2027-01-02T11:31:34Z", user_guide)
+        plugin_guide = (ROOT / "plugin" / "user-guide.md").read_text(encoding="utf-8")
+        self.assertIn("2027-01-02 已正式发布，npm latest 为 `dsh-knowu@5.1.3`", plugin_guide)
         for rel in ("THIRD_PARTY_NOTICES.md", "NOTICE"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn(f"v{version}", text, rel)
