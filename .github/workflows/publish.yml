@@ -29,7 +29,7 @@ jobs:
     name: Publish dsh-knowu to npm (Trusted Publishing)
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event.release.draft == false && github.event.release.prerelease == false) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout release tag
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -203,81 +203,145 @@ jobs:
         if: steps.npmcheck.outputs.exists != 'true'
         run: npm publish --provenance --access public --tag latest
 
-      - name: Report existing version (idempotent skip, never overwrite)
-        if: steps.npmcheck.outputs.exists == 'true'
+      - name: Verify npm publication state
         env:
           PKG: dsh-knowu
           VER: ${{ steps.target.outputs.version }}
+          VERIFY_EXISTING: ${{ steps.npmcheck.outputs.exists == 'true' }}
         run: |
           set -euo pipefail
           node --input-type=module - <<'NODE'
           const pkg = process.env.PKG;
           const ver = process.env.VER;
+          const existing = process.env.VERIFY_EXISTING === 'true';
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-          let doc = null;
-          let lastErr = '';
-          for (let attempt = 1; attempt <= 5; attempt += 1) {
-            try {
-              const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(pkg)}`, {
-                headers: { accept: 'application/json' },
-                signal: AbortSignal.timeout(15000),
-              });
-              if (res.ok) { doc = await res.json(); break; }
-              lastErr = `HTTP ${res.status}`;
-            } catch (error) {
-              lastErr = error && error.message ? error.message : String(error);
-            }
-            if (attempt < 5) await sleep(attempt * 2000);
-          }
-          if (!doc) { console.error(`::error::读取 npm registry 失败：${lastErr}`); process.exit(1); }
-          const target = doc.versions && doc.versions[ver];
-          const distTags = doc['dist-tags'] || {};
-          const provenance = Boolean(target && target.dist && target.dist.attestations);
-          console.log(`幂等跳过：npm 已有 ${pkg}@${ver}，不覆盖已发布版本`);
-          console.log(`dist-tags：${JSON.stringify(distTags)}（latest 当前指向 ${distTags.latest ?? '（无）'}）`);
-          console.log(`provenance：${provenance ? '有' : '无'}`);
-          if (!provenance) console.log('::warning::既有版本没有 provenance 证明，仅报告不阻断');
-          else if (distTags.latest !== ver) console.log(`::warning::dist-tag latest 当前指向 ${distTags.latest ?? '（无）'}，不自动调整`);
-          NODE
+          const failConfig = (message) => {
+            console.error(`::error::${message}`);
+            process.exit(1);
+          };
+          const positiveInt = (name, fallback) => {
+            const raw = process.env[name];
+            if (raw === undefined || raw === '') return fallback;
+            const value = Number(raw);
+            if (!Number.isSafeInteger(value) || value <= 0) failConfig(`${name} 必须是正整数，得到：${raw}`);
+            return value;
+          };
 
-      - name: Verify npm registry after publish
-        if: steps.npmcheck.outputs.exists != 'true'
-        env:
-          PKG: dsh-knowu
-          VER: ${{ steps.target.outputs.version }}
-        run: |
-          set -euo pipefail
-          node --input-type=module - <<'NODE'
-          const pkg = process.env.PKG;
-          const ver = process.env.VER;
-          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-          let doc = null;
-          for (let attempt = 1; attempt <= 12; attempt += 1) {
+          if (!pkg || !ver) failConfig('缺少 PKG 或 VER，无法核验 npm 发布终态');
+          const targetParts = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(ver);
+          if (!targetParts) failConfig(`VER 不是正式稳定版本：${ver}`);
+          const targetVersion = targetParts.slice(1).map(Number);
+          const windowMs = positiveInt('VERIFY_WINDOW_MS', existing ? 30000 : 480000);
+          const pollMs = positiveInt('VERIFY_POLL_MS', existing ? 2000 : 20000);
+          const requestTimeoutMs = positiveInt('VERIFY_REQUEST_TIMEOUT_MS', 15000);
+
+          const isStableVersion = (value) => {
+            const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(String(value ?? ''));
+            return match ? match.slice(1).map(Number) : null;
+          };
+          const compareVersions = (left, right) => {
+            for (let index = 0; index < 3; index += 1) {
+              if (left[index] !== right[index]) return left[index] < right[index] ? -1 : 1;
+            }
+            return 0;
+          };
+          const inspect = (doc) => {
+            const versions = doc && typeof doc === 'object' ? doc.versions : null;
+            const target = versions && typeof versions === 'object' ? versions[ver] : null;
+            if (!target || typeof target !== 'object') {
+              return { ok: false, reason: `registry 中尚无 ${pkg}@${ver}` };
+            }
+            const dist = target.dist && typeof target.dist === 'object' ? target.dist : {};
+            const provenance = Boolean(
+              dist.attestations &&
+              typeof dist.attestations === 'object' &&
+              !Array.isArray(dist.attestations) &&
+              Object.keys(dist.attestations).length > 0,
+            );
+            if (!provenance) {
+              return { ok: false, reason: `缺少 provenance（dist.attestations）：${pkg}@${ver}` };
+            }
+            const integrity = typeof dist.integrity === 'string' && dist.integrity.trim() !== '';
+            const shasum = typeof dist.shasum === 'string' && dist.shasum.trim() !== '';
+            if (!integrity && !shasum) {
+              return { ok: false, reason: `缺少完整性字段（dist.integrity / dist.shasum）：${pkg}@${ver}` };
+            }
+            const distTags = doc['dist-tags'] && typeof doc['dist-tags'] === 'object' ? doc['dist-tags'] : {};
+            const latest = distTags.latest;
+            if (latest === undefined || latest === null || latest === '') {
+              return { ok: false, reason: `dist-tags.latest 缺失：${pkg}@${ver}` };
+            }
+            const latestVersion = isStableVersion(latest);
+            if (!latestVersion) {
+              return { ok: false, reason: `dist-tags.latest=${latest} 不是正式稳定版本` };
+            }
+            if (latest === ver) {
+              return {
+                ok: true,
+                message: `已核验 ${pkg}@${ver}：provenance=有，完整性=有，dist-tags.latest=${latest}；${existing ? '既有版本幂等确认，未重新发布。' : '新发布终态一致。'}`,
+              };
+            }
+            if (existing && compareVersions(latestVersion, targetVersion) > 0) {
+              if (!versions[latest] || typeof versions[latest] !== 'object') {
+                return { ok: false, reason: `dist-tags.latest=${latest} 指向更高版本，但 registry 文档中没有该版本` };
+              }
+              return {
+                ok: true,
+                message: `已核验既有 ${pkg}@${ver}：provenance=有，完整性=有；dist-tags.latest=${latest} 已是更高的正式稳定后继版本，目标版本被后继取代，本次幂等跳过且未重新发布。`,
+              };
+            }
+            const relation = !existing && compareVersions(latestVersion, targetVersion) > 0
+              ? `（新发布路径不接受更高的 latest=${latest}，避免把未指向本次目标的发布误报为成功）`
+              : '';
+            return { ok: false, reason: `dist-tags.latest=${latest}，期望 ${ver}${relation}` };
+          };
+
+          const url = `https://registry.npmjs.org/${encodeURIComponent(pkg)}`;
+          const startedAt = Date.now();
+          const deadline = startedAt + windowMs;
+          let attempts = 0;
+          let verified = false;
+          let lastReason = '尚未获得 registry 文档';
+          while (true) {
+            attempts += 1;
             try {
-              const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(pkg)}`, {
+              const res = await fetch(url, {
                 headers: { accept: 'application/json' },
-                signal: AbortSignal.timeout(15000),
+                signal: AbortSignal.timeout(requestTimeoutMs),
               });
               if (res.ok) {
-                const parsed = await res.json();
-                if (parsed.versions && parsed.versions[ver]) { doc = parsed; break; }
+                const verdict = inspect(await res.json());
+                if (verdict.ok) {
+                  console.log(verdict.message);
+                  console.log(`核验完成：mode=${existing ? 'existing' : 'published'}，attempts=${attempts}，elapsed_ms=${Date.now() - startedAt}`);
+                  verified = true;
+                  break;
+                }
+                lastReason = verdict.reason;
+                console.log(`[第 ${attempts} 次] 尚未到终态：${lastReason}`);
+              } else {
+                lastReason = `HTTP ${res.status}`;
+                console.log(`[第 ${attempts} 次] registry 查询未成功：${lastReason}`);
               }
-              console.log(`registry 尚未出现 ${pkg}@${ver}（第 ${attempt} 次）`);
             } catch (error) {
-              console.log(`查询 npm registry 失败（第 ${attempt} 次）：${error && error.message ? error.message : error}`);
+              lastReason = `网络/解析错误：${error && error.message ? error.message : String(error)}`;
+              console.log(`[第 ${attempts} 次] ${lastReason}`);
             }
-            if (attempt < 12) await sleep(5000);
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) break;
+            await sleep(Math.min(pollMs, remaining));
           }
-          if (!doc) {
-            console.log('::warning::npm publish 命令已成功，但 registry 传播超时，请稍后人工核对 npm registry 与 provenance');
-            process.exit(0);
+
+          if (verified) {
+            // 自然退出，避免 Windows Node 在已完成的 fetch 句柄上 process.exit(0) 触发 libuv 断言。
+            process.exitCode = 0;
+          } else {
+            console.error(`::error::npm registry 终态核验失败（mode=${existing ? 'existing' : 'published'}，等待窗口=${windowMs}ms，尝试=${attempts} 次）：${lastReason}`);
+            if (!existing) {
+              console.error('::error::npm publish 命令已成功，但未在窗口内确认目标版本及终态；禁止手工重复 npm publish。请待 registry 传播后重新运行本 workflow（或 workflow_dispatch 同一 release_tag）；若版本已存在，会走幂等核验，不覆盖已发布版本。');
+            } else {
+              console.error('::error::已有版本不满足终态要求；本 workflow 未重新发布。请先核实 provenance、完整性字段与 dist-tags.latest，再重新运行核验。');
+            }
+            process.exitCode = 1;
           }
-          const target = doc.versions[ver];
-          const distTags = doc['dist-tags'] || {};
-          const provenance = Boolean(target && target.dist && target.dist.attestations);
-          console.log(`npm 已可查询：${pkg}@${ver}`);
-          console.log(`dist-tags：${JSON.stringify(distTags)}（期望 latest 指向 ${ver}）`);
-          console.log(`provenance：${provenance ? '有' : '无'}`);
-          if (!provenance) { console.error('::error::缺少 provenance 证明（dist.attestations）'); process.exit(1); }
-          if (distTags.latest !== ver) console.log(`::warning::dist-tag latest 当前指向 ${distTags.latest ?? '（无）'}，请人工确认`);
           NODE

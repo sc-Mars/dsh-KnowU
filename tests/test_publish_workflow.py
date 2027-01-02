@@ -1,8 +1,8 @@
 """Checks for .github/workflows/publish.yml (GitHub Release -> npm Trusted Publishing).
 
 不需要第三方依赖：直接按 workflow 文本取出各 step 进行结构断言（环境里有 PyYAML 时再额外做一次
-YAML 解析检查），并抽出“校验 tag / package.json”步骤里的 Node 代码，在临时 git 仓库上实测
-成功与失败用例（版本不一致、轻量 tag、预发布 tag、仓库地址大小写、HEAD 不是 tag 提交等）。
+YAML 解析检查），抽出“校验 tag / package.json”步骤里的 Node 代码在临时 git 仓库上实测，并用假的
+fetch 实测“校验 npm 发布终态”步骤的传播等待、provenance、dist-tags、完整性字段、幂等重跑和网络重试。
 """
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ class PublishWorkflowTextTests(unittest.TestCase):
     def test_publish_command_is_guarded_and_explicit(self):
         self.assertIn("run: npm publish --provenance --access public --tag latest", self.text)
         self.assertIn("if: steps.npmcheck.outputs.exists != 'true'", self.text)
-        self.assertIn("if: steps.npmcheck.outputs.exists == 'true'", self.text)
+        self.assertIn("VERIFY_EXISTING: ${{ steps.npmcheck.outputs.exists == 'true' }}", self.text)
         # Trusted Publishing 需要 npm >= 11.5.1；固定到 package.json 的 packageManager 版本。
         self.assertIn("npm@11.16.0", self.text)
         self.assertIn("11.5.1", self.text)
@@ -150,13 +150,15 @@ class PublishWorkflowTextTests(unittest.TestCase):
         publish = _step_block("Publish to npm (Trusted Publishing + provenance)")
         self.assertIn("if: steps.npmcheck.outputs.exists != 'true'", publish)
         self.assertIn("run: npm publish --provenance --access public --tag latest", publish)
-        skip = _step_block("Report existing version (idempotent skip, never overwrite)")
-        self.assertIn("if: steps.npmcheck.outputs.exists == 'true'", skip)
-        verify = _step_block("Verify npm registry after publish")
-        self.assertIn("if: steps.npmcheck.outputs.exists != 'true'", verify)
+        verify = _step_block("Verify npm publication state")
+        self.assertIn("VERIFY_EXISTING: ${{ steps.npmcheck.outputs.exists == 'true' }}", verify)
         self.assertIn("VER: ${{ steps.target.outputs.version }}", verify)
+        self.assertIn("480000", verify)
+        self.assertIn("dist-tags", verify)
         self.assertIn("dist.attestations", verify)
-        self.assertIn("::warning::", verify)
+        self.assertIn("process.exit(1)", verify)
+        self.assertNotIn("if:", verify)
+        self.assertNotIn("::warning::", self.text)
 
     def test_validation_step_checks_tag_release_and_package(self):
         code = _node_script(_step_run("Validate release tag and package.json"))
@@ -189,6 +191,7 @@ class PublishWorkflowYamlTests(unittest.TestCase):
         self.assertNotIn("environment", job)
         self.assertNotIn("permissions", job)
         self.assertIn("github.event.release.prerelease == false", job["if"])
+        self.assertEqual(job["timeout-minutes"], 25)
         self.assertEqual(len(job["steps"]), len(STEP_HEADER.findall(_workflow_text())))
 
 
@@ -317,6 +320,251 @@ class PublishTagValidationTests(unittest.TestCase):
         completed, _ = self._run(repo, EVENT_NAME="workflow_dispatch", EVENT_TAG="", INPUT_TAG="")
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("缺少 release tag", completed.stderr + completed.stdout)
+
+
+MOCK_FETCH_JS = """
+import fs from "node:fs";
+
+const scenario = JSON.parse(fs.readFileSync(process.env.MOCK_SCENARIO_FILE, "utf8"));
+let index = 0;
+
+globalThis.fetch = async () => {
+  const item = scenario[Math.min(index, scenario.length - 1)];
+  index += 1;
+  if (item.error) throw new Error(item.error);
+  if (item.badJson) {
+    return {
+      ok: true,
+      status: 200,
+      async json() { throw new SyntaxError("invalid json"); },
+    };
+  }
+  return {
+    ok: item.status >= 200 && item.status < 300,
+    status: item.status,
+    async json() { return item.doc; },
+  };
+};
+"""
+
+
+class PublishRegistryVerificationTests(unittest.TestCase):
+    """Execute the exact verification step against a fake npm registry fetch."""
+
+    @classmethod
+    def setUpClass(cls):
+        if shutil.which("node") is None:
+            raise unittest.SkipTest("node 不可用")
+        cls.node = shutil.which("node")
+        cls.code = _node_script(_step_run("Verify npm publication state"))
+
+    @staticmethod
+    def _doc(
+        *,
+        version="1.2.3",
+        latest="1.2.3",
+        provenance=True,
+        integrity=True,
+        shasum=True,
+        extras=(),
+    ):
+        dist = {}
+        if provenance:
+            dist["attestations"] = {
+                "url": f"https://registry.npmjs.org/-/npm/v1/attestations/dsh-knowu@{version}",
+                "provenance": {"predicateType": "https://slsa.dev/provenance/v1"},
+            }
+        if integrity:
+            dist["integrity"] = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        if shasum:
+            dist["shasum"] = "a" * 40
+        versions = {
+            version: {"name": "dsh-knowu", "version": version, "dist": dist},
+        }
+        for extra in extras:
+            versions[extra] = {
+                "name": "dsh-knowu",
+                "version": extra,
+                "dist": {"integrity": f"sha512-{extra}", "shasum": "b" * 40},
+            }
+        tags = {} if latest is None else {"latest": latest}
+        return {"name": "dsh-knowu", "dist-tags": tags, "versions": versions}
+
+    def _run_verify(self, scenario, *, existing, window_ms=1000, poll_ms=15):
+        with tempfile.TemporaryDirectory(prefix="publish-registry-test-") as temp:
+            root = Path(temp)
+            scenario_path = root / "scenario.json"
+            scenario_path.write_text(json.dumps(scenario), encoding="utf-8")
+            preload = root / "mock-fetch.mjs"
+            preload.write_text(MOCK_FETCH_JS, encoding="utf-8")
+            env = dict(os.environ)
+            env.update(
+                {
+                    "PKG": "dsh-knowu",
+                    "VER": "1.2.3",
+                    "VERIFY_EXISTING": "true" if existing else "false",
+                    "VERIFY_WINDOW_MS": str(window_ms),
+                    "VERIFY_POLL_MS": str(poll_ms),
+                    "VERIFY_REQUEST_TIMEOUT_MS": "1000",
+                    "MOCK_SCENARIO_FILE": str(scenario_path),
+                }
+            )
+            return subprocess.run(
+                [self.node, "--import", preload.as_uri(), "--input-type=module", "-"],
+                input=self.code,
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+            )
+
+    @staticmethod
+    def _out(completed):
+        return completed.stdout + completed.stderr
+
+    def test_published_waits_for_propagation_and_retries_transient_errors(self):
+        completed = self._run_verify(
+            [
+                {"error": "connect ECONNREFUSED"},
+                {"status": 503},
+                {"status": 404},
+                {"status": 200, "doc": self._doc()},
+            ],
+            existing=False,
+        )
+        self.assertEqual(completed.returncode, 0, self._out(completed))
+        self.assertIn("新发布终态一致", completed.stdout)
+        self.assertIn("attempts=4", completed.stdout)
+
+    def test_published_retries_until_terminal_metadata_is_complete(self):
+        completed = self._run_verify(
+            [
+                {"status": 200, "doc": self._doc(provenance=False)},
+                {"status": 200, "doc": self._doc()},
+            ],
+            existing=False,
+        )
+        self.assertEqual(completed.returncode, 0, self._out(completed))
+        self.assertIn("缺少 provenance", completed.stdout)
+        self.assertIn("attempts=2", completed.stdout)
+
+    def test_published_window_exhaustion_fails_without_duplicate_publish_advice(self):
+        completed = self._run_verify([{"status": 404}], existing=False, window_ms=80)
+        output = self._out(completed)
+        self.assertNotEqual(completed.returncode, 0, output)
+        self.assertIn("npm registry 终态核验失败", output)
+        self.assertIn("禁止手工重复 npm publish", output)
+        self.assertIn("重新运行本 workflow", output)
+        self.assertNotIn("::warning::", output)
+
+    def test_published_rejects_missing_provenance(self):
+        completed = self._run_verify(
+            [{"status": 200, "doc": self._doc(provenance=False)}],
+            existing=False,
+            window_ms=80,
+        )
+        output = self._out(completed)
+        self.assertNotEqual(completed.returncode, 0, output)
+        self.assertIn("缺少 provenance", output)
+        self.assertIn("dist.attestations", output)
+
+    def test_published_accepts_shasum_when_integrity_is_absent_but_rejects_both_absent(self):
+        shasum_only = self._run_verify(
+            [{"status": 200, "doc": self._doc(integrity=False)}],
+            existing=False,
+        )
+        self.assertEqual(shasum_only.returncode, 0, self._out(shasum_only))
+        self.assertIn("新发布终态一致", shasum_only.stdout)
+
+        missing_both = self._run_verify(
+            [{"status": 200, "doc": self._doc(integrity=False, shasum=False)}],
+            existing=False,
+            window_ms=80,
+        )
+        self.assertNotEqual(missing_both.returncode, 0, self._out(missing_both))
+        self.assertIn("缺少完整性字段", self._out(missing_both))
+
+    def test_published_rejects_latest_mismatch_even_for_newer_successor(self):
+        completed = self._run_verify(
+            [{"status": 200, "doc": self._doc(latest="1.2.4", extras=("1.2.4",))}],
+            existing=False,
+            window_ms=80,
+        )
+        output = self._out(completed)
+        self.assertNotEqual(completed.returncode, 0, output)
+        self.assertIn("dist-tags.latest=1.2.4，期望 1.2.3", output)
+        self.assertIn("新发布路径不接受更高的 latest", output)
+
+    def test_existing_version_with_current_latest_passes_idempotently(self):
+        completed = self._run_verify(
+            [{"status": 200, "doc": self._doc()}],
+            existing=True,
+        )
+        self.assertEqual(completed.returncode, 0, self._out(completed))
+        self.assertIn("既有版本幂等确认，未重新发布", completed.stdout)
+
+    def test_existing_version_superseded_by_higher_stable_latest_passes(self):
+        completed = self._run_verify(
+            [
+                {
+                    "status": 200,
+                    "doc": self._doc(latest="1.10.0", extras=("1.10.0",)),
+                }
+            ],
+            existing=True,
+        )
+        self.assertEqual(completed.returncode, 0, self._out(completed))
+        self.assertIn("更高的正式稳定后继版本", completed.stdout)
+        self.assertIn("幂等跳过且未重新发布", completed.stdout)
+
+    def test_existing_version_rejects_lower_or_missing_latest(self):
+        for latest, extras, expected in (
+            ("1.2.2", ("1.2.2",), "dist-tags.latest=1.2.2，期望 1.2.3"),
+            (None, (), "dist-tags.latest 缺失"),
+        ):
+            with self.subTest(latest=latest):
+                completed = self._run_verify(
+                    [{"status": 200, "doc": self._doc(latest=latest, extras=extras)}],
+                    existing=True,
+                    window_ms=80,
+                )
+                output = self._out(completed)
+                self.assertNotEqual(completed.returncode, 0, output)
+                self.assertIn(expected, output)
+                self.assertIn("本 workflow 未重新发布", output)
+
+    def test_existing_version_rejects_missing_provenance_or_nonexistent_successor(self):
+        no_provenance = self._run_verify(
+            [{"status": 200, "doc": self._doc(provenance=False)}],
+            existing=True,
+            window_ms=80,
+        )
+        self.assertNotEqual(no_provenance.returncode, 0, self._out(no_provenance))
+        self.assertIn("缺少 provenance", self._out(no_provenance))
+
+        dangling_successor = self._run_verify(
+            [{"status": 200, "doc": self._doc(latest="1.3.0")}],
+            existing=True,
+            window_ms=80,
+        )
+        output = self._out(dangling_successor)
+        self.assertNotEqual(dangling_successor.returncode, 0, output)
+        self.assertIn("registry 文档中没有该版本", output)
+
+    def test_existing_version_retries_transient_network_errors_then_passes(self):
+        completed = self._run_verify(
+            [
+                {"error": "temporary network failure"},
+                {"status": 500},
+                {"status": 200, "doc": self._doc()},
+            ],
+            existing=True,
+        )
+        self.assertEqual(completed.returncode, 0, self._out(completed))
+        self.assertIn("attempts=3", completed.stdout)
 
 
 if __name__ == "__main__":
